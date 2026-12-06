@@ -1,0 +1,6 @@
+/extracted_game/
+/.local/
+/iron_man/generated/
+**/out/
+**/build/
+CMakeUserPresets.json
