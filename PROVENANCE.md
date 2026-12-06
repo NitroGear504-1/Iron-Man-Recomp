@@ -27,3 +27,36 @@ from the original guest bodies. No stub or fallback build is substituted.
 A developer who already has those sources lawfully can validate the local
 integration, but a contributor with only the candidate, SDK and game
 input cannot reproduce the accepted Stage 8 build yet.
+
+## Replacement origin check
+
+Git attributes both the original fast-path commit 2673343 and the later
+source split 6aab678 to the project account. Commit authorship is evidence
+of integration, not evidence of independent authorship of every routine.
+The eight files have no file-level license grant identifying their origin.
+Their host wrappers call or verify against local original guest functions;
+the inner replacements are C++ source, not codegen outputs. None has an
+identified third-party license covering the implementation as shipped.
+
+| Withheld file | Earliest located path history | Relationship to guest | Classification |
+| --- | --- | --- | --- |
+| guest_aabb_update.cpp | 6aab678 | Endpoint crossing order, dirty indices and guest broadphase layout; 82597878 and 824BCD88 boundaries | Unresolved |
+| guest_asset_decode.cpp | 6aab678 | Title LZF byte stream with original-compatible rejection/aliasing; 82279748 | Unresolved |
+| guest_broadphase.cpp | 2673343 | Guest pair ordering and phantom updates; 82599710 and 824BCD88 | Unresolved |
+| guest_endpoints.cpp | 2673343 | Guest 16-bit endpoint indices; 82595C38 | Unresolved |
+| guest_memory.cpp | 2673343 | Host memory operations with original forward-copy and special cases; 82606E20 and 826074A0 | Unresolved |
+| guest_node_indices.cpp | 2673343 | SIMD lane shuffling and guest node index layout; 82594C40 | Unresolved |
+| guest_overlap_bits.cpp | 2673343 | Guest overlap bit update semantics; 82595418 | Unresolved |
+| guest_sorted_map.cpp | 6aab678 | Comparison and update semantics of the original sorted lookup; 82274138 and 822740B0 | Unresolved |
+
+Calling the locally generated originals would avoid including replacement
+source, but has not been verified equivalent for timing or performance.
+It is not substituted by default. Generic CRT, compression or collision
+libraries are not proven drop-in equivalents for these call boundaries.
+
+The existing controller database identifies SDL_GameControllerDB as its
+source. Its [upstream license](https://github.com/mdqinc/SDL_GameControllerDB/blob/master/LICENSE)
+is zlib: retain the license notice, credit the actual origin and mark
+modifications if redistributing. The local copy's exact revision and
+modification status are not established, so it remains an optional local
+input, not a vendored database.
