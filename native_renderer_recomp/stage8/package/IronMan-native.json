@@ -1,0 +1,10 @@
+{
+  "Version": "stage8-test-candidate",
+  "GameRoot": "../../extracted_game",
+  "TitleArguments": "-level Escape -mission DefaultMission",
+  "Width": 1280,
+  "Height": 720,
+  "AudioQueueFrames": 32,
+  "SmoothDelta": true,
+  "hdr": false
+}

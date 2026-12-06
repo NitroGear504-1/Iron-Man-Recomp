@@ -1,0 +1,24 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "stage8-local",
+      "displayName": "Stage 8 (locally generated game, exact SDK)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/../out/stage8-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "SDK": "$env{IRONMAN_LOCAL_SDK_SOURCE}",
+        "LOCAL_REPLACEMENT_SOURCE": "$env{IRONMAN_LOCAL_REPLACEMENT_SOURCE}"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "stage8-local",
+      "configurePreset": "stage8-local",
+      "targets": ["ironman_native_stage8"]
+    }
+  ]
+}

@@ -23,3 +23,14 @@ executables, assets or generated game code.
 
 No SDK/runtime payload, reference checkout or tools are redistributed here.
 Do not infer license clearance from a public dependency URL.
+
+## Stage 8 local transformation boundary
+
+The wrapper preparer consumes the installed user's locally generated title
+source and separately fetched SDK source. SDK-derived command processor
+and DXBC translation files are emitted only in local build output. Preserve
+the pinned BSD-3-Clause and Xenia notices and applicable embedded DXBC/RSA
+notices; nothing here relicenses those files. No original game shader blobs
+or controller mapping database are tracked. Supply any controller mapping
+dataset independently under its applicable terms. The replacement sources
+identified in PROVENANCE.md remain outside this export.
