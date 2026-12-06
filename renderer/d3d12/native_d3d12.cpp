@@ -859,7 +859,7 @@ struct Renderer {
     file.close();
     return name;
   }
-  void SnapshotDraw(const NativeStage8Draw &in, Draw &draw) {
+  void SnapshotDraw(const NativeIronManDraw &in, Draw &draw) {
     if (frame != snapshot_frame)
       return;
     const auto control = in.registers->Get<xenos::reg::RB_DEPTHCONTROL>();
@@ -1132,7 +1132,7 @@ struct Renderer {
   void Init(HWND hwnd) {
     char path[32768]{};
     GetEnvironmentVariableA("IRONMAN_NATIVE_OUTPUT", path, sizeof(path));
-    output = path[0] ? path : "native_stage8_capture";
+    output = path[0] ? path : "ironman_capture";
     char metadata_option[8]{};
     GetEnvironmentVariableA("IRONMAN_NATIVE_METADATA", metadata_option,
                             sizeof(metadata_option));
@@ -1663,7 +1663,7 @@ struct Renderer {
             "passthrough\"}";
     std::fprintf(
         stderr,
-        "NATIVE_STAGE8 hardware=%s ROV=false CPU_VERTEX_INTERPRETER=false "
+        "IRONMAN_NATIVE_RENDERER hardware=%s ROV=false CPU_VERTEX_INTERPRETER=false "
         "native_guest_VS_PS=true no_draw_cap=true\n",
         name.c_str());
     cpu_profile.open(output / "cpu.csv");
@@ -2876,7 +2876,7 @@ struct Renderer {
                << ",\"tile_rows\":" << r->tile_rows << "}\n";
     return r;
   }
-  ComPtr<ID3D12PipelineState> Pipeline(const NativeStage8Draw &in, Draw &draw) {
+  ComPtr<ID3D12PipelineState> Pipeline(const NativeIronManDraw &in, Draw &draw) {
     const auto &regs = *in.registers;
     auto depth = regs.Get<xenos::reg::RB_DEPTHCONTROL>();
     auto raster = regs.Get<xenos::reg::PA_SU_SC_MODE_CNTL>();
@@ -3081,7 +3081,7 @@ struct Renderer {
     if (bytes)
       std::memcpy(to.data(), from, bytes);
   }
-  void Add(const NativeStage8Draw &in) {
+  void Add(const NativeIronManDraw &in) {
     auto start = Clock::now();
     Draw d;
     if (!reusable_draws.empty()) {
@@ -3995,7 +3995,7 @@ struct Renderer {
       found->second->last_frame = frame;
       return found->second;
     }
-    Stage8CpuScope allocation_profile(9);
+    IronManCpuScope allocation_profile(9);
     ++cpu_metrics[8];
     auto image = std::make_shared<NativeImageBacking>();
     image->key = key;
@@ -4179,7 +4179,7 @@ struct Renderer {
       return DXGI_FORMAT_UNKNOWN;
     }
   }
-  bool Resolve(const NativeStage8Resolve &input) {
+  bool Resolve(const NativeIronManResolve &input) {
     // Native resolves change texture contents without a CPU page-write event.
     // Retire descriptor fast paths at this producer/consumer boundary.
     frame_textures.clear();
@@ -6285,7 +6285,7 @@ struct Renderer {
   // needs: the radar-disc VS, every depth-only (ps_key == 0) shadow pass VS,
   // and the VS/PS of small HUD draws. Deduplicated by shader key; cleared after
   // each dump write so a fresh F10 capture reflects the current frame.
-  void CacheDumpShaders(const NativeStage8Draw &in) {
+  void CacheDumpShaders(const NativeIronManDraw &in) {
     const bool target = in.vs_key == 16637834692472018121ull || in.ps_key == 0 ||
                         in.indices.size() <= 64;
     if (!target)
@@ -6971,7 +6971,7 @@ struct Renderer {
     event = nullptr;
   }
 } renderer;
-extern "C" S6_API void Stage8TestInput(double seconds, uint32_t phase,
+extern "C" IRONMAN_BACKEND_API void IronManTestInput(double seconds, uint32_t phase,
                                        uint64_t tick) {
   test_seconds.store(seconds, std::memory_order_relaxed);
   test_phase.store(phase, std::memory_order_relaxed);
@@ -6985,7 +6985,7 @@ const uint32_t hooks[] = {0x822EE610, 0x82247E80, 0x8224A3E8, 0x82241E38,
 std::array<std::atomic<uint64_t>, 20> hook_counts{};
 std::mutex hook_mutex;
 } // namespace
-extern "C" bool Stage8Initialize(void *hwnd) {
+extern "C" bool IronManInitialize(void *hwnd) {
   try {
     renderer.Init(static_cast<HWND>(hwnd));
     return true;
@@ -6994,14 +6994,14 @@ extern "C" bool Stage8Initialize(void *hwnd) {
     return false;
   }
 }
-extern "C" void Stage8Shutdown() {
+extern "C" void IronManShutdown() {
   try {
     renderer.Shutdown();
   } catch (const std::exception &e) {
     std::fprintf(stderr, "NATIVE_FATAL shutdown: %s\n", e.what());
   }
 }
-extern "C" void Stage8Present(uint32_t address, uint32_t, uint32_t,
+extern "C" void IronManPresent(uint32_t address, uint32_t, uint32_t,
                               const uint32_t *gamma) {
   try {
     renderer.Present(address, gamma);
@@ -7009,37 +7009,37 @@ extern "C" void Stage8Present(uint32_t address, uint32_t, uint32_t,
     std::fprintf(stderr, "NATIVE_FATAL present: %s\n", e.what());
   }
 }
-extern "C" bool Stage8HudAliasProbeEnabled() {
+extern "C" bool IronManHudAliasProbeEnabled() {
   return g_hud_alias_probe_log.file.is_open();
 }
-extern "C" void Stage8HudAliasProbeRecord(const NativeHudAliasProbe *probe) {
+extern "C" void IronManHudAliasProbeRecord(const NativeHudAliasProbe *probe) {
   if (!probe)
     return;
   g_hud_alias_probe_log.Record(renderer.frame, renderer.guest_draws, *probe);
 }
 extern "C" void
-Stage8HudAliasCoverageRecord(const NativeHudAliasCoverage *coverage) {
+IronManHudAliasCoverageRecord(const NativeHudAliasCoverage *coverage) {
   if (!coverage)
     return;
   g_hud_alias_probe_log.RecordCoverage(renderer.frame, renderer.guest_draws,
                                        *coverage);
 }
-extern "C" bool Stage8Hud03ProbeEnabled() {
+extern "C" bool IronManHud03ProbeEnabled() {
   return g_hud03_probe_log.file.is_open();
 }
-extern "C" bool Stage8Hud03AliasClearEnabled() {
+extern "C" bool IronManHud03AliasClearEnabled() {
   return renderer.hud03_alias_clear;
 }
-extern "C" bool Stage8Hud03RadarReadbackEnabled() {
+extern "C" bool IronManHud03RadarReadbackEnabled() {
   return renderer.hud03_radar_readback;
 }
-extern "C" void Stage8Hud03ClearProbeRecord(
+extern "C" void IronManHud03ClearProbeRecord(
     const NativeHud03ClearProbe *probe) {
   if (!probe)
     return;
   g_hud03_probe_log.RecordClear(renderer.frame, renderer.guest_draws, *probe);
 }
-extern "C" void Stage8Draw(const NativeStage8Draw *draw) {
+extern "C" void IronManDraw(const NativeIronManDraw *draw) {
   try {
     renderer.Add(*draw);
   } catch (const std::exception &e) {
@@ -7047,7 +7047,7 @@ extern "C" void Stage8Draw(const NativeStage8Draw *draw) {
     ++renderer.skipped[1];
   }
 }
-extern "C" bool Stage8Resolve(const NativeStage8Resolve *request) {
+extern "C" bool IronManResolve(const NativeIronManResolve *request) {
   try {
     return renderer.Resolve(*request);
   } catch (const std::exception &e) {
@@ -7055,11 +7055,11 @@ extern "C" bool Stage8Resolve(const NativeStage8Resolve *request) {
     return false;
   }
 }
-extern "C" void Stage8PreparationTime(double ms, double translation) {
+extern "C" void IronManPreparationTime(double ms, double translation) {
   renderer.prepare_ms += ms;
   renderer.translation_ms += translation;
 }
-extern "C" void Stage8CpuWait(bool entering) {
+extern "C" void IronManCpuWait(bool entering) {
   if (entering)
     renderer.idle_start = Clock::now();
   else if (renderer.idle_start != Clock::time_point{}) {
@@ -7069,7 +7069,7 @@ extern "C" void Stage8CpuWait(bool entering) {
     renderer.idle_start = {};
   }
 }
-extern "C" void Stage8GuestTiming(uint32_t address, double ms) {
+extern "C" void IronManGuestTiming(uint32_t address, double ms) {
   unsigned i = address == 0x822EDB20   ? 0
                : address == 0x822EE610 ? 1
                : address == 0x82326948 ? 2
@@ -7078,21 +7078,21 @@ extern "C" void Stage8GuestTiming(uint32_t address, double ms) {
   guest_micros[i].fetch_add(uint64_t(ms * 1000), std::memory_order_relaxed);
   guest_calls[i].fetch_add(1, std::memory_order_relaxed);
 }
-extern "C" bool Stage8ManualTelemetryActive() {
+extern "C" bool IronManManualTelemetryActive() {
   return manual_telemetry.Active();
 }
-extern "C" void Stage8ManualCall(uint32_t site, uint32_t target,
+extern "C" void IronManManualCall(uint32_t site, uint32_t target,
                                  uint32_t object, uint32_t depth, double ms) {
   manual_telemetry.Call(site, target, object, depth, ms);
 }
-extern "C" void Stage8ManualPhysicsGuard(uint32_t pc, float requested,
+extern "C" void IronManManualPhysicsGuard(uint32_t pc, float requested,
                                          float safe) {
   manual_telemetry.PhysicsGuard(pc, requested, safe);
 }
-Stage8GuestScope::Stage8GuestScope(uint32_t pc)
+IronManGuestScope::IronManGuestScope(uint32_t pc)
     : address(pc), start(uint64_t(Clock::now().time_since_epoch().count())),
       cpu_start(ThreadCpuMs()) {}
-Stage8GuestScope::~Stage8GuestScope() {
+IronManGuestScope::~IronManGuestScope() {
   const unsigned i = address == 0x822EDB20   ? 0
                      : address == 0x822EE610 ? 1
                      : address == 0x82326948 ? 2
@@ -7101,17 +7101,17 @@ Stage8GuestScope::~Stage8GuestScope() {
   guest_cpu_micros[i].fetch_add(
       uint64_t(std::max(0.0, ThreadCpuMs() - cpu_start) * 1000),
       std::memory_order_relaxed);
-  Stage8GuestTiming(
+  IronManGuestTiming(
       address,
       std::chrono::duration<double, std::milli>(
           Clock::duration(Clock::now().time_since_epoch().count() - start))
           .count());
 }
-extern "C" void Stage8AttachWriteWatch(IPhysicalWriteWatch *watch) {
+extern "C" void IronManAttachWriteWatch(IPhysicalWriteWatch *watch) {
   texture_watch.watch = watch;
   texture_watch.registration = watch->AddWriteListener(texture_watch);
 }
-extern "C" void Stage8Skip(uint32_t reason) {
+extern "C" void IronManSkip(uint32_t reason) {
   if (reason < 8)
     ++renderer.skipped[reason];
   if (renderer.AuditFrame())
@@ -7119,7 +7119,7 @@ extern "C" void Stage8Skip(uint32_t reason) {
                        << ",\"packet\":" << renderer.guest_draws
                        << ",\"reason\":" << reason << "}\n";
 }
-extern "C" void Stage8ObserveDraw(const Stage8DrawInfo *info, const uint32_t *r,
+extern "C" void IronManObserveDraw(const IronManDrawInfo *info, const uint32_t *r,
                                   const uint8_t *, uint32_t) {
   ++renderer.guest_draws;
   renderer.indexed_draws += info->indexed;
@@ -7155,7 +7155,7 @@ extern "C" void Stage8ObserveDraw(const Stage8DrawInfo *info, const uint32_t *r,
     renderer.audit_log << "]}\n";
   }
 }
-extern "C" void Stage8Resource(uint32_t kind, uint32_t slot, uint32_t address,
+extern "C" void IronManResource(uint32_t kind, uint32_t slot, uint32_t address,
                                const uint32_t *desc, uint32_t words,
                                const uint8_t *, uint32_t bytes) {
   auto key = Mix(Mix(kind, address), Hash(desc, words * 4));
@@ -7187,7 +7187,7 @@ extern "C" void Stage8Resource(uint32_t kind, uint32_t slot, uint32_t address,
     renderer.resources << "],\"snapshot_bytes_available\":" << bytes << "}\n";
   }
 }
-extern "C" void Stage8Hook(uint32_t address, const uint32_t *args, uint32_t lr,
+extern "C" void IronManHook(uint32_t address, const uint32_t *args, uint32_t lr,
                             const uint8_t *payload, uint32_t payload_bytes) {
   if (renderer.camera_probe && payload && payload_bytes &&
       (address == 0x82327460 || address == 0x82327540)) {
@@ -7215,10 +7215,10 @@ extern "C" void Stage8Hook(uint32_t address, const uint32_t *args, uint32_t lr,
     }
 }
 
-extern "C" void Stage8CpuMetric(uint32_t stage, double ms) {
+extern "C" void IronManCpuMetric(uint32_t stage, double ms) {
   if (stage < renderer.cpu_metrics.size())
     renderer.cpu_metrics[stage] += ms;
 }
-extern "C" bool Stage8MetadataEnabled() {
+extern "C" bool IronManMetadataEnabled() {
   return renderer.metadata || renderer.AuditFrame();
 }

@@ -9,9 +9,9 @@
     else                                                                       \
       __imp__##symbol(ctx, base);                                              \
   }
-PROFILE_FACTORY(sub_8224F0E0, Stage8ProfiledResourceFactory)
-PROFILE_FACTORY(sub_8220E460, Stage8ProfiledEntityFactory)
-PROFILE_FACTORY(sub_8224DB40, Stage8ProfiledResourceLoad)
-PROFILE_FACTORY(sub_8220AFE8, Stage8ProfiledPhysicsLoad)
-PROFILE_FACTORY(sub_822DDF98, Stage8ProfiledCommandDrain)
-PROFILE_FACTORY(sub_822EE040, Stage8ProfiledTimedCallbacks)
+PROFILE_FACTORY(sub_8224F0E0, IronManProfiledResourceFactory)
+PROFILE_FACTORY(sub_8220E460, IronManProfiledEntityFactory)
+PROFILE_FACTORY(sub_8224DB40, IronManProfiledResourceLoad)
+PROFILE_FACTORY(sub_8220AFE8, IronManProfiledPhysicsLoad)
+PROFILE_FACTORY(sub_822DDF98, IronManProfiledCommandDrain)
+PROFILE_FACTORY(sub_822EE040, IronManProfiledTimedCallbacks)

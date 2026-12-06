@@ -72,7 +72,7 @@ struct Profiler {
 inline thread_local uint32_t depth = 0;
 struct Call {
   uint32_t site, target, level, object;
-  bool manual = Stage8ManualTelemetryActive();
+  bool manual = IronManManualTelemetryActive();
   uint64_t tick = ironman_tick::sequence.load(std::memory_order_relaxed) / 2;
   std::chrono::steady_clock::time_point start =
       std::chrono::steady_clock::now();
@@ -81,7 +81,7 @@ struct Call {
   ~Call() {
     --depth;
     if (manual) {
-      Stage8ManualCall(site, target, object, level,
+      IronManManualCall(site, target, object, level,
                        std::chrono::duration<double, std::milli>(
                            std::chrono::steady_clock::now() - start)
                            .count());

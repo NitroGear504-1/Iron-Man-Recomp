@@ -2,92 +2,87 @@
   "sourceSnapshot": "ffba385",
   "files": [
     {
-      "path": "iron_man/CMakeLists.txt",
-      "sourceBlob": "64fab70f4c8162279737ea610277f5ec03bf9894",
-      "class": "build / input contract"
-    },
-    {
-      "path": "iron_man/IronMan_manifest.toml",
+      "path": "config/IronMan_manifest.toml",
       "sourceBlob": "79aa2dacc3b531d18f5aa44a1c4bc0f63aa34cf2",
       "class": "local codegen metadata"
     },
     {
-      "path": "iron_man/src/IronMan_hooks.cpp",
+      "path": "src/IronMan_hooks.cpp",
       "sourceBlob": "9c75753fd8ca199f351017b7d34cb84c9eb37b58",
       "class": "host integration / source"
     },
     {
-      "path": "iron_man/src/keyboard_mouse_input.h",
+      "path": "src/keyboard_mouse_input.h",
       "sourceBlob": "1ff4340d1a6c4867a4a50d3bae9bffb566eaf0a9",
       "class": "host integration / source"
     },
     {
-      "path": "iron_man/src/main.cpp",
+      "path": "src/main.cpp",
       "sourceBlob": "41124011a34964f360829e57198c8b192d32927a",
       "class": "host integration / source"
     },
     {
-      "path": "iron_man/src/mouse_input_probe.cpp",
+      "path": "src/mouse_input_probe.cpp",
       "sourceBlob": "61ab04e51ed8139375f0b00a60260ddf284e5042",
       "class": "host integration / source"
     },
     {
-      "path": "iron_man/src/mouse_input_probe.h",
+      "path": "src/mouse_input_probe.h",
       "sourceBlob": "205c1ae445b3780ed9f8b8886185953af8c438d6",
       "class": "host integration / source"
     },
     {
-      "path": "iron_man/src/native_camera_control.cpp",
+      "path": "src/native_camera_control.cpp",
       "sourceBlob": "9c432e702eb0e8b5fd05d1863bc9b9101933bd12",
       "class": "host integration / source"
     },
     {
-      "path": "iron_man/src/native_camera_control.h",
+      "path": "src/native_camera_control.h",
       "sourceBlob": "4b14fcfb724d659e281c1761071e4ee8df408e14",
       "class": "host integration / source"
     },
     {
-      "path": "iron_man/src/native_camera_probe.cpp",
+      "path": "src/native_camera_probe.cpp",
       "sourceBlob": "5f14c1892ec09ee945e8096af2f3675020483a96",
       "class": "host integration / source"
     },
     {
-      "path": "iron_man/src/native_camera_probe.h",
+      "path": "src/native_camera_probe.h",
       "sourceBlob": "ca936f02ab93c3678e546900b0c13438da3147b5",
       "class": "host integration / source"
     },
     {
-      "path": "iron_man/src/native_mouse_camera.cpp",
+      "path": "src/native_mouse_camera.cpp",
       "sourceBlob": "ee2dba30a065d036134ba80b3d0c4b85f00c3636",
       "class": "host integration / source"
     },
     {
-      "path": "iron_man/src/native_mouse_camera.h",
+      "path": "src/native_mouse_camera.h",
       "sourceBlob": "cef4e9942822c5398a975b8ca9d6122154c33ce0",
       "class": "host integration / source"
     },
     {
-      "path": "native_renderer_recomp/include/ironman_renderer/capture_contract.h",
+      "path": "renderer/include/ironman_renderer/capture_contract.h",
       "sourceBlob": "f216f8ee7a6fc90837cc2241db6529154917ccfd",
       "class": "build / input contract"
     },
     {
-      "path": "native_renderer_recomp/src/capture_contract.cpp",
+      "path": "renderer/capture_contract.cpp",
       "sourceBlob": "7bbb286119f12c5c0434800900c6d5b83781909d",
       "class": "host integration / source"
     },
     {
-      "path": "native_renderer_recomp/stage8/keyboard-mouse-profile.psd1",
+      "path": "config/keyboard-mouse-profile.psd1",
       "sourceBlob": "addb941d917b2e6a5bf7f861afc0580ee382439f",
       "class": "build / input contract"
     },
     {
-      "path": "native_renderer_recomp/stage8/native-pc-profile.psd1",
+      "path": "config/native-pc-profile.psd1",
       "sourceBlob": "7c2085ef9ffd6229e2f4b7e11a6d688c69e9a263",
       "class": "build / input contract"
     },
     {
-      "path": "native_renderer_recomp/stage8/tests/partial_hover_input.cpp",
+      "path": "tests/partial_hover_input.cpp",
       "sourceBlob": "e958937b7684655f0545f5ec223c7a2b4d61b453",
       "class": "build / input contract"
     },
@@ -97,147 +92,97 @@
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "native_renderer_recomp/hook_catalog.json",
-      "sourceBlob": "0535119a82e19f5206040b2729ffe8ce358e8726",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/stage8/video_memory.h",
+      "path": "renderer/d3d12/video_memory.h",
       "sourceBlob": "e187b3f9f35c8c369f695748dbc36b7b2260c2d3",
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "native_renderer_recomp/stage8/validation_input.cpp",
-      "sourceBlob": "b94e6e10f81b55fafee34f04aff33fe6f5f4386e",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/stage8/tick_clock.h",
-      "sourceBlob": "fdb85cda4325a26e4d6b02edf24b2ca18c856691",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/stage8/texture_heaps.h",
+      "path": "renderer/d3d12/texture_heaps.h",
       "sourceBlob": "acfb0fada904535583412af0bde6ae1466745fe9",
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "native_renderer_recomp/stage8/simulation_trace.h",
-      "sourceBlob": "70b91c8d20021255c6ba16006462b5c32ff53534",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/stage8/pso_workers.h",
+      "path": "renderer/d3d12/pso_workers.h",
       "sourceBlob": "a83dc42c6d7516a5f30b584163e467169b59c887",
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "native_renderer_recomp/stage8/pipeline_contract.h",
+      "path": "renderer/d3d12/pipeline_contract.h",
       "sourceBlob": "d223b1240b1fe29cd695186f8ac484aca18694b1",
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "native_renderer_recomp/stage8/pipeline_cache.h",
+      "path": "renderer/d3d12/pipeline_cache.h",
       "sourceBlob": "7302fc8cebce3ebfa30adb84193c72e17e02e724",
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "native_renderer_recomp/stage8/bridge.h",
-      "sourceBlob": "c309732a748193b0749ce8c774c8ad0c8c3daa78",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/stage8/guest_probe.h",
-      "sourceBlob": "801283218525cbee81537e27984b281896b9b1de",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/stage8/async_trace.h",
+      "path": "src/runtime/async_trace.h",
       "sourceBlob": "16291941d2fb422c17014325c9cf394b06fff18d",
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "native_renderer_recomp/stage8/guest_gpu_wait.cpp",
-      "sourceBlob": "9648ea28fb3aad2eaf1152a9558f91098ba3b930",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/stage8/guest_driver.cpp",
-      "sourceBlob": "71f1485430e9205024f0bc62c81e3efdad4b91b5",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/stage8/gpu_wait.h",
+      "path": "src/runtime/gpu_wait.h",
       "sourceBlob": "65d7325ac402b962e8c245302ef2c2a83e9b5dc2",
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "native_renderer_recomp/stage8/gpu_texture_upload.h",
+      "path": "renderer/d3d12/gpu_texture_upload.h",
       "sourceBlob": "08c9ff4fc07bfea1ee76aeed5f2786ae2525a8af",
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "native_renderer_recomp/stage8/gpu_draw.h",
-      "sourceBlob": "f8223352a4d24e2278ee43dfec6ab15b8465d42b",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/stage8/developer-missions.psd1",
+      "path": "config/developer-missions.psd1",
       "sourceBlob": "465779ff8f5af7bbef07db25349ae4ddbcab9d7f",
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "native_renderer_recomp/stage8/package/IronMan-native.json",
-      "sourceBlob": "446384aa97c3ce90feda9f3881b7db47883613ca",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/stage8/native_d3d12.cpp",
-      "sourceBlob": "0109de229dd35c7a0bac028d15a00d2c0b1bf0d4",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/stage8/manual_telemetry.h",
+      "path": "src/runtime/manual_telemetry.h",
       "sourceBlob": "e8c5b81b7c0987bf15e9e95b4eec66918f088d1a",
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "native_renderer_recomp/stage8/loading_pacer.h",
+      "path": "src/runtime/loading_pacer.h",
       "sourceBlob": "8f00e2410099b031afab16d92ae34bf25eb6de53",
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "native_renderer_recomp/stage8/guest_registration_probe.cpp",
+      "path": "src/runtime/guest_registration_probe.cpp",
       "sourceBlob": "a85d12a4399f8fb22373982886bb58d785353304",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/stage8/guest_profile_redirects.cpp",
-      "sourceBlob": "69a715d951b94b4782f30b7216c220eb3d0082e9",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "native_renderer_recomp/scripts/Watch-Stage8Telemetry.ps1",
-      "sourceBlob": "b49b8b66adc5a3abebbec54cae93e0d3b58d87dc",
       "class": "host implementation or configuration; see provenance matrix"
     }
   ],
   "newFiles": [
     ".gitignore",
     "README.md",
-    "BUILD.md",
-    "THIRD-PARTY.md",
+    "docs/BUILD.md",
+    "docs/THIRD-PARTY.md",
     "EXPORT-MANIFEST.json",
-    "scripts/Generate-Local.ps1",
-    "native_renderer_recomp/stage8/CMakeLists.txt",
-    "native_renderer_recomp/scripts/Prepare-Stage8.ps1",
-    "native_renderer_recomp/scripts/Start-Stage8.ps1",
-    "PROVENANCE.md",
-    "native_renderer_recomp/scripts/Stage-LocalRuntime.ps1",
-    "native_renderer_recomp/stage8/CMakePresets.json",
-    "native_renderer_recomp/scripts/Test-PartialHoverInput.ps1",
+    "scripts/Generate.ps1",
+    "CMakeLists.txt",
+    "scripts/Prepare-Runtime.ps1",
+    "scripts/Launch.ps1",
+    "docs/PROVENANCE.md",
+    "scripts/Stage-LocalRuntime.ps1",
+    "CMakePresets.json",
+    "scripts/Test-PartialHoverInput.ps1",
     "scripts/Test-SourceCandidate.ps1",
-    ".gitattributes"
+    ".gitattributes",
+    "scripts/Setup.ps1",
+    "scripts/Build.ps1",
+    "src/runtime/validation_input.cpp",
+    "src/runtime/tick_clock.h",
+    "src/runtime/simulation_trace.h",
+    "renderer/d3d12/bridge.h",
+    "src/runtime/guest_probe.h",
+    "src/runtime/guest_gpu_wait.cpp",
+    "renderer/d3d12/guest_driver.cpp",
+    "renderer/d3d12/native_d3d12.cpp",
+    "src/runtime/guest_profile_redirects.cpp",
+    "scripts/Watch-Telemetry.ps1",
+    "renderer/d3d12/gpu_draw.h",
+    "config/IronMan-native.json",
+    "config/hook_catalog.json"
   ],
   "excluded": [
     "game files and locally generated output",
@@ -250,5 +195,72 @@
     "provenance and redistributability of eight exact-behavior replacement sources",
     "project license and ownership approval",
     "controller mapping dataset provenance"
+  ],
+  "adaptedFiles": [
+    {
+      "path": "src/runtime/validation_input.cpp",
+      "sourceBlob": "b94e6e10f81b55fafee34f04aff33fe6f5f4386e",
+      "change": "Project naming and layout adaptation"
+    },
+    {
+      "path": "src/runtime/tick_clock.h",
+      "sourceBlob": "fdb85cda4325a26e4d6b02edf24b2ca18c856691",
+      "change": "Project naming and layout adaptation"
+    },
+    {
+      "path": "src/runtime/simulation_trace.h",
+      "sourceBlob": "70b91c8d20021255c6ba16006462b5c32ff53534",
+      "change": "Project naming and layout adaptation"
+    },
+    {
+      "path": "renderer/d3d12/bridge.h",
+      "sourceBlob": "c309732a748193b0749ce8c774c8ad0c8c3daa78",
+      "change": "Project naming and layout adaptation"
+    },
+    {
+      "path": "src/runtime/guest_probe.h",
+      "sourceBlob": "801283218525cbee81537e27984b281896b9b1de",
+      "change": "Project naming and layout adaptation"
+    },
+    {
+      "path": "src/runtime/guest_gpu_wait.cpp",
+      "sourceBlob": "9648ea28fb3aad2eaf1152a9558f91098ba3b930",
+      "change": "Project naming and layout adaptation"
+    },
+    {
+      "path": "renderer/d3d12/guest_driver.cpp",
+      "sourceBlob": "71f1485430e9205024f0bc62c81e3efdad4b91b5",
+      "change": "Project naming and layout adaptation"
+    },
+    {
+      "path": "renderer/d3d12/native_d3d12.cpp",
+      "sourceBlob": "0109de229dd35c7a0bac028d15a00d2c0b1bf0d4",
+      "change": "Project naming and layout adaptation"
+    },
+    {
+      "path": "src/runtime/guest_profile_redirects.cpp",
+      "sourceBlob": "69a715d951b94b4782f30b7216c220eb3d0082e9",
+      "change": "Project naming and layout adaptation"
+    },
+    {
+      "path": "scripts/Watch-Telemetry.ps1",
+      "sourceBlob": "b49b8b66adc5a3abebbec54cae93e0d3b58d87dc",
+      "change": "Project naming and layout adaptation"
+    },
+    {
+      "path": "renderer/d3d12/gpu_draw.h",
+      "sourceBlob": "f8223352a4d24e2278ee43dfec6ab15b8465d42b",
+      "change": "Host bridge symbol rename"
+    },
+    {
+      "path": "config/IronMan-native.json",
+      "sourceBlob": "446384aa97c3ce90feda9f3881b7db47883613ca",
+      "change": "Runtime naming and layout"
+    },
+    {
+      "path": "config/hook_catalog.json",
+      "sourceBlob": "0535119a82e19f5206040b2729ffe8ce358e8726",
+      "change": "Remove stale numbered codegen file metadata; hooks still use symbols and addresses"
+    }
   ]
 }

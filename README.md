@@ -1,14 +1,10 @@
-# Iron-Man-Recomp — local Stage 8 source candidate
+# Iron-Man-Recomp — local source candidate
 
-Work-in-progress source review. This is not a playable distribution.
-The candidate includes the Stage 8 host renderer, local transformation
-pipeline and PC input integration. It does not redistribute the SDK
-payload, game data, generated game code or guest-derived objects.
+The native D3D12 host renderer and PC input profile are organized under
+renderer/, src/ and config/. Local generation, build and launch entry points
+live in scripts/. This candidate contains no game files or compiled payload.
 
-Eight exact-behavior replacement files still require provenance clearance.
-Until they are cleared or an equivalent independently permissible solution
-is verified, the candidate does not independently reproduce Stage 8.
-
-See [build preparation](BUILD.md), [provenance](PROVENANCE.md),
-[third-party terms](THIRD-PARTY.md) and [export scope](EXPORT-MANIFEST.json).
-No project-wide license has been selected.
+See [build preparation](docs/BUILD.md), [provenance](docs/PROVENANCE.md),
+[third-party terms](docs/THIRD-PARTY.md) and [export scope](EXPORT-MANIFEST.json).
+Eight replacement sources remain withheld. No project license has been
+selected, and the candidate is not ready for publication.

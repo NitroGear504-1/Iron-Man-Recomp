@@ -85,7 +85,7 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
   const uint32_t phase = (seconds >= 45 && seconds < 55 ? 1u : 0u) |
                          (seconds >= 55 && seconds < 58 ? 2u : 0u) |
                          (primary ? 4u : 0u) | (secondary ? 8u : 0u);
-  Stage8TestInput(seconds, phase,
+  IronManTestInput(seconds, phase,
                   ironman_tick::sequence.load(std::memory_order_relaxed) / 2);
   auto *state = reinterpret_cast<rex::xam::X_INPUT_STATE *>(base + output);
   if (ctx.r3.u32)
@@ -115,7 +115,7 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
   const int current = int(seconds);
   if (current != last && current % 5 == 0) {
     last = current;
-    std::fprintf(stderr, "STAGE8_CAMERA_SWEEP seconds=%.3f right_x=%d\n",
+    std::fprintf(stderr, "IRONMAN_CAMERA_SWEEP seconds=%.3f right_x=%d\n",
                  seconds, int(rx));
   }
 }

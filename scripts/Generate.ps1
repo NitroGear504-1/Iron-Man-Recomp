@@ -15,7 +15,7 @@ $tool = Join-Path $SdkInstall 'bin/rexglue.exe'
 if (!(Test-Path -LiteralPath $tool -PathType Leaf)) {
     throw 'Missing ReXGlue code generator. Build the documented exact SDK pin first.'
 }
-$project = Join-Path (Split-Path -Parent $PSScriptRoot) 'iron_man'
+$project = Join-Path (Split-Path -Parent $PSScriptRoot) '.'
 # Keep the local manifest beside its reviewed counterpart so hook discovery and
 # relative generated output paths remain unchanged. Never copy the game.
 $manifest = Join-Path $project '.local/IronMan_manifest.toml'
@@ -23,7 +23,7 @@ $output = Join-Path $project 'generated/default'
 if (Test-Path -LiteralPath $output) { throw 'Use a fresh checkout with no generated/default directory.' }
 $root = (Resolve-Path -LiteralPath $GameRoot).Path.Replace('\','/')
 if ($root -match '["\r\n]') { throw 'Unsupported game path characters.' }
-$template = Get-Content -LiteralPath (Join-Path $project 'IronMan_manifest.toml') -Raw
+$template = Get-Content -LiteralPath (Join-Path $project 'config/IronMan_manifest.toml') -Raw
 $template = $template.Replace('../extracted_game', $root).Replace('["src"]', '["../src"]').Replace('"generated/default"', '"../generated/default"')
 New-Item -ItemType Directory -Path (Split-Path -Parent $manifest) -Force | Out-Null
 Set-Content -LiteralPath $manifest -Value $template -Encoding utf8

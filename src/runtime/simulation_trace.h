@@ -101,7 +101,7 @@ inline float PhysicsDelta(float requested, uint32_t pc) {
           ? std::clamp(std::isfinite(requested) ? requested : 0.0f, 0.0f,
                        1.0f / 60.0f)
           : requested;
-  Stage8ManualPhysicsGuard(pc, requested, safe);
+  IronManManualPhysicsGuard(pc, requested, safe);
   if (TraceEnabled()) {
     static thread_local auto out = Open("physics-prepare.csv");
     out << std::setprecision(9) << Seconds() << ',' << pc << ','

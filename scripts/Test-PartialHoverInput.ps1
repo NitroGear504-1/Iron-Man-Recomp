@@ -1,10 +1,10 @@
 param([Parameter(Mandatory)][string]$SdkSource)
 $ErrorActionPreference='Stop'
-$taskWorkspace=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$taskNative=Join-Path $taskWorkspace 'native_renderer_recomp'
+$taskWorkspace=Split-Path -Parent $PSScriptRoot
+$taskNative=$taskWorkspace
 $taskSdk=(Resolve-Path -LiteralPath $SdkSource).Path
 $taskBuild=Join-Path $taskNative 'out/input02f-tests'
-$taskRuntime=Join-Path $taskNative 'out/stage8-release/runtime'
+$taskRuntime=Join-Path $taskNative 'out/native-release/runtime'
 New-Item -ItemType Directory -Path $taskBuild -Force | Out-Null
 . (Join-Path $taskWorkspace 'scripts/Enter-Environment.ps1')
 # Standalone headless check, not a CMake/CTest target. The allocator forwarder
@@ -12,14 +12,14 @@ New-Item -ItemType Directory -Path $taskBuild -Force | Out-Null
 $taskArgs=@('/nologo','/std:c++latest','/EHsc','/MD','/O2',
   "/I$taskSdk/out/install/win-amd64/include",
   "/I$taskSdk/src",
-  (Join-Path $taskNative 'stage8/tests/partial_hover_input.cpp'),
+  (Join-Path $taskNative 'tests/partial_hover_input.cpp'),
   (Join-Path $taskSdk 'out/install/win-amd64/lib/cmake/rexglue/rexglue_host_alloc_stub.cpp'),
   "/Fo$taskBuild/", "/Fe$taskRuntime/partial_hover_input.exe", '/link',
   "/LIBPATH:$taskSdk/out/install/win-amd64/lib", "/LIBPATH:$taskSdk/out/win-amd64/Release",
   'rexapp.lib','rexbase.lib','rexhid.lib','rexui.lib')
 & clang-cl @taskArgs
 if($LASTEXITCODE -ne 0){throw 'Headless input check did not compile'}
-$taskProfile=Import-PowerShellDataFile (Join-Path $taskNative 'stage8/keyboard-mouse-profile.psd1')
+$taskProfile=Import-PowerShellDataFile (Join-Path $taskNative 'config/keyboard-mouse-profile.psd1')
 $taskBindings=@($taskProfile.settings.Keys|Where-Object{$_ -like 'hid.keybind_*' -and $_ -ne 'hid.keybind_guide'}|ForEach-Object{"--$_=$($taskProfile.settings[$_])"})
 $taskSaved=@{}
 foreach($name in @('IRONMAN_PARTIAL_HOVER','IRONMAN_PARTIAL_HOVER_KEY','IRONMAN_PARTIAL_HOVER_STYLE',

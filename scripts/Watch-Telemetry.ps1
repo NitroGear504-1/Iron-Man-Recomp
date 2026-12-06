@@ -2,7 +2,7 @@ param([Parameter(Mandatory)][int]$GameProcessId,[Parameter(Mandatory)][string]$O
 $ErrorActionPreference='Stop'
 # Observer only: never sends input, pauses, terminates or changes game priority.
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'
-$taskStage=Join-Path (Split-Path -Parent $PSScriptRoot) 'stage8'
+$taskStage=Join-Path (Split-Path -Parent $PSScriptRoot) 'renderer/d3d12'
 $taskGpu=Join-Path $OutputDirectory 'manual-gpu.csv'
 $taskErrors=Join-Path $OutputDirectory 'manual-collector-errors.log'
 $taskNvml=$false;$taskSamples=0;$taskFailures=0;$taskStart=$null;$taskState=$null

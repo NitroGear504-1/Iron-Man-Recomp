@@ -38,13 +38,13 @@ public:
     if ((++swap_count_ % 300) == 0) {
       const auto *gamma = GetGammaRamp256EntryTable();
       REXGPU_INFO(
-          "STAGE8_GAMMA ramp_r=0:{},64:{},128:{},192:{},255:{}",
+          "IRONMAN_GAMMA ramp_r=0:{},64:{},128:{},192:{},255:{}",
           uint32_t(gamma[0].color_10_red), uint32_t(gamma[64].color_10_red),
           uint32_t(gamma[128].color_10_red), uint32_t(gamma[192].color_10_red),
           uint32_t(gamma[255].color_10_red));
     }
     const auto fetch = register_file_->GetTextureFetch(0);
-    Stage8Present(
+    IronManPresent(
         fetch.type == xenos::FetchConstantType::kTexture
             ? uint32_t(fetch.base_address << 12)
             : address & 0x1fffffff,
@@ -53,23 +53,23 @@ public:
 
 protected:
   void PrepareForWait() override {
-    Stage8CpuWait(true);
+    IronManCpuWait(true);
     CommandProcessor::PrepareForWait();
   }
   void ReturnFromWait() override {
     CommandProcessor::ReturnFromWait();
-    Stage8CpuWait(false);
+    IronManCpuWait(false);
   }
   bool SetupContext() override {
-    Stage8AttachWriteWatch(&write_watch_);
-    REXGPU_INFO("NATIVE_STAGE8 PM4/fence frontend only; Xenos ROV, EDRAM GPU "
+    IronManAttachWriteWatch(&write_watch_);
+    REXGPU_INFO("IRONMAN_NATIVE_RENDERER PM4/fence frontend only; Xenos ROV, EDRAM GPU "
                 "storage and ROV shader "
                 "pipelines "
                 "DISABLED");
     return true;
   }
   void ShutdownContext() override {
-    Stage8Shutdown();
+    IronManShutdown();
     shaders_.clear();
   }
   Shader *LoadShader(xenos::ShaderType type, u32, const u32 *code,
@@ -84,7 +84,7 @@ protected:
     return it->second.get();
   }
   bool IssueCopy() override {
-    NativeStage8Resolve resolve{};
+    NativeIronManResolve resolve{};
     auto &request = resolve.request;
     const auto &regs = *register_file_;
     const auto fetch = regs.GetVertexFetch(0);
@@ -123,20 +123,20 @@ protected:
     if (!draw_state::GetResolveInfo(settings_, *register_file_,
                                     physical_memory_, 1, 1, false, false,
                                     request) ||
-        !Stage8Resolve(&resolve))
-      Stage8Skip(5);
+        !IronManResolve(&resolve))
+      IronManSkip(5);
     return true;
   }
   bool IssueDraw(xenos::PrimitiveType primitive, u32 count, IndexBuffer *ib,
                  bool major) override {
-    Stage8CpuScope profile(0);
+    IronManCpuScope profile(0);
     const auto &regs = *register_file_;
     if (regs.Get<xenos::reg::RB_MODECONTROL>().edram_mode ==
         xenos::EDRAMMode::kCopy) {
       profile.Next(6);
       const auto copy_start =
           std::to_underlying(xenos::Register::RB_COPY_CONTROL);
-      Stage8Resource(6, 0, 0, &regs.values[copy_start], 16, nullptr, 0);
+      IronManResource(6, 0, 0, &regs.values[copy_start], 16, nullptr, 0);
       return IssueCopy();
     }
     auto *vs = static_cast<CaptureShader *>(active_vertex_shader_);
@@ -145,7 +145,7 @@ protected:
       vs->AnalyzeUcode(disassembly_, "");
     if (ps)
       ps->AnalyzeUcode(disassembly_, "");
-    Stage8DrawInfo info{};
+    IronManDrawInfo info{};
     info.primitive = u32(primitive);
     info.indices = count;
     info.indexed = ib != nullptr;
@@ -158,8 +158,8 @@ protected:
                      (ps && ps->GetMemExportEMWritten());
     // The metadata recorder consumes descriptors, not snapshot payloads.
     // Execution validates/reads the complete buffers below.
-    Stage8ObserveDraw(&info, regs.values, nullptr, 0);
-    if (Stage8MetadataEnabled()) {
+    IronManObserveDraw(&info, regs.values, nullptr, 0);
+    if (IronManMetadataEnabled()) {
       if (vs)
         for (const auto &binding : vs->Bindings()) {
           const auto fetch = regs.GetVertexFetch(binding.fetch_constant);
@@ -175,7 +175,7 @@ protected:
                          u32(a.is_signed) | (u32(a.is_integer) << 1),
                          u32(a.signed_rf_mode)});
           }
-          Stage8Resource(1, binding.fetch_constant, fetch.address << 2,
+          IronManResource(1, binding.fetch_constant, fetch.address << 2,
                          desc.data(), u32(desc.size()), nullptr, 0);
         }
       for (auto *shader : {vs, ps})
@@ -184,14 +184,14 @@ protected:
                        u32(shader->GetUcodeDataHash() >> 32),
                        u32(shader->GetType()),
                        u32(shader->GetUcodeDwordCount())};
-          Stage8Resource(5, u32(shader->GetType()), sd[0], sd, 4,
+          IronManResource(5, u32(shader->GetType()), sd[0], sd, 4,
                          reinterpret_cast<const u8 *>(shader->GetUcodeDwords()),
                          u32(shader->GetUcodeDwordCount() * 4));
           for (const auto &binding : shader->GetTextureBindings()) {
             const auto fetch = regs.GetTextureFetch(binding.fetch_constant);
             if (fetch.type != xenos::FetchConstantType::kTexture)
               continue;
-            Stage8Resource(2, binding.fetch_constant, fetch.base_address << 12,
+            IronManResource(2, binding.fetch_constant, fetch.base_address << 12,
                            &fetch.dword_0, 6, nullptr, 0);
           }
         }
@@ -203,7 +203,7 @@ protected:
       std::chrono::steady_clock::time_point start;
       double &translation;
       ~Time() {
-        Stage8PreparationTime(std::chrono::duration<double, std::milli>(
+        IronManPreparationTime(std::chrono::duration<double, std::milli>(
                                   std::chrono::steady_clock::now() - start)
                                   .count(),
                               translation);
@@ -212,7 +212,7 @@ protected:
     const bool polygonal = draw_state::IsPrimitivePolygonal(regs);
     if (!info.memexport &&
         !draw_state::IsRasterizationDone(regs, polygonal, false)) {
-      Stage8Skip(7);
+      IronManSkip(7);
       return true;
     }
     if (ps &&
@@ -221,7 +221,7 @@ protected:
     if (!vs || info.memexport ||
         (major && regs.Get<xenos::reg::VGT_OUTPUT_PATH_CNTL>().path_select ==
                       xenos::VGTOutputPath::kTessellationEnable)) {
-      Stage8Skip(1);
+      IronManSkip(1);
       return true;
     }
     const auto vte = regs.Get<xenos::reg::PA_CL_VTE_CNTL>();
@@ -236,13 +236,13 @@ protected:
                           regs.Get<xenos::reg::RB_DEPTHCONTROL>().value,
                           regs.Get<xenos::reg::PA_SU_SC_MODE_CNTL>().value,
                           count};
-      Stage8Resource(7, uint32_t(primitive), uint32_t(info.vs_hash), state, 4,
+      IronManResource(7, uint32_t(primitive), uint32_t(info.vs_hash), state, 4,
                      nullptr, 0);
-      Stage8Skip(3);
+      IronManSkip(3);
       return true;
     }
     if (!count || count > 1048576) {
-      Stage8Skip(4);
+      IronManSkip(4);
       return true;
     }
     // The capture snapshot above is bounded; execution reads the complete IB.
@@ -253,7 +253,7 @@ protected:
                                 size_t(count) * stride)
            : nullptr;
     if (ib && (!full_indices || size_t(count) * stride > ib->length)) {
-      Stage8Skip(4);
+      IronManSkip(4);
       return true;
     }
     const auto program = regs.Get<xenos::reg::SQ_PROGRAM_CNTL>();
@@ -353,7 +353,7 @@ protected:
     auto *tv = translate(vs, true);
     auto *tp = translate(ps, false);
     if (!tv || (ps && !tp)) {
-      Stage8Skip(1);
+      IronManSkip(1);
       return true;
     }
     // The bridge consumes these spans synchronously. Reuse scratch capacity
@@ -398,7 +398,7 @@ protected:
     // invisible packets.
     if (!draw.viewport.xy_extent[0] || !draw.viewport.xy_extent[1] ||
         !draw.scissor.extent[0] || !draw.scissor.extent[1]) {
-      Stage8Skip(2);
+      IronManSkip(2);
       return true;
     }
     auto &sys = draw.system;
@@ -482,13 +482,13 @@ protected:
       auto f = regs.GetVertexFetch(b.fetch_constant);
       if (f.type != xenos::FetchConstantType::kVertex || !f.size ||
           f.size > 4 * 1024 * 1024) {
-        Stage8Skip(4);
+        IronManSkip(4);
         return true;
       }
       const auto *data = GetPhysicalForRead(physical_memory_, f.address << 2,
                                             size_t(f.size) * 4);
       if (!data) {
-        Stage8Skip(4);
+        IronManSkip(4);
         return true;
       }
       draw.streams.push_back({b.fetch_constant, uint32_t(f.address << 2),
@@ -582,7 +582,7 @@ protected:
     profile.Next(4);
     // Vertex texture fetches need their own stage tables, not PS descriptors.
     if (!vs->GetTextureBindingsAfterTranslation().empty()) {
-      Stage8Skip(1);
+      IronManSkip(1);
       return true;
     }
     if (ps) {
@@ -726,7 +726,7 @@ protected:
     // polygon stayed visible. An intermediate implementation also used a
     // wrong 2x MSAA predicate and row-interleaved tile mapping; the validated
     // correction uses 4x MSAA with an x2 X/Y mapping to the 80x16 color tiles.
-    const bool hud_alias_probe = Stage8HudAliasProbeEnabled();
+    const bool hud_alias_probe = IronManHudAliasProbeEnabled();
     if (hud_alias_probe && !ps && clear_info.depth_base == 1440) {
       draw.vs_hash = vs->GetUcodeDataHash();
       NativeHudAliasProbe probe{};
@@ -752,7 +752,7 @@ protected:
                                probe.cond_stream_count && probe.cond_pitch &&
                                probe.cond_msaa && probe.cond_depth_base &&
                                probe.cond_depth_format;
-      Stage8HudAliasProbeRecord(&probe);
+      IronManHudAliasProbeRecord(&probe);
     }
     const bool hud_alias_candidate =
         vs->GetUcodeDataHash() == 751289524084006695ull && !ps &&
@@ -893,15 +893,15 @@ protected:
               }
             }
           if (hud_alias_probe)
-            Stage8HudAliasCoverageRecord(&coverage);
+            IronManHudAliasCoverageRecord(&coverage);
           }
           }
       }
     }
-    const bool hud03_probe = Stage8Hud03ProbeEnabled();
-    const bool hud03_alias_clear = Stage8Hud03AliasClearEnabled();
+    const bool hud03_probe = IronManHud03ProbeEnabled();
+    const bool hud03_alias_clear = IronManHud03AliasClearEnabled();
     const bool hud03_tracking = hud03_probe || hud03_alias_clear ||
-                                Stage8Hud03RadarReadbackEnabled();
+                                IronManHud03RadarReadbackEnabled();
     const bool hud03_relevant = !ps && clear_info.depth_base == 1440 &&
                                 surface.surface_pitch == 200;
     const bool hud03_candidate =
@@ -1090,7 +1090,7 @@ protected:
         probe.coverage_accepted = true;
       }
       if (hud03_probe)
-        Stage8Hud03ClearProbeRecord(&probe);
+        IronManHud03ClearProbeRecord(&probe);
       if (hud03_candidate && clear_state && probe.sample_coverage &&
           probe.tile_coverage && probe.within_bounds && probe.depth_valid) {
         draw.alias_clear_kind = NativeAliasClearKind::kHud1440Pitch200;
@@ -1108,13 +1108,13 @@ protected:
     }
     profile.Next(5);
     if (!draw.indices.empty())
-      Stage8Draw(&draw);
+      IronManDraw(&draw);
     return true;
   }
 
 private:
   uint64_t swap_count_ = 0;
-  NativeStage8Draw scratch_draw_;
+  NativeIronManDraw scratch_draw_;
   const XenosSettings &settings_ = GetXenosSettings();
   DXBCOptions options_;
   DXBCShaderTranslator translator_{
@@ -1133,9 +1133,9 @@ private:
 NullXenosGraphicsDriver::NullXenosGraphicsDriver() = default;
 NullXenosGraphicsDriver::~NullXenosGraphicsDriver() = default;
 Result<void> NullXenosGraphicsDriver::SetSurface(const NativeWindow &w) {
-  if (w.type != NativeWindow::Type::kWin32 || !Stage8Initialize(w.window))
+  if (w.type != NativeWindow::Type::kWin32 || !IronManInitialize(w.window))
     return Err(ErrorCategory::kRuntime,
-               "Native D3D12 stage-6 initialization failed");
+               "Native D3D12 initialization failed");
   return Ok();
 }
 void NullXenosGraphicsDriver::CreateProvider(bool) {}

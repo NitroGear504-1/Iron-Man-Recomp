@@ -9,9 +9,9 @@ if ((git -C $sdk rev-parse HEAD) -ne 'ab174322e988a4f461b5adf0ae8ded366b7a1af9')
 }
 $modules='rexapp rexapu-sdl3 rexapu rexbase rexfilesystem rexgpu rexhid-sdl3 rexhid-xinput rexhid rexkernel rexppc rexui-sdl3 rexui rexxam rexxbdm SDL3 rexgpu-xenos-d3d12 rexgpu-xenos-vulkan' -split ' '
 $bin=Join-Path $sdk 'out/install/win-amd64/bin'
-$runtime=Join-Path $PSScriptRoot '../out/stage8-release/runtime'
-if (!(Test-Path -LiteralPath (Join-Path $runtime 'ironman_native_stage8.exe') -PathType Leaf)) {
-  throw 'Build the Stage 8 executable first.'
+$runtime=Join-Path $PSScriptRoot '../out/native-release/runtime'
+if (!(Test-Path -LiteralPath (Join-Path $runtime 'IronMan.exe') -PathType Leaf)) {
+  throw 'Build the Iron Man executable first.'
 }
 foreach ($module in $modules) {
   $source=Join-Path $bin "$module.dll"

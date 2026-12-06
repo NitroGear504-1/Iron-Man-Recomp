@@ -41,7 +41,7 @@ struct NativeTexture {
   const uint8_t *data = nullptr;
   uint32_t size = 0;
 };
-struct NativeStage8Draw {
+struct NativeIronManDraw {
   uint64_t vs_key = 0, ps_key = 0, vs_hash = 0;
   const std::vector<uint8_t> *vs = nullptr;
   const std::vector<uint8_t> *ps = nullptr;
@@ -132,21 +132,21 @@ struct NativeHud03ClearProbe {
        cond_pitch = false, cond_msaa = false, cond_depth_base = false,
        cond_depth_format = false;
 };
-struct NativeStage8Resolve {
+struct NativeIronManResolve {
   rex::gpu::draw_state::ResolveRequest request;
   uint32_t pitch = 0, source_x = 0, source_y = 0, dest_base = 0, dest_width = 0,
            dest_height = 0;
 };
-extern "C" S6_API void Stage8Draw(const NativeStage8Draw *draw);
-extern "C" S6_API void Stage8HudAliasProbeRecord(const NativeHudAliasProbe *probe);
-extern "C" S6_API bool Stage8HudAliasProbeEnabled();
-extern "C" S6_API void
-Stage8HudAliasCoverageRecord(const NativeHudAliasCoverage *coverage);
-extern "C" S6_API void Stage8Hud03ClearProbeRecord(
+extern "C" IRONMAN_BACKEND_API void IronManDraw(const NativeIronManDraw *draw);
+extern "C" IRONMAN_BACKEND_API void IronManHudAliasProbeRecord(const NativeHudAliasProbe *probe);
+extern "C" IRONMAN_BACKEND_API bool IronManHudAliasProbeEnabled();
+extern "C" IRONMAN_BACKEND_API void
+IronManHudAliasCoverageRecord(const NativeHudAliasCoverage *coverage);
+extern "C" IRONMAN_BACKEND_API void IronManHud03ClearProbeRecord(
     const NativeHud03ClearProbe *probe);
-extern "C" S6_API bool Stage8Hud03ProbeEnabled();
-extern "C" S6_API bool Stage8Hud03AliasClearEnabled();
-extern "C" S6_API bool Stage8Hud03RadarReadbackEnabled();
-extern "C" S6_API void Stage8PreparationTime(double ms, double translation_ms);
-extern "C" S6_API void Stage8AttachWriteWatch(rex::IPhysicalWriteWatch *watch);
-extern "C" S6_API bool Stage8Resolve(const NativeStage8Resolve *request);
+extern "C" IRONMAN_BACKEND_API bool IronManHud03ProbeEnabled();
+extern "C" IRONMAN_BACKEND_API bool IronManHud03AliasClearEnabled();
+extern "C" IRONMAN_BACKEND_API bool IronManHud03RadarReadbackEnabled();
+extern "C" IRONMAN_BACKEND_API void IronManPreparationTime(double ms, double translation_ms);
+extern "C" IRONMAN_BACKEND_API void IronManAttachWriteWatch(rex::IPhysicalWriteWatch *watch);
+extern "C" IRONMAN_BACKEND_API bool IronManResolve(const NativeIronManResolve *request);

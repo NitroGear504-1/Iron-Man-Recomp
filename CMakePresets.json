@@ -2,10 +2,10 @@
   "version": 6,
   "configurePresets": [
     {
-      "name": "stage8-local",
-      "displayName": "Stage 8 (locally generated game, exact SDK)",
+      "name": "native-local",
+      "displayName": "Iron Man (local generation, exact SDK)",
       "generator": "Ninja",
-      "binaryDir": "${sourceDir}/../out/stage8-release",
+      "binaryDir": "${sourceDir}/out/native-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_CXX_COMPILER": "clang++",
@@ -16,9 +16,9 @@
   ],
   "buildPresets": [
     {
-      "name": "stage8-local",
-      "configurePreset": "stage8-local",
-      "targets": ["ironman_native_stage8"]
+      "name": "native-local",
+      "configurePreset": "native-local",
+      "targets": ["IronMan"]
     }
   ]
 }

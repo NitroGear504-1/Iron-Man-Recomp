@@ -7,13 +7,13 @@ if($ControlProfile -eq 'PC'){
   $KeyboardMouse=$RawMouse=$NativeCamera=$ActorProbe=$true
 }
 if($RawMouse -and !$KeyboardMouse){throw '-RawMouse requires -KeyboardMouse'}
-$taskRoot=Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$taskRoot=Split-Path -Parent $PSScriptRoot
 if(!$ListDeveloperMissions){
   if(!$GameRoot -or !(Test-Path -LiteralPath (Join-Path $GameRoot 'Default.xex') -PathType Leaf)){throw 'Pass -GameRoot with your local extracted game.'}
   $GameRoot=(Resolve-Path -LiteralPath $GameRoot).Path
 }
 if($DeveloperMission -or $ListDeveloperMissions){
-  $taskMissionCatalog=Import-PowerShellDataFile (Join-Path $PSScriptRoot '../stage8/developer-missions.psd1')
+  $taskMissionCatalog=Import-PowerShellDataFile (Join-Path $PSScriptRoot '../config/developer-missions.psd1')
   if($ListDeveloperMissions){
     if($DeveloperMission){throw 'Use -ListDeveloperMissions alone to list identifiers.'}
     foreach($taskLevel in $taskMissionCatalog.Levels){
@@ -30,12 +30,12 @@ if($DeveloperMission -or $ListDeveloperMissions){
   }
   $TitleArguments="-level $DeveloperMission -mission $($taskMissionCatalog.Mission)"
 }
-if(!$PSBoundParameters.ContainsKey('HDR')){$HDR=[bool](Get-Content (Join-Path $taskRoot 'native_renderer_recomp/stage8/package/IronMan-native.json') -Raw|ConvertFrom-Json).hdr}
-$taskRuntime=Join-Path $taskRoot 'native_renderer_recomp/out/stage8-release/runtime'
-if(Get-Process ironman_recomp,ironman_native_stage*,ironman_stage*_oracle -ErrorAction SilentlyContinue){throw 'Close the running title first'}
-$taskOutput=Join-Path $taskRoot ("native_renderer_recomp/captures/"+(Get-Date -Format 'yyyyMMdd-HHmmss'))
+if(!$PSBoundParameters.ContainsKey('HDR')){$HDR=[bool](Get-Content (Join-Path $taskRoot 'config/IronMan-native.json') -Raw|ConvertFrom-Json).hdr}
+$taskRuntime=Join-Path $taskRoot 'out/native-release/runtime'
+if(Get-Process IronMan,ironman_recomp,ironman_native_stage* -ErrorAction SilentlyContinue){throw 'Close the running title first'}
+$taskOutput=Join-Path $taskRoot ("captures/"+(Get-Date -Format 'yyyyMMdd-HHmmss'))
 if($ClearCache){
-  $cacheDir = Join-Path $taskRoot 'native_renderer_recomp/cache/stage8/pipelines'
+  $cacheDir = Join-Path $taskRoot 'out/cache/pipelines'
   if(Test-Path $cacheDir){ Remove-Item -Recurse -Force $cacheDir }
 }
 New-Item -ItemType Directory -Force $taskOutput|Out-Null
@@ -48,11 +48,11 @@ if($DeveloperMission){
   Write-Output "Developer mission: $DeveloperMission / $($taskMissionCatalog.Mission); isolated user data: $taskUserRoot"
 }
 $taskInfo=[Diagnostics.ProcessStartInfo]::new()
-$taskInfo.FileName=Join-Path $taskRuntime 'ironman_native_stage8.exe';$taskInfo.WorkingDirectory=$taskRuntime
+$taskInfo.FileName=Join-Path $taskRuntime 'IronMan.exe';$taskInfo.WorkingDirectory=$taskRuntime
 $taskInfo.UseShellExecute=$false;$taskInfo.CreateNoWindow=$true
 $taskInfo.Environment['IRONMAN_VISUAL_SNAPSHOT']=$(if($VisualSnapshot){'1'}else{'0'})
 $taskInfo.Environment['IRONMAN_MANUAL_TELEMETRY']=$(if($Telemetry){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_NATIVE_PIPELINE_CACHE']=Join-Path $taskRoot $(if($HDR){'native_renderer_recomp/cache/stage8/hdr-pipelines'}else{'native_renderer_recomp/cache/stage8/pipelines'})
+$taskInfo.Environment['IRONMAN_NATIVE_PIPELINE_CACHE']=Join-Path $taskRoot $(if($HDR){'out/cache/hdr-pipelines'}else{'out/cache/pipelines'})
 $taskInfo.Environment['IRONMAN_RENDER_SCALE']='1.0'
 $taskInfo.Environment['IRONMAN_NATIVE_BUFFER_WATCH']='1'
 $taskInfo.Environment['IRONMAN_NATIVE_NO_DEPTH']='0'
@@ -97,7 +97,7 @@ if($GuestCollisionReference){
   }
   [ordered]@{GuestCollisionReference=$true;SafeSimulation=$taskInfo.Environment['IRONMAN_SAFE_SIMULATION'];Flags=$taskReferenceFlags} |
     ConvertTo-Json | Set-Content -LiteralPath (Join-Path $taskOutput 'collision-reference.json') -Encoding utf8
-  Write-Output 'Guest collision reference: five original guest kernels; Stage 8 timestep unchanged.'
+  Write-Output 'Guest collision reference: five original guest kernels; native timestep unchanged.'
 }
 $taskInfo.Environment['IRONMAN_REGISTRATION_PROFILE']='0'
 $taskInfo.Environment['IRONMAN_NATIVE_TONE_MAPPING']='1'
@@ -144,12 +144,12 @@ foreach($taskArg in @(
  '--title.game_writable=false','--runtime.writable_code_segments=false','--apu.max_queued_frames=32',
  "--title.game_root=$GameRoot",
  "--app.user_root=$taskUserRoot",
- "--app.cache_root=$(Join-Path $taskRoot 'native_renderer_recomp/cache/stage8')",
+ "--app.cache_root=$(Join-Path $taskRoot 'out/cache')",
  "--app.log_root=$taskOutput",
  "--hid.sdl.mappings_file=$(Join-Path $taskRuntime 'gamecontrollerdb.txt')"
 )){$taskInfo.ArgumentList.Add($taskArg)}
 if($KeyboardMouse){
-  $taskProfile=Import-PowerShellDataFile (Join-Path $taskRoot 'native_renderer_recomp/stage8/keyboard-mouse-profile.psd1')
+  $taskProfile=Import-PowerShellDataFile (Join-Path $taskRoot 'config/keyboard-mouse-profile.psd1')
   foreach($taskName in $taskProfile.settings.Keys){
     $taskInfo.ArgumentList.Add("--$taskName=$($taskProfile.settings[$taskName])")
   }
@@ -166,7 +166,7 @@ if($KeyboardMouse){
   }
 }
 if($ControlProfile -eq 'PC'){
-  $taskPC=Import-PowerShellDataFile (Join-Path $PSScriptRoot '../stage8/native-pc-profile.psd1')
+  $taskPC=Import-PowerShellDataFile (Join-Path $PSScriptRoot '../config/native-pc-profile.psd1')
   foreach($taskName in $taskPC.defaults.Keys){
     if(!$taskInfo.Environment.ContainsKey($taskName)){
       $taskInfo.Environment[$taskName]=[string]$taskPC.defaults[$taskName]
@@ -184,11 +184,11 @@ if($Telemetry){
  $taskMonitor=[Diagnostics.ProcessStartInfo]::new()
  $taskMonitor.FileName=Join-Path $PSHOME 'pwsh.exe'
  $taskMonitor.UseShellExecute=$false;$taskMonitor.CreateNoWindow=$true
- foreach($taskArg in @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Watch-Stage8Telemetry.ps1'),'-GameProcessId',[string]$taskGame.Id,'-OutputDirectory',$taskOutput)){$taskMonitor.ArgumentList.Add($taskArg)}
+ foreach($taskArg in @('-NoProfile','-File',(Join-Path $PSScriptRoot 'Watch-Telemetry.ps1'),'-GameProcessId',[string]$taskGame.Id,'-OutputDirectory',$taskOutput)){$taskMonitor.ArgumentList.Add($taskArg)}
  $taskCollector=[Diagnostics.Process]::Start($taskMonitor);$taskCollector.Dispose()
  Write-Output 'Manual telemetry armed. In gameplay press F6 for 30 seconds; F7 marks AI anomalies, F8 unprovoked barrel explosions, F9 shot/hit barrel explosions. The game stays open afterward.'
 }
-Write-Output "Native Stage 8 PID=$($taskGame.Id); one-frame submission worker=$(!$Synchronous); captures/logs: $taskOutput. Close the window to exit."
+Write-Output "Iron Man PID=$($taskGame.Id); one-frame submission worker=$(!$Synchronous); captures/logs: $taskOutput. Close the window to exit."
 if($KeyboardMouse){Write-Output "Keyboard and mouse profile on: WASD move, mouse looks, Space A, Escape B, X, Y, Q/E shoulders, Z/RMB left trigger, C/LMB right trigger, F/G stick presses, arrows D pad, Return start, Tab back. F2 toggles the captured mouse. Inverted Y=$(if($InvertMouseY){'on'}else{'off'})."}
 if($RawMouse){Write-Output "Native mouse camera on: the mouse distance drives the camera at a fixed rate, the guest stick deadzone no longer discards small moves, and the mouse never reaches the title stick, so the camera never turns twice."}
 $taskGame.Dispose()

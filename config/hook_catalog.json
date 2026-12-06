@@ -8,7 +8,6 @@
       "address": "0x822EE610",
       "role": "Application render dispatch",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.70.cpp",
       "line": 10991,
       "directCalls": [
         "sub_822DDE28",
@@ -56,7 +55,6 @@
       "address": "0x82247E80",
       "role": "Scene list traversal",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.67.cpp",
       "line": 6993,
       "directCalls": [
         "sub_82254788",
@@ -68,7 +66,6 @@
       "address": "0x8224A3E8",
       "role": "Mesh/object render candidate",
       "confidence": "medium",
-      "source": "../iron_man/generated/default/IronMan_recomp.39.cpp",
       "line": 6937,
       "directCalls": [
         "sub_8229DAB8",
@@ -86,7 +83,6 @@
       "address": "0x82241E38",
       "role": "CPU-generated vertex/staging candidate",
       "confidence": "medium",
-      "source": "../iron_man/generated/default/IronMan_recomp.99.cpp",
       "line": 6901,
       "directCalls": [
         "sub_821745A0"
@@ -97,7 +93,6 @@
       "address": "0x8223F8A0",
       "role": "Material/shader state setup",
       "confidence": "medium",
-      "source": "../iron_man/generated/default/IronMan_recomp.65.cpp",
       "line": 6788,
       "directCalls": [
         "sub_82255478",
@@ -114,7 +109,6 @@
       "address": "0x82327620",
       "role": "Shader resource binding, stage to verify",
       "confidence": "medium",
-      "source": "../iron_man/generated/default/IronMan_recomp.72.cpp",
       "line": 12343,
       "directCalls": [
         "sub_82328CD8",
@@ -126,7 +120,6 @@
       "address": "0x823278D8",
       "role": "Shader resource binding, stage to verify",
       "confidence": "medium",
-      "source": "../iron_man/generated/default/IronMan_recomp.74.cpp",
       "line": 12139,
       "directCalls": [
         "sub_82328CD8",
@@ -138,7 +131,6 @@
       "address": "0x82327460",
       "role": "Float4 constant bank upload",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.10.cpp",
       "line": 12257,
       "directCalls": []
     },
@@ -147,7 +139,6 @@
       "address": "0x82327540",
       "role": "Float4 constant bank upload",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.0.cpp",
       "line": 12178,
       "directCalls": []
     },
@@ -156,7 +147,6 @@
       "address": "0x822545A8",
       "role": "Texture/sampler wrapper",
       "confidence": "medium",
-      "source": "../iron_man/generated/default/IronMan_recomp.38.cpp",
       "line": 7349,
       "directCalls": [
         "sub_8231DEF0",
@@ -168,7 +158,6 @@
       "address": "0x82321210",
       "role": "Device creation",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.61.cpp",
       "line": 12218,
       "directCalls": [
         "sub_826148D8",
@@ -184,7 +173,6 @@
       "address": "0x8231B270",
       "role": "Surface descriptor sample/pitch/tile calculation",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.3.cpp",
       "line": 12435,
       "directCalls": [
         "sub_8224FD38"
@@ -195,7 +183,6 @@
       "address": "0x8231B8A8",
       "role": "Surface allocation wrapper",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.18.cpp",
       "line": 12124,
       "directCalls": [
         "sub_826148D8",
@@ -212,7 +199,6 @@
       "address": "0x8231B788",
       "role": "Texture creation wrapper",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.78.cpp",
       "line": 11529,
       "directCalls": [
         "sub_826148D8",
@@ -225,7 +211,6 @@
       "address": "0x82327AA8",
       "role": "Vertex declaration construction",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.69.cpp",
       "line": 12471,
       "directCalls": [
         "sub_826074A0"
@@ -236,7 +221,6 @@
       "address": "0x8231E850",
       "role": "Viewport setter",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.6.cpp",
       "line": 12167,
       "directCalls": [
         "sub_8231C1A0"
@@ -247,7 +231,6 @@
       "address": "0x82322E88",
       "role": "Surface resolve/copy candidate",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.71.cpp",
       "line": 12278,
       "directCalls": [
         "sub_8231A8F0",
@@ -267,7 +250,6 @@
       "address": "0x82327B98",
       "role": "Indirect command-buffer emission",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.53.cpp",
       "line": 12101,
       "directCalls": [
         "sub_82320318",
@@ -279,7 +261,6 @@
       "address": "0x82320318",
       "role": "Push-buffer flush/space helper",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.30.cpp",
       "line": 12112,
       "directCalls": [
         "sub_8231FDF0",
@@ -294,7 +275,6 @@
       "address": "0x82326948",
       "role": "Present wrapper calling VdSwap",
       "confidence": "high",
-      "source": "../iron_man/generated/default/IronMan_recomp.11.cpp",
       "line": 12188,
       "directCalls": [
         "sub_82606E20",

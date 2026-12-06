@@ -101,7 +101,7 @@ inline void Check(const uint8_t *base, uint32_t pc) {
   if (std::byteswap(guest) != expected &&
       mismatches.fetch_add(1, std::memory_order_relaxed) < 16)
     std::fprintf(stderr,
-                 "STAGE8_DT_MISMATCH pc=%08x expected=%08x actual=%08x\n", pc,
+                 "IRONMAN_DT_MISMATCH pc=%08x expected=%08x actual=%08x\n", pc,
                  expected, std::byteswap(guest));
 }
 } // namespace ironman_tick
