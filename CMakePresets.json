@@ -9,8 +9,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_CXX_COMPILER": "clang++",
-        "SDK": "$env{IRONMAN_LOCAL_SDK_SOURCE}",
-        "LOCAL_REPLACEMENT_SOURCE": "$env{IRONMAN_LOCAL_REPLACEMENT_SOURCE}"
+        "SDK": "$env{IRONMAN_LOCAL_SDK_SOURCE}"
       }
     }
   ],

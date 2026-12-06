@@ -6,5 +6,6 @@ live in scripts/. This candidate contains no game files or compiled payload.
 
 See [build preparation](docs/BUILD.md), [provenance](docs/PROVENANCE.md),
 [third-party terms](docs/THIRD-PARTY.md) and [export scope](EXPORT-MANIFEST.json).
-Eight replacement sources remain withheld. No project license has been
+The runtime builds with locally generated originals; private optimization
+sources are not required. No project license has been
 selected, and the candidate is not ready for publication.

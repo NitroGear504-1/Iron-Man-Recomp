@@ -1,4 +1,4 @@
-param([ValidateRange(0,600)][int]$TestSeconds=0,[string]$TitleArguments='-level Escape -mission DefaultMission',[switch]$Synchronous,[switch]$Metadata,[switch]$Capture,[switch]$Diagnostics,[switch]$OriginalTone,[switch]$HDR,[switch]$Telemetry,[switch]$VisualSnapshot,[double]$ShadowLift=0.72,[double]$HighlightRoll=0.42,[double]$Exposure=1.16,[switch]$DumpDraws,[switch]$ClearCache,[switch]$KeyboardMouse,[ValidateRange(0.01,100.0)][double]$MouseSensitivity=1.0,[switch]$InvertMouseY,[switch]$MouseProbe,[switch]$MouseProbeInject,[switch]$RawMouse,[switch]$MouseSteps,[switch]$MouseTrace,[switch]$MouseAxisTrace,[switch]$CameraProbe,[switch]$ActorProbe,[switch]$NativeCamera,[switch]$AxisMouse,[switch]$CameraTrace,[switch]$InputProbe,[switch]$ContinuousMouse,[ValidateSet('horizontal','vertical','diagonal','circle','eight','reverse','alternating','small')][string]$MousePattern='horizontal',[ValidateRange(-1,7)][int]$MouseDirection=-1,[ValidateSet('constant','ramp','sinus')][string]$MouseProfile='constant',[ValidateRange(1,4000)][int]$MouseRate=500,[ValidateRange(1,300)][int]$MouseSeconds=10,[ValidateRange(0.1,64.0)][double]$MouseStep=2.0,[switch]$ForceInputCapture,[string]$DeveloperMission,[switch]$ListDeveloperMissions,[switch]$GuestCollisionReference,[string]$GameRoot,[ValidateSet("Legacy","PC")][string]$ControlProfile="Legacy")
+param([ValidateRange(0,600)][int]$TestSeconds=0,[string]$TitleArguments='-level Escape -mission DefaultMission',[switch]$Synchronous,[switch]$Metadata,[switch]$Capture,[switch]$Diagnostics,[switch]$OriginalTone,[switch]$HDR,[switch]$Telemetry,[switch]$VisualSnapshot,[double]$ShadowLift=0.72,[double]$HighlightRoll=0.42,[double]$Exposure=1.16,[switch]$DumpDraws,[switch]$ClearCache,[switch]$KeyboardMouse,[ValidateRange(0.01,100.0)][double]$MouseSensitivity=1.0,[switch]$InvertMouseY,[switch]$MouseProbe,[switch]$MouseProbeInject,[switch]$RawMouse,[switch]$MouseSteps,[switch]$MouseTrace,[switch]$MouseAxisTrace,[switch]$CameraProbe,[switch]$ActorProbe,[switch]$NativeCamera,[switch]$AxisMouse,[switch]$CameraTrace,[switch]$InputProbe,[switch]$ContinuousMouse,[ValidateSet('horizontal','vertical','diagonal','circle','eight','reverse','alternating','small')][string]$MousePattern='horizontal',[ValidateRange(-1,7)][int]$MouseDirection=-1,[ValidateSet('constant','ramp','sinus')][string]$MouseProfile='constant',[ValidateRange(1,4000)][int]$MouseRate=500,[ValidateRange(1,300)][int]$MouseSeconds=10,[ValidateRange(0.1,64.0)][double]$MouseStep=2.0,[switch]$ForceInputCapture,[string]$DeveloperMission,[switch]$ListDeveloperMissions,[string]$GameRoot,[ValidateSet("Legacy","PC")][string]$ControlProfile="Legacy")
 $ErrorActionPreference='Stop'
 if($HDR){throw 'Custom HDR was removed; this build uses the original Stage 4/5 color path.'}
 if($Telemetry -and ($Diagnostics -or $Metadata -or $Capture -or $TestSeconds)) {throw '-Telemetry uses real controls with no debug layer, captures, metadata dump or automatic exit. Press F6 in gameplay.'}
@@ -65,40 +65,10 @@ $taskInfo.Environment['IRONMAN_GUEST_PROBE']='0'
 $taskInfo.Environment['IRONMAN_SAFE_SIMULATION']='1'
 $taskInfo.Environment['IRONMAN_REALTIME_DELTA']='1'
 $taskInfo.Environment['IRONMAN_SIM_TRACE']=$(if($Diagnostics){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_NATIVE_CRT']='1'
 $taskInfo.Environment['IRONMAN_NATIVE_HDR']=$(if($HDR){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_NATIVE_SORTED_MAP']='1'
-$taskInfo.Environment['IRONMAN_VERIFY_SORTED_MAP']='0'
-$taskInfo.Environment['IRONMAN_NATIVE_AABB_UPDATE']='1'
-$taskInfo.Environment['IRONMAN_VERIFY_AABB_UPDATE']='0'
-$taskInfo.Environment['IRONMAN_NATIVE_ASSET_DECODE']='1'
 $taskInfo.Environment['IRONMAN_COOPERATIVE_GPU_WAIT']='1'
 $taskInfo.Environment['IRONMAN_NATIVE_TEXTURE_HEAPS']='1'
-$taskInfo.Environment['IRONMAN_VERIFY_ASSET_DECODE']='0'
-$taskInfo.Environment['IRONMAN_VERIFY_CRT']='0'
-$taskInfo.Environment['IRONMAN_NATIVE_BROADPHASE']='1'
-$taskInfo.Environment['IRONMAN_VERIFY_BROADPHASE']='0'
-$taskInfo.Environment['IRONMAN_NATIVE_ENDPOINTS']='1'
-$taskInfo.Environment['IRONMAN_NATIVE_OVERLAP_BITS']='1'
-$taskInfo.Environment['IRONMAN_NATIVE_NODE_INDICES']='1'
-$taskInfo.Environment['IRONMAN_VERIFY_NODE_INDICES']='0'
-$taskInfo.Environment['IRONMAN_VERIFY_OVERLAP_BITS']='0'
 $taskInfo.Environment['IRONMAN_PACED_LOADING']='1'
-$taskInfo.Environment['IRONMAN_VERIFY_ENDPOINTS']='0'
-if($GuestCollisionReference){
-  # Diagnostic A/B only: dispatch the five collision kernels to their original
-  # generated guest bodies. Keep the existing timestep and all camera settings.
-  $taskReferenceFlags=[ordered]@{}
-  foreach($taskKernel in 'BROADPHASE','AABB_UPDATE','ENDPOINTS','OVERLAP_BITS','NODE_INDICES'){
-    $taskInfo.Environment["IRONMAN_NATIVE_$taskKernel"]='0'
-    $taskInfo.Environment["IRONMAN_VERIFY_$taskKernel"]='0'
-    $taskReferenceFlags["IRONMAN_NATIVE_$taskKernel"]='0'
-    $taskReferenceFlags["IRONMAN_VERIFY_$taskKernel"]='0'
-  }
-  [ordered]@{GuestCollisionReference=$true;SafeSimulation=$taskInfo.Environment['IRONMAN_SAFE_SIMULATION'];Flags=$taskReferenceFlags} |
-    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $taskOutput 'collision-reference.json') -Encoding utf8
-  Write-Output 'Guest collision reference: five original guest kernels; native timestep unchanged.'
-}
 $taskInfo.Environment['IRONMAN_REGISTRATION_PROFILE']='0'
 $taskInfo.Environment['IRONMAN_NATIVE_TONE_MAPPING']='1'
 $taskInfo.Environment['IRONMAN_TONE_LIFT']=[string]$ShadowLift

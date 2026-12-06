@@ -182,7 +182,9 @@
     "scripts/Watch-Telemetry.ps1",
     "renderer/d3d12/gpu_draw.h",
     "config/IronMan-native.json",
-    "config/hook_catalog.json"
+    "config/hook_catalog.json",
+    "scripts/Compare-FrameWindows.ps1",
+    "docs/PERFORMANCE.md"
   ],
   "excluded": [
     "game files and locally generated output",
@@ -192,9 +194,9 @@
     "eight guest replacements pending rights review"
   ],
   "openQuestions": [
-    "provenance and redistributability of eight exact-behavior replacement sources",
+    "private optimization provenance; not required by this build",
     "project license and ownership approval",
-    "controller mapping dataset provenance"
+    "matched physical gameplay and performance"
   ],
   "adaptedFiles": [
     {

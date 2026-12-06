@@ -13,7 +13,7 @@ you want the review tree to remain free of local outputs.
    ```powershell
    ./scripts/Setup.ps1 -SdkSource $sdk
    ./scripts/Generate.ps1 -GameRoot $game -SdkInstall "$sdk/out/install/win-amd64"
-   ./scripts/Build.ps1 -SdkSource $sdk -LocalReplacementSource $replacements
+   ./scripts/Build.ps1 -SdkSource $sdk
    ./scripts/Launch.ps1 -GameRoot $game -ControlProfile PC -DeveloperMission FirstFlight
    ```
 
@@ -23,10 +23,8 @@ you want the review tree to remain free of local outputs.
    IronMan.exe in out/native-release/runtime. It does not read a private
    build or a prepopulated dist directory. Optionally pass
    -ControllerMappings with a locally authorized controller database.
-3. The eight replacement sources in [the provenance review](PROVENANCE.md)
-   are required and are not redistributed. Only use locally authorized
-   files at that boundary. The candidate remains incomplete for contributors
-   who lack those inputs; codegen cannot recreate them.
+3. The standard build uses the locally generated original guest functions.
+   The private optimized replacements are not needed or distributed.
 4. Use -ListDeveloperMissions to list the original developer mission
    selections. Omit PC or use -ControlProfile Legacy for controller input.
    Use -CameraProbe for diagnostic CSVs and -Telemetry without a timer
@@ -42,3 +40,5 @@ return. Repeat controller handoff in PC and controller-only in Legacy.
 Repeat the accepted Mark I to Mark II progression without F2. Compare
 frame-time median and p95 in matched ordinary and charging windows after
 warming each cache. Startup timing is not a gameplay performance result.
+
+See [matched performance review](PERFORMANCE.md) for frame-window comparisons and private per-optimization tests.

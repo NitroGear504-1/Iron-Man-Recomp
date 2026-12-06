@@ -21,13 +21,9 @@ are separately listed. No guest-derived outputs are in the Git tree.
 | nvml_sampler.ps1, package/Run-IronMan.ps1, staged READMEs and audit notes | Nonessential developer/packaging materials; not required by the compile/link pipeline. |
 | Generated guest units, objects, wrappers, SDK payload, controller DB | Local inputs or outputs, untracked. Controller mappings can be supplied independently for validation; the local dataset is not cleared for redistribution here. |
 
-The eight withheld sources are an explicit CMake input. They cannot be
-reconstructed by ReXGlue codegen; they are project replacements separate
-from the original guest bodies. No stub or fallback build is substituted.
-A developer who already has those sources lawfully can validate the local
-integration, but a contributor with only the candidate, SDK and game
-input cannot reproduce the accepted Stage 8 build yet.
-
+The eight withheld sources are not build inputs. Codegen generates the
+original functions, not the private replacements. The standard build
+does not link those overrides or insert substitute implementations.
 ## Replacement origin check
 
 Git attributes both the original fast-path commit 2673343 and the later
@@ -51,7 +47,7 @@ identified third-party license covering the implementation as shipped.
 
 Calling the locally generated originals would avoid including replacement
 source, but has not been verified equivalent for timing or performance.
-It is not substituted by default. Generic CRT, compression or collision
+The standard runtime now retains the original calls. Generic CRT, compression or collision
 libraries are not proven drop-in equivalents for these call boundaries.
 
 The existing controller database identifies SDL_GameControllerDB as its
@@ -60,3 +56,30 @@ is zlib: retain the license notice, credit the actual origin and mark
 modifications if redistributing. The local copy's exact revision and
 modification status are not established, so it remains an optional local
 input, not a vendored database.
+
+## Original-function dispatch review
+
+The names in this table are guest entry points. Each is defined once by
+local codegen and appears in the generated registration table. None is
+redefined by the host integration. Removing the override translation
+units lets the existing generated entry point and indirect registration
+resolve to the original body. No forwarding hook, host signature
+adapter, extra invocation or argument conversion is introduced: the same
+PPC context and guest memory flow through the original codegen ABI,
+including return registers, guest writes and original error/overlap paths.
+
+| Removed private unit | Locally generated entry points | Dispatch detail |
+| --- | --- | --- |
+| AABB update | 82597878 | Guest update and downstream callbacks remain original. Manual telemetry can observe call timing. |
+| Asset decode | 82279748 | Original stream/error behavior; the local asset-constructor wrapper still calls it normally. |
+| Broadphase | 82599710 | Original pair and phantom work. World broadphase instrumentation is a separate entry at 8259B5D0; it selects the original world body or its locally prepared instrumented body once. |
+| Endpoints | 82595C38 | Original endpoint update; no replacement layout or index conversion. |
+| Memory | 82606E20, 826074A0 | Original guest routines keep their copy and memory semantics; hook-catalog references are observations, not definitions. |
+| Node indices | 82594C40 | Original guest indexing, without native SIMD override. |
+| Overlap bits | 82595418 | Original guest mutation. |
+| Sorted map | 82274138, 822740B0 | Both original lookup/update entries remain; no partial override. |
+
+The optimized private checkout is an engineering baseline only. Original
+dispatch does not establish timing parity with those optimizations. The
+optional controller mapping file remains local; no unverified revision
+has been selected for redistribution.
