@@ -4,7 +4,7 @@ $taskRoot=Split-Path -Parent $PSScriptRoot
 $SdkSource = (Resolve-Path -LiteralPath $SdkSource).Path
 $pin = git -C $SdkSource rev-parse HEAD
 if ($LASTEXITCODE -ne 0 -or $pin -ne 'ab174322e988a4f461b5adf0ae8ded366b7a1af9') { throw 'Incorrect SDK source pin.' }
-if (!(Test-Path (Join-Path $taskRoot 'generated/default/sources.cmake'))) { throw 'Run Generate-Local.ps1 first.' }
+if (!(Test-Path (Join-Path $taskRoot 'generated/default/sources.cmake'))) { throw 'Run Generate.ps1 first.' }
 $taskBuild=Join-Path $taskRoot 'out/native-release'
 New-Item -ItemType Directory -Force $taskBuild | Out-Null
 $taskGeneratedBefore=@{}

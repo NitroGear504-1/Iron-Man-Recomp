@@ -20,12 +20,20 @@ foreach ($module in $modules) {
 foreach ($module in $modules) {
   $source=Join-Path $bin "$module.dll"
   $target=Join-Path $runtime "$module.dll"
+  $hash = (Get-FileHash -LiteralPath $source).Hash
+  if ((Test-Path -LiteralPath $target -PathType Leaf) -and (Get-FileHash -LiteralPath $target).Hash -eq $hash) {
+    continue
+  }
   Copy-Item -LiteralPath $source -Destination $target -Force
-  if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+  if ($hash -ne (Get-FileHash -LiteralPath $target).Hash) {
     throw "Payload hash mismatch: $module"
   }
 }
 if ($ControllerMappings) {
-  Copy-Item -LiteralPath $ControllerMappings -Destination (Join-Path $runtime 'gamecontrollerdb.txt')
+  $target = Join-Path $runtime 'gamecontrollerdb.txt'
+  if (!(Test-Path -LiteralPath $target -PathType Leaf) -or
+      (Get-FileHash -LiteralPath $ControllerMappings).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+    Copy-Item -LiteralPath $ControllerMappings -Destination $target -Force
+  }
 }
 "Verified $($modules.Count) runtime modules against the local SDK install."

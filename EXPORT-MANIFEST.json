@@ -87,11 +87,6 @@
       "class": "build / input contract"
     },
     {
-      "path": "scripts/Enter-Environment.ps1",
-      "sourceBlob": "325ab46255cd9b719edf31774a4bab9fab7bf5d8",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
       "path": "renderer/d3d12/video_memory.h",
       "sourceBlob": "e187b3f9f35c8c369f695748dbc36b7b2260c2d3",
       "class": "host implementation or configuration; see provenance matrix"
@@ -184,7 +179,9 @@
     "config/IronMan-native.json",
     "config/hook_catalog.json",
     "scripts/Compare-FrameWindows.ps1",
-    "docs/PERFORMANCE.md"
+    "docs/PERFORMANCE.md",
+    "scripts/Enter-Environment.ps1",
+    "scripts/Local-Environment.ps1"
   ],
   "excluded": [
     "game files and locally generated output",
@@ -194,9 +191,10 @@
     "eight guest replacements pending rights review"
   ],
   "openQuestions": [
-    "private optimization provenance; not required by this build",
     "project license and ownership approval",
-    "matched physical gameplay and performance"
+    "final redistribution review and third-party notice set",
+    "private optimization provenance; private replacements remain excluded",
+    "matched combat and flight-view performance (deferred)"
   ],
   "adaptedFiles": [
     {
@@ -263,6 +261,34 @@
       "path": "config/hook_catalog.json",
       "sourceBlob": "0535119a82e19f5206040b2729ffe8ce358e8726",
       "change": "Remove stale numbered codegen file metadata; hooks still use symbols and addresses"
+    },
+    {
+      "path": "scripts/Enter-Environment.ps1",
+      "sourceBlob": "325ab46255cd9b719edf31774a4bab9fab7bf5d8",
+      "change": "Remove private SDK install layout; set up compiler and Vulkan tooling only"
     }
-  ]
+  ],
+  "developmentMilestone": {
+    "id": "PUBLIC-01B.5",
+    "candidateBase": "f12c99d",
+    "sdkPin": "ab174322e988a4f461b5adf0ae8ded366b7a1af9",
+    "recursiveSdkPins": 16,
+    "gameplay": "User accepted the independently compiled original-function runtime and native PC controls before migration",
+    "workspaceValidation": {
+      "verifiedGameFiles": 227,
+      "generatedGuestUnits": 104,
+      "runtimeLinked": true,
+      "verifiedSdkRuntimeModules": 18,
+      "inputAssertions": 5816,
+      "startup": ["Legacy / Escape", "PC / FirstFlight"],
+      "diagnostics": ["renderer frame captures", "camera probe CSVs"],
+      "incrementalRebuild": "no work to do",
+      "archiveDependency": "No old workspace paths in active SDK and runtime build graphs, caches or launch configuration"
+    },
+    "perfFollowUp": [
+      "FPS drops during combat",
+      "FPS drops at certain flight views"
+    ],
+    "status": "Local development; not licensed for publication by this manifest"
+  }
 }

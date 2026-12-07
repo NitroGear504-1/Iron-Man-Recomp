@@ -24,7 +24,7 @@ executables, assets or generated game code.
 No SDK/runtime payload, reference checkout or tools are redistributed here.
 Do not infer license clearance from a public dependency URL.
 
-## Stage 8 local transformation boundary
+## Local transformation boundary
 
 The wrapper preparer consumes the installed user's locally generated title
 source and separately fetched SDK source. SDK-derived command processor

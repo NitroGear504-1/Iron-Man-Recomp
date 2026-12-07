@@ -1,14 +1,16 @@
-param([Parameter(Mandatory)][string]$SdkSource)
+param([string]$SdkSource)
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/Local-Environment.ps1"
 $taskWorkspace=Split-Path -Parent $PSScriptRoot
 $taskNative=$taskWorkspace
-$taskSdk=(Resolve-Path -LiteralPath $SdkSource).Path
+$taskSdk=Get-LocalPath SdkSource $SdkSource '.local/sdk'
+Assert-PinnedSdk $taskSdk
 $taskBuild=Join-Path $taskNative 'out/input02f-tests'
 $taskRuntime=Join-Path $taskNative 'out/native-release/runtime'
 New-Item -ItemType Directory -Path $taskBuild -Force | Out-Null
 . (Join-Path $taskWorkspace 'scripts/Enter-Environment.ps1')
 # Standalone headless check, not a CMake/CTest target. The allocator forwarder
-# is mandatory for C++ objects exchanged with the SDK DLLs, just as in Stage 8.
+# is mandatory for C++ objects exchanged with the SDK DLLs.
 $taskArgs=@('/nologo','/std:c++latest','/EHsc','/MD','/O2',
   "/I$taskSdk/out/install/win-amd64/include",
   "/I$taskSdk/src",

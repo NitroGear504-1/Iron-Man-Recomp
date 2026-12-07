@@ -1,16 +1,19 @@
-param([ValidateRange(0,600)][int]$TestSeconds=0,[string]$TitleArguments='-level Escape -mission DefaultMission',[switch]$Synchronous,[switch]$Metadata,[switch]$Capture,[switch]$Diagnostics,[switch]$OriginalTone,[switch]$HDR,[switch]$Telemetry,[switch]$VisualSnapshot,[double]$ShadowLift=0.72,[double]$HighlightRoll=0.42,[double]$Exposure=1.16,[switch]$DumpDraws,[switch]$ClearCache,[switch]$KeyboardMouse,[ValidateRange(0.01,100.0)][double]$MouseSensitivity=1.0,[switch]$InvertMouseY,[switch]$MouseProbe,[switch]$MouseProbeInject,[switch]$RawMouse,[switch]$MouseSteps,[switch]$MouseTrace,[switch]$MouseAxisTrace,[switch]$CameraProbe,[switch]$ActorProbe,[switch]$NativeCamera,[switch]$AxisMouse,[switch]$CameraTrace,[switch]$InputProbe,[switch]$ContinuousMouse,[ValidateSet('horizontal','vertical','diagonal','circle','eight','reverse','alternating','small')][string]$MousePattern='horizontal',[ValidateRange(-1,7)][int]$MouseDirection=-1,[ValidateSet('constant','ramp','sinus')][string]$MouseProfile='constant',[ValidateRange(1,4000)][int]$MouseRate=500,[ValidateRange(1,300)][int]$MouseSeconds=10,[ValidateRange(0.1,64.0)][double]$MouseStep=2.0,[switch]$ForceInputCapture,[string]$DeveloperMission,[switch]$ListDeveloperMissions,[string]$GameRoot,[ValidateSet("Legacy","PC")][string]$ControlProfile="Legacy")
+param([ValidateRange(0,600)][int]$TestSeconds=0,[string]$TitleArguments='-level Escape -mission DefaultMission',[switch]$Synchronous,[switch]$Metadata,[switch]$Capture,[switch]$Diagnostics,[switch]$OriginalTone,[switch]$HDR,[switch]$Telemetry,[switch]$VisualSnapshot,[double]$ShadowLift=0.72,[double]$HighlightRoll=0.42,[double]$Exposure=1.16,[switch]$DumpDraws,[switch]$ClearCache,[switch]$KeyboardMouse,[ValidateRange(0.01,100.0)][double]$MouseSensitivity=1.0,[switch]$InvertMouseY,[switch]$MouseProbe,[switch]$MouseProbeInject,[switch]$RawMouse,[switch]$MouseSteps,[switch]$MouseTrace,[switch]$MouseAxisTrace,[switch]$CameraProbe,[switch]$ActorProbe,[switch]$NativeCamera,[switch]$AxisMouse,[switch]$CameraTrace,[switch]$InputProbe,[switch]$ContinuousMouse,[ValidateSet('horizontal','vertical','diagonal','circle','eight','reverse','alternating','small')][string]$MousePattern='horizontal',[ValidateRange(-1,7)][int]$MouseDirection=-1,[ValidateSet('constant','ramp','sinus')][string]$MouseProfile='constant',[ValidateRange(1,4000)][int]$MouseRate=500,[ValidateRange(1,300)][int]$MouseSeconds=10,[ValidateRange(0.1,64.0)][double]$MouseStep=2.0,[switch]$ForceInputCapture,[string]$DeveloperMission,[switch]$ListDeveloperMissions,[string]$GameRoot,[switch]$Wait,[ValidateSet("Legacy","PC")][string]$ControlProfile="Legacy")
 $ErrorActionPreference='Stop'
-if($HDR){throw 'Custom HDR was removed; this build uses the original Stage 4/5 color path.'}
+if($HDR){throw 'Custom HDR was removed; this build uses the original color path.'}
 if($Telemetry -and ($Diagnostics -or $Metadata -or $Capture -or $TestSeconds)) {throw '-Telemetry uses real controls with no debug layer, captures, metadata dump or automatic exit. Press F6 in gameplay.'}
 if($ControlProfile -eq 'PC'){
   if($AxisMouse){throw '-AxisMouse is only available with the legacy control profile'}
   $KeyboardMouse=$RawMouse=$NativeCamera=$ActorProbe=$true
 }
 if($RawMouse -and !$KeyboardMouse){throw '-RawMouse requires -KeyboardMouse'}
-$taskRoot=Split-Path -Parent $PSScriptRoot
-if(!$ListDeveloperMissions){
-  if(!$GameRoot -or !(Test-Path -LiteralPath (Join-Path $GameRoot 'Default.xex') -PathType Leaf)){throw 'Pass -GameRoot with your local extracted game.'}
-  $GameRoot=(Resolve-Path -LiteralPath $GameRoot).Path
+. "$PSScriptRoot/Local-Environment.ps1"
+$taskRoot=$workspace
+if (!$ListDeveloperMissions) {
+  $GameRoot = Get-LocalPath GameRoot $GameRoot 'extracted_game'
+  if (!(Test-Path -LiteralPath (Join-Path $GameRoot 'Default.xex') -PathType Leaf)) {
+    throw 'Missing Default.xex. Set GameRoot or pass -GameRoot with your local extracted game.'
+  }
 }
 if($DeveloperMission -or $ListDeveloperMissions){
   $taskMissionCatalog=Import-PowerShellDataFile (Join-Path $PSScriptRoot '../config/developer-missions.psd1')
@@ -33,13 +36,23 @@ if($DeveloperMission -or $ListDeveloperMissions){
 if(!$PSBoundParameters.ContainsKey('HDR')){$HDR=[bool](Get-Content (Join-Path $taskRoot 'config/IronMan-native.json') -Raw|ConvertFrom-Json).hdr}
 $taskRuntime=Join-Path $taskRoot 'out/native-release/runtime'
 if(Get-Process IronMan,ironman_recomp,ironman_native_stage* -ErrorAction SilentlyContinue){throw 'Close the running title first'}
-$taskOutput=Join-Path $taskRoot ("captures/"+(Get-Date -Format 'yyyyMMdd-HHmmss'))
-if($ClearCache){
-  $cacheDir = Join-Path $taskRoot 'out/cache/pipelines'
-  if(Test-Path $cacheDir){ Remove-Item -Recurse -Force $cacheDir }
+if (!(Test-Path -LiteralPath (Join-Path $taskRuntime 'IronMan.exe') -PathType Leaf)) {
+  throw 'Run Build.ps1 before launching.'
 }
-New-Item -ItemType Directory -Force $taskOutput|Out-Null
-$taskUserRoot=Join-Path $taskRoot 'runtime/user'
+$taskCacheRoot = Get-LocalPath CacheRoot '' 'out/cache'
+$taskCaptureRoot = Get-LocalPath CaptureRoot '' 'captures'
+$taskOutput = Join-Path $taskCaptureRoot (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
+if ($ClearCache) {
+  $cacheDir = Join-Path $taskCacheRoot 'pipelines'
+  if (Test-Path -LiteralPath $cacheDir) {
+    if ((Get-Item -LiteralPath $cacheDir).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+      throw "Cannot clear a redirected pipeline cache: $cacheDir"
+    }
+    Remove-Item -LiteralPath $cacheDir -Recurse -Force
+  }
+}
+New-Item -ItemType Directory -Force -Path $taskOutput | Out-Null
+$taskUserRoot = Get-LocalPath UserRoot '' 'runtime/user'
 if($DeveloperMission){
   # A direct level boot can update the guest profile. Give each developer run
   # a fresh XAM content/profile root; never copy or open the campaign saves.
@@ -52,7 +65,7 @@ $taskInfo.FileName=Join-Path $taskRuntime 'IronMan.exe';$taskInfo.WorkingDirecto
 $taskInfo.UseShellExecute=$false;$taskInfo.CreateNoWindow=$true
 $taskInfo.Environment['IRONMAN_VISUAL_SNAPSHOT']=$(if($VisualSnapshot){'1'}else{'0'})
 $taskInfo.Environment['IRONMAN_MANUAL_TELEMETRY']=$(if($Telemetry){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_NATIVE_PIPELINE_CACHE']=Join-Path $taskRoot $(if($HDR){'out/cache/hdr-pipelines'}else{'out/cache/pipelines'})
+$taskInfo.Environment['IRONMAN_NATIVE_PIPELINE_CACHE']=Join-Path $taskCacheRoot $(if($HDR){'hdr-pipelines'}else{'pipelines'})
 $taskInfo.Environment['IRONMAN_RENDER_SCALE']='1.0'
 $taskInfo.Environment['IRONMAN_NATIVE_BUFFER_WATCH']='1'
 $taskInfo.Environment['IRONMAN_NATIVE_NO_DEPTH']='0'
@@ -114,7 +127,7 @@ foreach($taskArg in @(
  '--title.game_writable=false','--runtime.writable_code_segments=false','--apu.max_queued_frames=32',
  "--title.game_root=$GameRoot",
  "--app.user_root=$taskUserRoot",
- "--app.cache_root=$(Join-Path $taskRoot 'out/cache')",
+ "--app.cache_root=$taskCacheRoot",
  "--app.log_root=$taskOutput",
  "--hid.sdl.mappings_file=$(Join-Path $taskRuntime 'gamecontrollerdb.txt')"
 )){$taskInfo.ArgumentList.Add($taskArg)}
@@ -161,4 +174,11 @@ if($Telemetry){
 Write-Output "Iron Man PID=$($taskGame.Id); one-frame submission worker=$(!$Synchronous); captures/logs: $taskOutput. Close the window to exit."
 if($KeyboardMouse){Write-Output "Keyboard and mouse profile on: WASD move, mouse looks, Space A, Escape B, X, Y, Q/E shoulders, Z/RMB left trigger, C/LMB right trigger, F/G stick presses, arrows D pad, Return start, Tab back. F2 toggles the captured mouse. Inverted Y=$(if($InvertMouseY){'on'}else{'off'})."}
 if($RawMouse){Write-Output "Native mouse camera on: the mouse distance drives the camera at a fixed rate, the guest stick deadzone no longer discards small moves, and the mouse never reaches the title stick, so the camera never turns twice."}
-$taskGame.Dispose()
+try {
+  if ($Wait) {
+    $taskGame.WaitForExit()
+    if ($taskGame.ExitCode -ne 0) {
+      throw "IronMan.exe exited with code $($taskGame.ExitCode); check $taskOutput."
+    }
+  }
+} finally { $taskGame.Dispose() }

@@ -1,18 +1,20 @@
-param([Parameter(Mandatory)][string]$SdkSource)
+param([string]$SdkSource, [string]$PythonExecutable, [ValidateRange(1,16)][int]$Jobs=8)
 $ErrorActionPreference='Stop'
-$sdk=(Resolve-Path -LiteralPath $SdkSource).Path
-$pin='ab174322e988a4f461b5adf0ae8ded366b7a1af9'
-if ((git -C $sdk rev-parse HEAD) -ne $pin) { throw 'Check out the exact SDK pin first.' }
-$dependencies=@(git -C $sdk submodule status --recursive)
-if ($LASTEXITCODE -or $dependencies.Count -ne 16 -or ($dependencies -match '^[-+U]')) {
-    throw 'Initialize and verify all 16 recursive SDK pins first.'
+. "$PSScriptRoot/Local-Environment.ps1"
+$sdk = Get-LocalPath SdkSource $SdkSource '.local/sdk'
+Assert-PinnedSdk $sdk
+$PythonExecutable = Get-LocalPath PythonExecutable $PythonExecutable
+if (!$PythonExecutable) {
+    $PythonExecutable = (Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+}
+if (!$PythonExecutable -or !(Test-Path -LiteralPath $PythonExecutable -PathType Leaf)) {
+    throw 'Python 3 is required by the pinned SDK. Add it to PATH or pass -PythonExecutable.'
 }
 . "$PSScriptRoot/Enter-Environment.ps1"
-$env:REXGLUE_PRESET='win-amd64'
 Push-Location $sdk
 try {
-    Import-Module ./scripts/PSReX/PSReX.psd1
-    Invoke-ReXConfigure
-    ninja -C out/build/win-amd64 -f build-Release.ninja install
+    cmake --preset win-amd64 "-DPYTHON_EXECUTABLE:FILEPATH=$PythonExecutable"
+    if ($LASTEXITCODE) { throw 'SDK configure failed.' }
+    ninja -C out/build/win-amd64 -f build-Release.ninja -j $Jobs install
     if ($LASTEXITCODE) { throw 'SDK install failed.' }
 } finally { Pop-Location }

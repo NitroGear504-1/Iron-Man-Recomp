@@ -27,9 +27,4 @@ if (!(Test-Path -LiteralPath (Join-Path $taskVulkanRoot 'Include\vma\vk_mem_allo
     throw 'Vulkan Memory Allocator is missing. Install the SDK component com.lunarg.vulkan.vma.'
 }
 $env:PATH = "$taskClangBin;$(Join-Path $taskVulkanRoot 'Bin');$env:PATH"
-$taskInstalledPrefix = Join-Path (Split-Path -Parent $PSScriptRoot) 'recomp_project\out\install\win-amd64'
-if (Test-Path -LiteralPath (Join-Path $taskInstalledPrefix 'bin\rexglue.exe')) {
-    $env:PATH = "$(Join-Path $taskInstalledPrefix 'bin');$env:PATH"
-    $env:CMAKE_PREFIX_PATH = "$taskInstalledPrefix;$env:CMAKE_PREFIX_PATH"
-}
 Write-Output "VULKAN_SDK=$env:VULKAN_SDK"

@@ -8,8 +8,7 @@
       "binaryDir": "${sourceDir}/out/native-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_CXX_COMPILER": "clang++",
-        "SDK": "$env{IRONMAN_LOCAL_SDK_SOURCE}"
+        "CMAKE_CXX_COMPILER": "clang++"
       }
     }
   ],

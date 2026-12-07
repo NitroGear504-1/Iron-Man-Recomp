@@ -1,18 +1,36 @@
 param(
- [Parameter(Mandatory)][string]$SdkSource,
+ [string]$SdkSource,
  [string]$ControllerMappings,
- [ValidateRange(1,16)][int]$Jobs=8
+ [ValidateRange(1,16)][int]$Jobs=8,
+ [switch]$Clean
 )
 $ErrorActionPreference='Stop'
-$env:IRONMAN_LOCAL_SDK_SOURCE=(Resolve-Path -LiteralPath $SdkSource).Path
+. "$PSScriptRoot/Local-Environment.ps1"
+$SdkSource = Get-LocalPath SdkSource $SdkSource '.local/sdk'
+$ControllerMappings = Get-LocalPath ControllerMappings $ControllerMappings
+Assert-PinnedSdk $SdkSource
+if (!(Test-Path -LiteralPath (Join-Path $SdkSource 'out/install/win-amd64/bin/rexglue.exe') -PathType Leaf)) {
+    throw 'Run Setup.ps1 for the selected SDK before building.'
+}
+if (!(Test-Path -LiteralPath (Join-Path $workspace 'generated/default/sources.cmake') -PathType Leaf)) {
+    throw 'Run Generate.ps1 before building.'
+}
 . "$PSScriptRoot/Enter-Environment.ps1"
-& "$PSScriptRoot/Prepare-Runtime.ps1" -SdkSource $env:IRONMAN_LOCAL_SDK_SOURCE
-$env:REXGLUE_PRESET='native-local'
-Import-Module (Join-Path $env:IRONMAN_LOCAL_SDK_SOURCE 'scripts/PSReX/PSReX.psd1')
-Push-Location (Split-Path -Parent $PSScriptRoot)
+$buildDirectory = Join-Path $workspace 'out/native-release'
+if ($Clean -and (Test-Path -LiteralPath $buildDirectory)) {
+    foreach ($directory in @((Split-Path -Parent $buildDirectory), $buildDirectory)) {
+        if ((Get-Item -LiteralPath $directory).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Cannot clean through a redirected directory: $directory"
+        }
+    }
+    Remove-Item -LiteralPath $buildDirectory -Recurse -Force
+}
+& "$PSScriptRoot/Prepare-Runtime.ps1" -SdkSource $SdkSource
+Push-Location $workspace
 try {
- Invoke-ReXConfigure
+ cmake --preset native-local "-DSDK:PATH=$SdkSource"
+ if($LASTEXITCODE){throw 'Runtime configure failed. Use -Clean if switching SDKs or moving the workspace.'}
  ninja -C out/native-release -j $Jobs IronMan
  if($LASTEXITCODE){throw 'Runtime build failed.'}
- & "$PSScriptRoot/Stage-LocalRuntime.ps1" -SdkSource $env:IRONMAN_LOCAL_SDK_SOURCE -ControllerMappings $ControllerMappings
+ & "$PSScriptRoot/Stage-LocalRuntime.ps1" -SdkSource $SdkSource -ControllerMappings $ControllerMappings
 } finally { Pop-Location }

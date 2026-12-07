@@ -1,5 +1,11 @@
 # Matched performance review
 
+The user accepted normal gameplay and native PC controls in the independent
+original-function validation runtime. Some FPS drops during combat and at
+certain flight views were observed. Record both as future PERF investigation
+targets; the drops were not quantified or attributed to a subsystem.
+Performance optimization is deferred and is not part of the workspace move.
+
 Compare the standard original-function build against the optimized private
 baseline. Keep the same machine, driver, resolution, settings, SDK pin,
 input profile, and game revision. Use isolated saves, matching gameplay
