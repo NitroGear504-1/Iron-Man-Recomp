@@ -25,6 +25,7 @@ function Read-GeneratedUnit([string]$symbol) {
 }
 # Validate structural sites before writing wrapper outputs.
 $taskLoader = Convert-GuestLoader (Read-GeneratedUnit sub_8210AF40)
+$taskStrings = Convert-GuestStrings (Read-GeneratedUnit sub_8210A2F8)
 $taskBuild=Join-Path $taskRoot 'out/native-release'
 New-Item -ItemType Directory -Force $taskBuild | Out-Null
 $taskGeneratedBefore=@{}
@@ -105,9 +106,6 @@ $taskLoader=[regex]::Replace($taskLoader,'(?m)^(\s*ctx\.lr = (0x[0-9A-Fa-f]+);\r
  $m.Groups[1].Value+$m.Groups[3].Value+'{ ironman_load::Chunk chunk('+$m.Groups[2].Value+','+$taskCallee+'); '+$m.Groups[4].Value+' }'
 })
 [IO.File]::WriteAllText((Join-Path $taskBuild 'IronManPacedLoading.cpp'),'#include "IronMan_funcs.h"'+"`n"+'#include "loading_pacer.h"'+"`n"+'extern "C" REX_FUNC(IronManStringTable); extern "C" REX_FUNC(IronManAssetConstructor);'+"`n"+$taskLoader)
-$taskStrings=[regex]::Match((Read-GeneratedUnit sub_8210A2F8),'(?ms)^DEFINE_REX_FUNC\(sub_8210A2F8\) \{.*?^\}').Value
-foreach($taskAnchor in 'ctx.r1.u32 = ea;','loc_8210A398:','ctx.r3.s64 = 1;'){if(!$taskStrings.Contains($taskAnchor)){throw 'String table continuation anchor changed'}}
-$taskStrings=$taskStrings.Replace('DEFINE_REX_FUNC(sub_8210A2F8)','extern "C" REX_FUNC(IronManStringTable)').Replace('ctx.r1.u32 = ea;','ctx.r1.u32 = ea; ironman_load::Strings strings(base,ctx.r3.u32); if(strings.Resume(ctx)) goto loc_8210A398;').Replace('loc_8210A398:','loc_8210A398: if(strings.Yield(ctx)) goto loc_8210A3EC;').Replace('ctx.r3.s64 = 1;','ctx.r3.s64 = strings.Result();')
 [IO.File]::WriteAllText((Join-Path $taskBuild 'IronManStringTable.cpp'),'#include "IronMan_funcs.h"'+"`n"+'#include "loading_pacer.h"'+"`n"+$taskStrings)
 $taskAsset=[regex]::Match((Read-GeneratedUnit sub_82109200),'(?ms)^DEFINE_REX_FUNC\(sub_82109200\) \{.*?^\}').Value
 if(!$taskAsset){throw 'Asset constructor anchor missing'}

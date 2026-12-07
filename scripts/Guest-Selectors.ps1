@@ -166,3 +166,51 @@ function Convert-GuestLoader([string]$Source) {
         ' if(ctx.r3.u32==2) goto ' + $earlyExit.Label + ';'
     Complete-GuestRoutine $routine IronManPacedLoading ' ironman_load::Scope loading(base,ctx.r3.u32);'
 }
+
+function Assert-GuestStackRestore($Routine, [long]$Pc, [int]$FrameSize) {
+    $site = Get-GuestSite $Routine $Pc addi "r1,r1,$FrameSize"
+    [void](Get-GuestStatement $Routine $site ('ctx\.r1\.s64 = ctx\.r1\.s64 \+ {0};' -f $FrameSize))
+}
+
+function Get-GuestAssignment($Routine, $Site, [string]$Destination, [string]$Value, [int]$Index = 0) {
+    $assignment = Get-GuestStatement $Routine $Site '(?<dst>ctx\.[a-z]+\d+\.[a-z]\d+) = (?<value>[^;]+);' $Index
+    if ($assignment.Groups['dst'].Value -cne $Destination -or $assignment.Groups['value'].Value -cne $Value) {
+        throw ('{0}: invalid assignment operands at 0x{1:X8}.' -f $Routine.Symbol, $Site.Pc)
+    }
+    $assignment
+}
+
+function Convert-GuestStrings([string]$Source) {
+    $routine = Read-GuestRoutine $Source sub_8210A2F8
+    # Resume only after stack setup. Check both the saved stack value and
+    # the updated stack pointer; neither belongs to the host continuation.
+    $frameSize = 112
+    $frame = Get-GuestSite $routine 0x8210A300L stwu "r1,-$FrameSize(r1)" 3
+    [void](Get-GuestStatement $routine $frame ('ea = -{0} \+ ctx\.r1\.u32;' -f $frameSize))
+    [void](Get-GuestStatement $routine $frame 'REX_STACK_STORE_U32\(ea, ctx\.r1\.u32\);' 1)
+    $stack = Get-GuestAssignment $routine $frame 'ctx.r1.u32' 'ea' 2
+    [void](Get-GuestEdge $routine 0x8210A318L ble 0x8210A3ECL)
+    [void](Get-GuestEdge $routine 0x8210A358L blt 0x8210A3ECL)
+    [void](Get-GuestDirectCall $routine 0x8210A38CL 0x82273F08L)
+    Assert-GuestIntCompare $routine 0x8210A390L 29 cmpwi 0
+    $empty = Get-GuestEdge $routine 0x8210A394L ble 0x8210A3ECL
+    Assert-GuestIntCompare $routine 0x8210A3E4L 29 cmplwi 0
+    $loop = Get-GuestEdge $routine 0x8210A3E8L bne 0x8210A398L
+
+    # The accepted wrapper instruments both success returns, including the
+    # path that found no matching table. Preserve both placements.
+    $returns = @($routine.Sites.Values | Where-Object { $_.Op -ceq 'li' -and $_.Args -ceq 'r3,1' } | Sort-Object Pc)
+    if ($returns.Count -ne 2 -or $returns[0].Pc -ne 0x8210A348L -or $returns[1].Pc -ne 0x8210A3ECL) {
+        throw 'Unexpected string result sites.'
+    }
+    foreach ($success in $returns) {
+        $site = Get-GuestSite $routine $success.Pc li 'r3,1'
+        $result = Get-GuestAssignment $routine $site 'ctx.r3.s64' '1'
+        Assert-GuestStackRestore $routine ($site.Pc + 4) $frameSize
+        $value = $result.Groups['value']
+        $routine.Lines[$site.Statements[0]] = $result.Value.Remove($value.Index, $value.Length).Insert($value.Index, 'strings.Result()')
+    }
+    $routine.Lines[$frame.Statements[2]] = $stack.Value + ' ironman_load::Strings strings(base,ctx.r3.u32); if(strings.Resume(ctx)) goto ' + $loop.Label + ';'
+    $routine.Lines[$routine.Labels[0x8210A398L]] += ' if(strings.Yield(ctx)) goto ' + $empty.Label + ';'
+    Complete-GuestRoutine $routine IronManStringTable
+}
