@@ -181,7 +181,9 @@
     "scripts/Compare-FrameWindows.ps1",
     "docs/PERFORMANCE.md",
     "scripts/Enter-Environment.ps1",
-    "scripts/Local-Environment.ps1"
+    "scripts/Local-Environment.ps1",
+    "scripts/Guest-Selectors.ps1",
+    "tests/guest_selectors.ps1"
   ],
   "excluded": [
     "game files and locally generated output",

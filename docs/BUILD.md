@@ -52,7 +52,10 @@ Paths in this file may be absolute or relative to the workspace. Explicit
 arguments, where supported, override their settings and are resolved from the current
 directory. Use ignored locations or paths outside the repo. If generating
 with an explicit `-SdkInstall`, it must be the Release install from the
-same SDK pin used for the build. The optional controller mapping database
+same SDK pin used for the build; its generator must match the install from
+the selected SDK checkout. If using `-GameRoot` for generation, use the same
+option for build and launch or set `GameRoot` in local settings. The optional
+controller mapping database
 must be obtained separately; provide it to each build via the setting or
 argument. A clean build without it stages no mapping database.
 
@@ -73,6 +76,12 @@ generation needs to be repeated, move `generated/default` out of the way,
 then run Generate and Build -Clean. Generate refuses to mix old and new
 generated units. The normal runtime uses the original guest functions and
 requires none of the private optimized replacements.
+
+Preparation checks a local identity receipt produced by Generate against the
+supported XEX, pinned code generator, manifest, and generated source files.
+If an older generated tree has no receipt, move it aside and regenerate; do
+not copy a receipt between output trees. Run the source-only selector fixtures
+with `./tests/guest_selectors.ps1` (no game or SDK needed).
 
 | Local path | Contents |
 | --- | --- |

@@ -2,7 +2,8 @@ param(
  [string]$SdkSource,
  [string]$ControllerMappings,
  [ValidateRange(1,16)][int]$Jobs=8,
- [switch]$Clean
+ [switch]$Clean,
+ [string]$GameRoot
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Local-Environment.ps1"
@@ -25,7 +26,7 @@ if ($Clean -and (Test-Path -LiteralPath $buildDirectory)) {
     }
     Remove-Item -LiteralPath $buildDirectory -Recurse -Force
 }
-& "$PSScriptRoot/Prepare-Runtime.ps1" -SdkSource $SdkSource
+& "$PSScriptRoot/Prepare-Runtime.ps1" -SdkSource $SdkSource -GameRoot $GameRoot
 Push-Location $workspace
 try {
  cmake --preset native-local "-DSDK:PATH=$SdkSource"

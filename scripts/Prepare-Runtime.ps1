@@ -1,10 +1,30 @@
-param([Parameter(Mandatory)][string]$SdkSource)
+param([Parameter(Mandatory)][string]$SdkSource, [string]$GameRoot)
 $ErrorActionPreference='Stop'
-$taskRoot=Split-Path -Parent $PSScriptRoot
+. "$PSScriptRoot/Local-Environment.ps1"
+$taskRoot=$workspace
 $SdkSource = (Resolve-Path -LiteralPath $SdkSource).Path
-$pin = git -C $SdkSource rev-parse HEAD
-if ($LASTEXITCODE -ne 0 -or $pin -ne 'ab174322e988a4f461b5adf0ae8ded366b7a1af9') { throw 'Incorrect SDK source pin.' }
-if (!(Test-Path (Join-Path $taskRoot 'generated/default/sources.cmake'))) { throw 'Run Generate.ps1 first.' }
+Assert-PinnedSdk $SdkSource
+$GameRoot = Get-LocalPath GameRoot $GameRoot 'extracted_game'
+$guestOutput = Join-Path $taskRoot 'generated/default'
+Assert-GuestOutputIdentity $guestOutput $GameRoot $SdkSource
+. "$PSScriptRoot/Guest-Selectors.ps1"
+# Unit numbering is a codegen partitioning detail, not an ABI. Discover
+# each required routine uniquely, then use the aggregate declaration header.
+$taskUnits = @{}
+foreach ($unit in Get-ChildItem $guestOutput -Filter 'IronMan_recomp.*.cpp') {
+  $text = [IO.File]::ReadAllText($unit.FullName)
+  foreach ($match in [regex]::Matches($text,'(?m)^DEFINE_REX_FUNC\((sub_[0-9A-Fa-f]+)\) \{')) {
+    $symbol = $match.Groups[1].Value
+    if ($taskUnits.ContainsKey($symbol)) { throw "Duplicate generated routine: $symbol" }
+    $taskUnits[$symbol] = $unit.FullName
+  }
+}
+function Read-GeneratedUnit([string]$symbol) {
+  if (!$taskUnits.ContainsKey($symbol)) { throw "Missing generated routine: $symbol" }
+  Get-Content -LiteralPath $taskUnits[$symbol] -Raw
+}
+# Validate structural sites before writing wrapper outputs.
+$taskLoader = Convert-GuestLoader (Read-GeneratedUnit sub_8210AF40)
 $taskBuild=Join-Path $taskRoot 'out/native-release'
 New-Item -ItemType Directory -Force $taskBuild | Out-Null
 $taskGeneratedBefore=@{}
@@ -79,32 +99,6 @@ foreach($taskConsumer in @('sub_8223DE60','sub_822944C8','sub_822F0660','sub_822
 if(!$taskText.ToString().Contains('__imp__sub_822C1D68(ctx,base);')){throw 'State transition observation anchor changed'}
 [void]$taskText.Replace('__imp__sub_822C1D68(ctx,base);','IronManObserveActorStateTransition(ctx,base);')
 [IO.File]::WriteAllText((Join-Path $taskBuild 'guest_hooks.cpp'),$taskText.ToString())
-# Unit numbering is a codegen partitioning detail, not an ABI. Discover
-# each required routine uniquely, then use the aggregate declaration header.
-$taskUnits = @{}
-foreach ($unit in Get-ChildItem (Join-Path $taskRoot 'generated/default') -Filter 'IronMan_recomp.*.cpp') {
-  $text = [IO.File]::ReadAllText($unit.FullName)
-  foreach ($match in [regex]::Matches($text,'(?m)^DEFINE_REX_FUNC\((sub_[0-9A-Fa-f]+)\) \{')) {
-    $symbol = $match.Groups[1].Value
-    if ($taskUnits.ContainsKey($symbol)) { throw "Duplicate generated routine: $symbol" }
-    $taskUnits[$symbol] = $unit.FullName
-  }
-}
-function Read-GeneratedUnit([string]$symbol) {
-  if (!$taskUnits.ContainsKey($symbol)) { throw "Missing generated routine: $symbol" }
-  Get-Content -LiteralPath $taskUnits[$symbol] -Raw
-}
-$taskLoader=[regex]::Match((Read-GeneratedUnit sub_8210AF40),'(?ms)^DEFINE_REX_FUNC\(sub_8210AF40\) \{.*?^\}').Value
-$taskDeadline='ctx.f31.f64 = f64(f32(ctx.f0.f64 + ctx.f13.f64));'
-if(!$taskLoader.Contains($taskDeadline)){throw 'Cooperative loading deadline anchor changed'}
-$taskLoader=$taskLoader.Replace('DEFINE_REX_FUNC(sub_8210AF40)','extern "C" REX_FUNC(IronManPacedLoading)').Replace('REX_FUNC_PROLOGUE();','REX_FUNC_PROLOGUE(); ironman_load::Scope loading(base,ctx.r3.u32);').Replace($taskDeadline,'ctx.f31.f64 = f64(f32(ironman_load::Budget(ctx.f0.f64) + ctx.f13.f64));')
-$taskLoader=$taskLoader.Replace('sub_8210A2F8(ctx, base);','IronManStringTable(ctx,base); if(ctx.r3.u32==2) goto loc_8210B4F0;')
-$taskLoader=$taskLoader.Replace('sub_82109200(ctx, base);','IronManAssetConstructor(ctx,base);')
-$taskDrain='if (ctx.cr6.lt) goto loc_8210B45C;'
-if(!$taskLoader.Contains($taskDrain)){throw 'Resumable loading callback loop anchor changed'}
-# Each successful callback has already committed loader+1184. Rejoin the
-# original state-machine deadline check between callbacks, never inside one.
-$taskLoader=$taskLoader.Replace($taskDrain,'if (ctx.cr6.lt) { if(loading.Expired()) goto loc_8210B4E4; goto loc_8210B45C; }')
 $taskLoader=[regex]::Replace($taskLoader,'(?m)^(\s*ctx\.lr = (0x[0-9A-Fa-f]+);\r?\n)(\s*)(sub_([0-9A-Fa-f]+)\(ctx, base\);|REX_CALL_INDIRECT_FUNC\(ctx\.ctr\.u32\);)',{
  param($m)
  $taskCallee=if($m.Groups[5].Success){'0x'+$m.Groups[5].Value}else{'ctx.ctr.u32'}
