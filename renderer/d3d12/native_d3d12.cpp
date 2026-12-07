@@ -1449,20 +1449,54 @@ struct Renderer {
     for (unsigned i = 0; i < 16; ++i)
       gs += "float4 t" + std::to_string(i) + ":TEXCOORD" + std::to_string(i) +
             ";";
-    gs +=
-        "float4 p:SV_Position;};[maxvertexcount(4)]void main(triangle V "
-        "v[3],inout "
-        "TriangleStream<V> s){float2 ar=float2(1280.0/720.0,1.0);"
-        "float2 p0=(v[0].p.xy/v[0].p.w)*ar,p1=(v[1].p.xy/v[1].p.w)*ar,"
-        "p2=(v[2].p.xy/v[2].p.w)*ar;"
-        "float2 e0=p2-p1,e1=p0-p2,e2=p1-p0;"
-        "float3 l=float3(dot(e0,e0),dot(e1,e1),dot(e2,e2));uint "
-        "p=(l.x>l.y&&l.x>l.z)?0:(l.y>l.z?1:2);uint a=(p+1)%3,b=(p+2)%3;V "
-        "d=v[a];d.p=v[a].p+v[b].p-v[p].p;";
+    gs += R"hlsl(
+  float4 p : SV_Position;
+};
+
+float4 FourthCorner(float4 adjacent1, float4 adjacent2, float4 origin) {
+  // Extend in clip/varying space, not in the projected space used for choosing
+  // the diagonal. Summing the endpoints first preserves rounding.
+  return (adjacent1 + adjacent2) - origin;
+}
+
+[maxvertexcount(4)]
+void main(triangle V input[3], inout TriangleStream<V> strip) {
+  float2 screen[3];
+  [unroll]
+  for (uint i = 0; i < 3; ++i) {
+    float4 clip = input[i].p;
+    screen[i] = (clip.xy / clip.w) * float2(1280.0 / 720.0, 1.0);
+  }
+  float3 diagonal;
+  [unroll]
+  for (uint vertex = 0; vertex < 3; ++vertex) {
+    float2 delta = screen[(vertex + 2) % 3] - screen[(vertex + 1) % 3];
+    diagonal[vertex] = dot(delta, delta);
+  }
+  // Pick the corner opposite the longest edge. Strict tests preserve the
+  // original tie priority (2, 1, 0) and behavior of unordered comparisons.
+  uint anchor = 2;
+  if (diagonal.y > diagonal.z)
+    anchor = 1;
+  if (all(diagonal.x > diagonal.yz))
+    anchor = 0;
+  V origin = input[anchor];
+  V adjacent1 = input[(anchor + 1) % 3];
+  V adjacent2 = input[(anchor + 2) % 3];
+  V opposite;
+  opposite.p = FourthCorner(adjacent1.p, adjacent2.p, origin.p);
+)hlsl";
     for (unsigned i = 0; i < 16; ++i)
-      gs += "d.t" + std::to_string(i) + "=v[a].t" + std::to_string(i) +
-            "+v[b].t" + std::to_string(i) + "-v[p].t" + std::to_string(i) + ";";
-    gs += "s.Append(v[p]);s.Append(v[a]);s.Append(v[b]);s.Append(d);}";
+      gs += "  opposite.t" + std::to_string(i) + " = FourthCorner(adjacent1.t" +
+            std::to_string(i) + ", adjacent2.t" + std::to_string(i) +
+            ", origin.t" + std::to_string(i) + ");\n";
+    gs += R"hlsl(
+  strip.Append(origin);
+  strip.Append(adjacent1);
+  strip.Append(adjacent2);
+  strip.Append(opposite);
+}
+)hlsl";
     Check(D3DCompile(gs.data(), gs.size(), nullptr, nullptr, nullptr, "main",
                      "gs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &rectangle_gs,
                      &error),

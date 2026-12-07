@@ -156,3 +156,13 @@ directly to the existing UNORM target. This is the observed transfer
 specification, not an upstream license for the previous shader body.
 
 [hlsl-semantics]: https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-semantics
+
+Rectangle expansion uses the documented [geometry shader stage][d3d-gs]
+triangle input and triangle-strip output. The local compatibility contract
+chooses the opposite corner by squared projected edge length with the fixed
+1280:720 weighting and tie priority 2, 1, 0. The remaining corner is extended
+in homogeneous clip space and independently in all sixteen varying vectors
+by summing the adjacent corners before subtracting the opposite corner.
+The strip retains the original winding and interpolation semantics.
+
+[d3d-gs]: https://learn.microsoft.com/en-us/windows/win32/direct3d11/geometry-shader-stage
