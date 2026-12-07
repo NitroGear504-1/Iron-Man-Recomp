@@ -130,3 +130,18 @@ BSD-attributed system-state assembly or change the upload ABI. The
 expectations. This work was developed with access to the baseline for
 behavioral comparison; it does not grant a license or resolve rights in
 retained project code, prior expressions in history, or local derivatives.
+
+Typed resolve is an integer translation between two half-open rectangles.
+The output pixel is the dispatch coordinate plus destination origin; the
+input pixel is that position displaced by source origin minus destination
+origin. Mip zero is read using [HLSL Texture2D.Load][hlsl-load]; the scalar
+depth or four-component color value is scaled by the existing exposure
+before a typed UAV store. The [dispatch ID][hlsl-dispatch] and
+[RWTexture2D][hlsl-rwtexture] contracts specify the shader interfaces. The
+SDK downscale shader is not a source for this implementation. The host
+continues to choose the typed or direct-copy path, order clears and resolves,
+and apply the same resource states and view formats.
+
+[hlsl-load]: https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-to-load
+[hlsl-dispatch]: https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/sv-dispatchthreadid
+[hlsl-rwtexture]: https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/sm5-object-rwtexture2d

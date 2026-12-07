@@ -1625,19 +1625,35 @@ struct Renderer {
                                                IID_PPV_ARGS(&untile_pipeline)),
             "GPU untile pipeline");
     }
+    constexpr char resolve_code[] = R"hlsl(
+cbuffer ResolveRegion : register(b0) {
+  uint2 extent;
+  uint2 source_origin;
+  uint2 destination_origin;
+  float exposure;
+  uint reserved;
+};
+Texture2D<RESOLVE_TEXEL> source : register(t0);
+RWTexture2D<RESOLVE_TEXEL> destination : register(u0);
+
+[numthreads(8, 8, 1)]
+void main(uint3 thread : SV_DispatchThreadID) {
+  // Map the half-open destination rectangle into the source at mip zero.
+  if (any(thread.xy >= extent))
+    return;
+  uint2 pixel = destination_origin + thread.xy;
+  int2 displacement = int2(source_origin) - int2(destination_origin);
+  RESOLVE_TEXEL texel = source.Load(int3(int2(pixel) + displacement, 0));
+  destination[pixel] = texel * exposure;
+}
+)hlsl";
     for (unsigned depth = 0; depth < 2; ++depth) {
-      const std::string type = depth ? "float" : "float4";
-      const std::string code =
-          "cbuffer C:register(b0){uint2 extent;uint2 source_offset;uint2 "
-          "dest_offset;float exposure;uint unused;}Texture2D<" +
-          type + "> source:register(t0);RWTexture2D<" + type +
-          "> dest:register(u0);[numthreads(8,8,1)]void main(uint3 "
-          "id:SV_DispatchThreadID){if(any(id.xy>=extent))return;dest[id.xy+"
-          "dest_offset]=source.Load(int3(id.xy+source_offset,0))*exposure;}";
+      const D3D_SHADER_MACRO defines[] = {
+          {"RESOLVE_TEXEL", depth ? "float" : "float4"}, {nullptr, nullptr}};
       ComPtr<ID3DBlob> shader;
-      Check(D3DCompile(code.data(), code.size(), nullptr, nullptr, nullptr,
-                       "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
-                       &shader, &error),
+      Check(D3DCompile(resolve_code, sizeof(resolve_code) - 1, nullptr, defines,
+                       nullptr, "main", "cs_5_0",
+                       D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &shader, &error),
             "Native resolve shader");
       ComPtr<ID3D12PipelineState> temporary_resolve_pipeline;
       D3D12_COMPUTE_PIPELINE_STATE_DESC state{};
