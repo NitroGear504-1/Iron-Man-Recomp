@@ -114,3 +114,19 @@ retained project code and selectors, and the rights basis for the title
 metadata, any unresolved regions, local derivatives, and any proposed public
 history that still contains the prior expressions. This change grants no
 license and does not clear publication.
+
+## Renderer leaf remediations (PUBLIC-01B.10B)
+
+The packing change uses the pinned ReXGlue `ab174322`
+`Shader::ConstantRegisterMap` contract
+(`src/gpu/xenos/pipeline/shader/shader.h`) and the Xenos shader register
+banks (`include/rex/xenos/register.h`). Similar sparse traversal in the
+SDK and Xenia did not establish the prior loop's origin. The
+[replacement](../renderer/d3d12/shader_constants.h) copies contiguous runs
+of selected registers as raw bytes, in ascending stage-local order. It
+preserves the minimum float4 staging size and does not replace the adjacent
+BSD-attributed system-state assembly or change the upload ABI. The
+[fixture](../tests/shader_constants.cpp) uses independent per-register
+expectations. This work was developed with access to the baseline for
+behavioral comparison; it does not grant a license or resolve rights in
+retained project code, prior expressions in history, or local derivatives.

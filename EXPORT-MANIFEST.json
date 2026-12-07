@@ -183,7 +183,9 @@
     "scripts/Enter-Environment.ps1",
     "scripts/Local-Environment.ps1",
     "scripts/Guest-Selectors.ps1",
-    "tests/guest_selectors.ps1"
+    "tests/guest_selectors.ps1",
+    "renderer/d3d12/shader_constants.h",
+    "tests/shader_constants.cpp"
   ],
   "excluded": [
     "game files and locally generated output",

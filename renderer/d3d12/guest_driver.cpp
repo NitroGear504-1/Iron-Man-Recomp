@@ -20,6 +20,7 @@
 #include "gpu/xenos/physical_memory.h"
 #include "gpu/xenos/pipeline/shader/shader.h"
 #include "gpu_draw.h"
+#include "shader_constants.h"
 
 namespace rex::gpu::null {
 namespace {
@@ -455,29 +456,12 @@ protected:
         sys.flags |= DXBCShaderTranslator::kSysFlagConvertColor0ToGamma << i;
     }
     profile.Next(2);
-    auto constants = [&](CaptureShader *s, bool vertex,
-                         std::vector<float> &out) {
-      if (!s) {
-        out.resize(4);
-        return;
-      }
-      const auto &map = s->GetConstantRegisterMap();
-      auto base = uint32_t(vertex ? xenos::Register::SHADER_CONSTANT_000_X
-                                  : xenos::Register::SHADER_CONSTANT_256_X);
-      out.resize(std::max(4u, map.float_count * 4));
-      size_t at = 0;
-      for (unsigned word = 0; word < 4; ++word) {
-        uint64_t bits = map.float_bitmap[word];
-        while (bits) {
-          const unsigned i = word * 64 + std::countr_zero(bits);
-          std::memcpy(out.data() + at, &regs.values[base + i * 4], 16);
-          at += 4;
-          bits &= bits - 1;
-        }
-      }
-    };
-    constants(vs, true, draw.vs_constants);
-    constants(ps, false, draw.ps_constants);
+    ironman::d3d12::PackShaderConstants(
+        regs, &vs->GetConstantRegisterMap(), xenos::ShaderType::kVertex,
+        draw.vs_constants);
+    ironman::d3d12::PackShaderConstants(
+        regs, ps ? &ps->GetConstantRegisterMap() : nullptr,
+        xenos::ShaderType::kPixel, draw.ps_constants);
     for (const auto &b : vs->Bindings()) {
       auto f = regs.GetVertexFetch(b.fetch_constant);
       if (f.type != xenos::FetchConstantType::kVertex || !f.size ||
