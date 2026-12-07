@@ -1535,26 +1535,49 @@ struct Renderer {
                                       IID_PPV_ARGS(&resolve_root)),
           "Resolve root");
     {
-      const char *vs = "float4 main(uint i:SV_VertexID):SV_Position{return "
-                       "float4((i==2)?3:-1,(i==1)?-3:1,0,1);}";
-      // Stage 4/5 presented the resolved color directly. Keep the game's own
-      // color/gamma shader work; no extra shoulder, exposure or display LUT.
-      const std::string ps =
-        "cbuffer T:register(b1){float4 tone;};"
-        "Texture2D<float4> source:register(t1);"
-        "float4 main(float4 p:SV_Position):SV_Target{"
-        "float4 c=max(source.Load(int3(uint2(p.xy),0)),0.0);"
-        "float3 lifted=pow(c.rgb,tone.x);"
-        "float3 rolled=(lifted/(1.0+lifted*tone.y))*tone.z;"
-        "return float4(saturate(rolled),c.a);}";
+      // Both the resolved front image and the main-target fallback use this
+      // pixel grid and tone-transfer contract.
+      constexpr char presentation_vs[] = R"hlsl(
+float4 main(uint vertex : SV_VertexID) : SV_Position {
+  // The first three corners of a quad twice the viewport size cover it
+  // without a diagonal inside the pixel grid. Positive clip Y is the top.
+  uint2 corner = uint2(vertex >> 1, vertex) & 1u;
+  float2 clip = float2(-1, 1) + float2(corner) * float2(4, -4);
+  return float4(clip, 0, 1);
+}
+)hlsl";
+      constexpr char presentation_ps[] = R"hlsl(
+cbuffer ToneSettings : register(b1) {
+  float lift;
+  float roll;
+  float exposure;
+  float reserved;
+};
+Texture2D<float4> source : register(t1);
+
+float TransferChannel(float intensity) {
+  float power = pow(max(0.0, intensity), lift);
+  float shoulder = 1.0 + power * roll;
+  float compressed = power / shoulder;
+  return saturate(compressed * exposure);
+}
+
+float4 main(float4 position : SV_Position) : SV_Target {
+  // SV_Position identifies the pixel center; integer conversion selects its
+  // texel directly, without filtering or half-pixel adjustment.
+  float4 sample = source.Load(int3(int2(position.xy), 0));
+  return float4(TransferChannel(sample.r), TransferChannel(sample.g),
+                TransferChannel(sample.b), max(0.0, sample.a));
+}
+)hlsl";
       ComPtr<ID3DBlob> vertex, pixel, error;
-      Check(D3DCompile(vs, std::strlen(vs), nullptr, nullptr, nullptr, "main",
-                       "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vertex,
-                       &error),
+      Check(D3DCompile(presentation_vs, sizeof(presentation_vs) - 1, nullptr,
+                       nullptr, nullptr, "main", "vs_5_0",
+                       D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vertex, &error),
             "Presentation vertex shader");
-      Check(D3DCompile(ps.data(), ps.size(), nullptr, nullptr, nullptr, "main",
-                       "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &pixel,
-                       &error),
+      Check(D3DCompile(presentation_ps, sizeof(presentation_ps) - 1, nullptr,
+                       nullptr, nullptr, "main", "ps_5_0",
+                       D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &pixel, &error),
             "Title gamma presentation shader");
       D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
       p.pRootSignature = root.Get();

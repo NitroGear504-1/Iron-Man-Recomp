@@ -145,3 +145,14 @@ and apply the same resource states and view formats.
 [hlsl-load]: https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-to-load
 [hlsl-dispatch]: https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/sv-dispatchthreadid
 [hlsl-rwtexture]: https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/sm5-object-rwtexture2d
+
+Presentation derives clip positions from the first three corners of a
+double-span quad using [HLSL system-value semantics][hlsl-semantics].
+The pixel stage truncates the viewport pixel center to its integer mip-zero
+texel. The preserved transfer is per channel: clamp negative input to zero,
+raise it to the lift parameter, divide by one plus that result times roll,
+multiply by exposure, then saturate. Alpha is clamped below zero and goes
+directly to the existing UNORM target. This is the observed transfer
+specification, not an upstream license for the previous shader body.
+
+[hlsl-semantics]: https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-semantics
