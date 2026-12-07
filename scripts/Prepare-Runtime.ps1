@@ -23,9 +23,10 @@ function Read-GeneratedUnit([string]$symbol) {
   if (!$taskUnits.ContainsKey($symbol)) { throw "Missing generated routine: $symbol" }
   Get-Content -LiteralPath $taskUnits[$symbol] -Raw
 }
-# Validate structural sites before writing wrapper outputs.
+# Validate all three sites before writing any wrapper outputs.
 $taskLoader = Convert-GuestLoader (Read-GeneratedUnit sub_8210AF40)
 $taskStrings = Convert-GuestStrings (Read-GeneratedUnit sub_8210A2F8)
+$taskGpuWait = Convert-GuestGpuWait (Read-GeneratedUnit sub_823206D8)
 $taskBuild=Join-Path $taskRoot 'out/native-release'
 New-Item -ItemType Directory -Force $taskBuild | Out-Null
 $taskGeneratedBefore=@{}
@@ -116,9 +117,6 @@ $taskAsset=[regex]::Replace($taskAsset,'(?m)^(\s*ctx\.lr = (0x[0-9A-Fa-f]+);\r?\
  $m.Groups[1].Value+$m.Groups[3].Value+'{ ironman_load::Chunk chunk('+$m.Groups[2].Value+','+$taskCallee+'); '+$m.Groups[4].Value+' }'
 })
 [IO.File]::WriteAllText((Join-Path $taskBuild 'IronManAssetConstructor.cpp'),'#include "IronMan_funcs.h"'+"`n"+'#include "loading_pacer.h"'+"`n"+$taskAsset)
-$taskGpuWait=[regex]::Match((Read-GeneratedUnit sub_823206D8),'(?ms)^DEFINE_REX_FUNC\(sub_823206D8\) \{.*?^\}').Value
-if(!$taskGpuWait.Contains('if (!ctx.cr6.eq) goto loc_82320730;')){throw 'GPU fence poll anchor changed'}
-$taskGpuWait=$taskGpuWait.Replace('DEFINE_REX_FUNC(sub_823206D8)','extern "C" REX_FUNC(IronManPacedGpuWait)').Replace('REX_FUNC_PROLOGUE();','REX_FUNC_PROLOGUE(); ironman_wait::Gpu wait(base,ctx.r3.u32);').Replace('if (!ctx.cr6.eq) goto loc_82320730;','if (!ctx.cr6.eq) { wait.Poll(); goto loc_82320730; }')
 [IO.File]::WriteAllText((Join-Path $taskBuild 'IronManPacedGpuWait.cpp'),'#include "IronMan_funcs.h"'+"`n"+'#include "gpu_wait.h"'+"`n"+$taskGpuWait)
 # Keep the generated title units untouched. This optional copy measures each
 # direct/virtual call in the main update; normal play uses its original body.

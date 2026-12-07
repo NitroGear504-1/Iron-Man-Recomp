@@ -214,3 +214,15 @@ function Convert-GuestStrings([string]$Source) {
     $routine.Lines[$routine.Labels[0x8210A398L]] += ' if(strings.Yield(ctx)) goto ' + $empty.Label + ';'
     Complete-GuestRoutine $routine IronManStringTable
 }
+
+function Convert-GuestGpuWait([string]$Source) {
+    $routine = Read-GuestRoutine $Source sub_823206D8
+    # The wait edge is the only back edge from the flag test. Its
+    # fall-through starts the unmodified stack restore when the flag clears.
+    Assert-GuestWordLoad $routine 0x82320730L 11 31 11008
+    Assert-GuestIntCompare $routine 0x82320734L 11 cmpwi 0
+    $loop = Get-GuestEdge $routine 0x82320738L bne 0x82320730L
+    Assert-GuestStackRestore $routine 0x8232073CL 96
+    Add-GuestEdgeAction $routine $loop 'wait.Poll();'
+    Complete-GuestRoutine $routine IronManPacedGpuWait ' ironman_wait::Gpu wait(base,ctx.r3.u32);'
+}

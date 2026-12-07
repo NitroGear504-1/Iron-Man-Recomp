@@ -83,3 +83,34 @@ The optimized private checkout is an engineering baseline only. Original
 dispatch does not establish timing parity with those optimizations. The
 optional controller mapping file remains local; no unverified revision
 has been selected for redistribution.
+## Guest preparation selectors (PUBLIC-01B.10A)
+
+The [selector implementation](../scripts/Guest-Selectors.ps1) replaces the
+G1–G3 literal anchors from the PUBLIC-01B.8 targeted evidence and PUBLIC-01B.9
+work plan. It retains only the site PCs, routine IDs, and operand and edge
+constraints needed to validate the supported game revision. The pinned
+ReXGlue emitter supplies the disassembly comments, local labels and emitted
+call-link PCs. See ReXGlue `ab174322`, `src/codegen/function_graph.cpp`
+(`FunctionNode` code emission) and `src/codegen/builder/context.cpp`
+(`BuilderContext::ConsumeNext`). Comments still delimit consumed instructions;
+labels and emitted call links check their PC associations.
+
+- G1 selects the deadline addition and the callback back edge after cursor
+  commit and the success gate. It wraps the existing budget operand and
+  uses the original fall-through destination for expiry.
+- G2 selects the post-frame resume point, loop entry and both existing
+  success assignments. It retains the original exit and stack setup.
+- G3 inserts the existing poll only on the taken fence-wait back edge.
+
+Only the user's local generation produces the bodies and wrappers. The
+implementation was written against the pinned emitter format and the
+established integration behavior; it was compared with the accepted wrapper
+output, not developed as a clean-room replacement. No SDK implementation was
+ported by this change. The SDK's BSD-3-Clause notices and existing ReXGlue/Xenia
+credits still apply to the adapted SDK portions identified in
+[THIRD-PARTY.md](THIRD-PARTY.md); the preparer's SDK adaptations are unchanged.
+The maintainer still needs to confirm ownership and grant authority for the
+retained project code and selectors, and the rights basis for the title
+metadata, any unresolved regions, local derivatives, and any proposed public
+history that still contains the prior expressions. This change grants no
+license and does not clear publication.
