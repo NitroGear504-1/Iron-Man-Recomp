@@ -214,3 +214,9 @@ were unchanged. This work was developed with access to the baseline for
 behavioral comparison; it grants no license and does not clear the retained
 project code, prior expressions in history, or local derivatives.
 
+
+
+The export manifest listed the pipeline contract header and the texture upload
+header as unchanged copies of the baseline snapshot. Both files were rewritten
+in this round, so they are now listed with the other rewritten export files;
+their previous snapshot blobs remain in the repository history.

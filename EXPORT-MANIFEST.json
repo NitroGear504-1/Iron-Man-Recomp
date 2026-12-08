@@ -102,11 +102,6 @@
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
-      "path": "renderer/d3d12/pipeline_contract.h",
-      "sourceBlob": "d223b1240b1fe29cd695186f8ac484aca18694b1",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
       "path": "renderer/d3d12/pipeline_cache.h",
       "sourceBlob": "7302fc8cebce3ebfa30adb84193c72e17e02e724",
       "class": "host implementation or configuration; see provenance matrix"
@@ -119,11 +114,6 @@
     {
       "path": "src/runtime/gpu_wait.h",
       "sourceBlob": "65d7325ac402b962e8c245302ef2c2a83e9b5dc2",
-      "class": "host implementation or configuration; see provenance matrix"
-    },
-    {
-      "path": "renderer/d3d12/gpu_texture_upload.h",
-      "sourceBlob": "08c9ff4fc07bfea1ee76aeed5f2786ae2525a8af",
       "class": "host implementation or configuration; see provenance matrix"
     },
     {
@@ -185,7 +175,9 @@
     "scripts/Guest-Selectors.ps1",
     "tests/guest_selectors.ps1",
     "renderer/d3d12/shader_constants.h",
-    "tests/shader_constants.cpp"
+    "tests/shader_constants.cpp",
+    "renderer/d3d12/pipeline_contract.h",
+    "renderer/d3d12/gpu_texture_upload.h"
   ],
   "excluded": [
     "game files and locally generated output",
