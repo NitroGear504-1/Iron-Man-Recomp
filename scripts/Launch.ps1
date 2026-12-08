@@ -73,7 +73,9 @@ $taskInfo.Environment['IRONMAN_NATIVE_NO_CULL']='0'
 $taskInfo.Environment['IRONMAN_NATIVE_ALIAS_CLEARS']='1'
 $taskInfo.Environment['IRONMAN_NATIVE_RESOLVE_POOL_MIB']='128'
 $taskInfo.Environment['IRONMAN_NATIVE_GPU_UNTILE']='1'
-$taskInfo.Environment['IRONMAN_NATIVE_VERIFY_UNTILE']='0'
+$taskInfo.Environment['IRONMAN_NATIVE_VERIFY_UNTILE'] = if (
+    $env:IRONMAN_NATIVE_VERIFY_UNTILE -eq '1'
+) { '1' } else { '0' }
 $taskInfo.Environment['IRONMAN_GUEST_PROBE']='0'
 $taskInfo.Environment['IRONMAN_SAFE_SIMULATION']='1'
 $taskInfo.Environment['IRONMAN_REALTIME_DELTA']='1'
