@@ -188,3 +188,29 @@ shader are not reused. Cached entries from earlier namespaces are left on disk
 and are ignored by the current build.
 
 [d3d-gs]: https://learn.microsoft.com/en-us/windows/win32/direct3d11/geometry-shader-stage
+
+Texture upload keeps one dispatch per layer and the existing buffer contract.
+A thread owns four texels when the guest format stores one byte per texel and
+writes them as one 32-bit word, and owns one compressed block otherwise. The
+byte-order mapping is written from the four Xenos endian modes: none,
+8-in-16, 8-in-32 and 16-in-32 each name the source byte lane that lands on a
+destination byte lane inside a 32-bit word. The format conversions are written
+from the channel widths: 1_5_5_5 uses three 5-bit color channels and one alpha
+bit, 4_4_4_4 uses four 4-bit channels, and DXT3A holds sixteen 4-bit alpha
+values in row-major order inside a 4x4 block; the remaining formats copy the
+block unchanged. A block whose source range exceeds the source size writes one
+zero word, and texels past the end of a row stay zero. The tiled addressing
+helper is the confirmed BSD-3-Clause adaptation of
+`rex::xenos::GetTiledOffset2D` and is retained unchanged, as are the
+linear or tiled selection, the layer base, the pitch and the origin offsets.
+No readback and no CPU fallback was added, and the compute pipeline is not
+stored in the graphics pipeline cache, so the native pipeline contract is
+unchanged. The replacement was compared against the frozen baseline shader
+and against independently computed CPU vectors for all four endian modes,
+tiled and linear addressing, an odd pitch, two layers, block and row
+boundaries, the last partial group, short sources, 1_5_5_5, 4_4_4_4 and
+DXT3A; the bytes matched exactly and the sentinels outside the valid output
+were unchanged. This work was developed with access to the baseline for
+behavioral comparison; it grants no license and does not clear the retained
+project code, prior expressions in history, or local derivatives.
+
