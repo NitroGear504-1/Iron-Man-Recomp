@@ -165,4 +165,26 @@ in homogeneous clip space and independently in all sixteen varying vectors
 by summing the adjacent corners before subtracting the opposite corner.
 The strip retains the original winding and interpolation semantics.
 
+Point sprites use the same [geometry shader stage][d3d-gs] point input and
+triangle-strip output. The half extent is the guest diameter (the system
+constant point diameter, or the explicit per-point size) scaled by the
+screen-diameter-to-NDC radius factor and by the center's W, so the sprite keeps
+a fixed size in screen pixels after the perspective divide. The four corners
+are emitted in the original strip order from fixed clip-space directions, the
+sprite texture coordinate is derived from those same directions so the original
+top-left orientation is preserved, and the sixteen varyings plus Z and W are
+copied from the input point unchanged. The rewrite was compared against the
+frozen baseline geometry shader with paired stream-out and rasterization
+captures: the emitted positions, varyings, corner texture coordinates and the
+covered pixels matched for the default and explicit size variants. This work
+was developed with access to the baseline for behavioral comparison; it grants
+no license and does not clear the retained project code, prior expressions in
+history, or local derivatives.
+
+The native pipeline contract was raised to 5 because the host geometry shader
+bytecode is not part of the pipeline cache fingerprint. The cache namespace
+changes with the contract, so pipelines warmed from the previous host geometry
+shader are not reused. Cached entries from earlier namespaces are left on disk
+and are ignored by the current build.
+
 [d3d-gs]: https://learn.microsoft.com/en-us/windows/win32/direct3d11/geometry-shader-stage

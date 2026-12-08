@@ -1520,29 +1520,55 @@ void main(triangle V input[3], inout TriangleStream<V> strip) {
       for (unsigned i = 0; i < 16; ++i)
         h += "float4 t" + std::to_string(i) + ":TEXCOORD" + std::to_string(i) +
              ";";
-      h += "float2 uv:XESPRITETEXCOORD;float4 "
-           "p:SV_Position;};[maxvertexcount(4)]void main(point V "
-           "v[1],inout TriangleStream<O> s){";
+      h += R"hlsl(
+  float2 uv : XESPRITETEXCOORD;
+  float4 p : SV_Position;
+};
+
+// Clip-space corner directions in triangle-strip order, with Y up.
+static const float2 sprite_corners[4] = {
+  float2(-1, 1), float2(1, 1), float2(-1, -1), float2(1, -1)
+};
+
+[maxvertexcount(4)]
+void main(point V input[1], inout TriangleStream<O> strip) {
+  float4 center = input[0].p;
+)hlsl";
       h +=
-          "float2 size=" +
+          "  float2 diameter = " +
           (variant
-               ? std::string("v[0].size.xx")
+               ? std::string("input[0].size.xx")
                : "float2(" +
                      sysfield(offsetof(System, point_constant_diameter)) + "," +
                      sysfield(offsetof(System, point_constant_diameter) + 4) +
                      ")") +
-          ";";
-      h += "size*=float2(" +
+          ";\n";
+      h += "  float2 pixel_to_ndc = float2(" +
            sysfield(offsetof(System, point_screen_diameter_to_ndc_radius)) +
            "," +
            sysfield(offsetof(System, point_screen_diameter_to_ndc_radius) + 4) +
-           ")*v[0].p.w;";
-      h += "for(uint i=0;i<4;++i){O o;";
+           ");\n";
+      h += R"hlsl(
+  // Scale by W before applying the diameter so the half-size is fixed in
+  // screen pixels after the perspective divide.
+  float2 clip_radius = diameter * (pixel_to_ndc * center.w);
+  O corner;
+  corner.p.zw = center.zw;
+)hlsl";
       for (unsigned i = 0; i < 16; ++i)
-        h += "o.t" + std::to_string(i) + "=v[0].t" + std::to_string(i) + ";";
-      h += "o.uv=float2(i&1,i>>1);o.p=v[0].p;o.p.xy+=float2(o.uv.x*2-1,1-o.uv."
-           "y*2)*size;s.Append(o)"
-           ";}}";
+        h += "  corner.t" + std::to_string(i) + " = input[0].t" +
+             std::to_string(i) + ";\n";
+      h += R"hlsl(
+  [unroll]
+  for (uint i = 0; i < 4; ++i) {
+    float2 direction = sprite_corners[i];
+    corner.p.xy = center.xy + direction * clip_radius;
+    // Transform from the Y-up corner directions to top-left texture space.
+    corner.uv = float2(0.5, 0.5) + direction * float2(0.5, -0.5);
+    strip.Append(corner);
+  }
+}
+)hlsl";
       Check(D3DCompile(h.data(), h.size(), nullptr, nullptr, nullptr, "main",
                        "gs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                        &point_gs[variant], &error),
