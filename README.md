@@ -8,7 +8,11 @@
 
 **Recompiling the 2008 Xbox 360 title for Windows, with a native Direct3D 12 renderer and PC-focused controls.**
 
-An unofficial work in progress built on the ReXGlue SDK. This repository distributes project source code, documentation and project branding assets. The goal is to develop a maintainable native rendering and input stack, improve compatibility, and reduce overhead on modest hardware.
+An unofficial static recompilation of the Xbox 360 version of Iron Man (2008) for Windows, powered by a customized ReXGlue SDK, featuring a custom native Direct3D 12 renderer, controller support, and native keyboard and mouse input.
+
+This repository distributes project source code, documentation, and project branding assets.
+
+The project is a work in progress, aiming to develop a maintainable native rendering and input stack, improve gameplay compatibility, and reduce performance overhead on modest hardware.
 
 <div align="center">
 
