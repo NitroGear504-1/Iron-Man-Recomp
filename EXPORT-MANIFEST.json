@@ -30,7 +30,7 @@
     },
     {
       "path": "README.md",
-      "sourceBlob": "2f368ce2a2cc7c4b5aec1b9b050cd61f4082865f",
+      "sourceBlob": "4c9043464cb82b1205414752f31ae1bb87b24a7f",
       "upstreamBlob": "c70479a8e1a376c01c9cdd01b0da4c50acfe6cec",
       "class": "project addition"
     },
@@ -90,7 +90,7 @@
     },
     {
       "path": "docs/THIRD-PARTY.md",
-      "sourceBlob": "6fd4a907268e034088f66c87663a64249e5eccb0",
+      "sourceBlob": "79aeb2141a59d8491e0d31a16e1e47953d7521a5",
       "upstreamBlob": "a2df0de42443a2e09ed8fa55397c15be66076073",
       "class": "project addition"
     },
@@ -453,7 +453,7 @@
     {
       "path": "README.md",
       "upstreamBlob": "c70479a8e1a376c01c9cdd01b0da4c50acfe6cec",
-      "publishedBlob": "2f368ce2a2cc7c4b5aec1b9b050cd61f4082865f",
+      "publishedBlob": "4c9043464cb82b1205414752f31ae1bb87b24a7f",
       "change": "the published snapshot adds attribution, a section notice, an overlay or refreshed publication text"
     },
     {
@@ -477,7 +477,7 @@
     {
       "path": "docs/THIRD-PARTY.md",
       "upstreamBlob": "a2df0de42443a2e09ed8fa55397c15be66076073",
-      "publishedBlob": "6fd4a907268e034088f66c87663a64249e5eccb0",
+      "publishedBlob": "79aeb2141a59d8491e0d31a16e1e47953d7521a5",
       "change": "the published snapshot adds attribution, a section notice, an overlay or refreshed publication text"
     },
     {
@@ -794,7 +794,7 @@
     "gameContent": "No game content is included. Title compatibility metadata is carried as observed constraints with no ownership claim; the recipient supplies their own lawful copy.",
     "visualIdentity": "The branding under docs/assets/ is a single abstract SVG banner, 1280 by 360, published as text vector artwork with an in-file SPDX header. It is the same file, byte for byte, that the earlier candidate published; the four SVG badges remain unpublished, and no other asset is published. No official logo, game artwork, extracted texture or other promotional image is included, and it embeds no game content. The AI-generated cinematic raster artwork considered for the earlier candidate is not published, so no C2PA container and no binary asset exception are carried into this candidate.",
     "brandingAssetException": "No approved exception. No binary, raster or archive asset is published, .png stays forbidden everywhere, and the shipped policy script asserts that the published tree contains no binary file. The withdrawn cinematic raster artwork is retained privately in the publication tooling and is not part of the published tree.",
-    "publishing": "Nothing is published. The candidate is a local review artifact with no remote configured."
+    "publishing": "Published. The verified source snapshot was published to the public repository main branch on 2026-12-09 as commit 2e590d5a6303ffe011e513fb35750207ed8bfe7e. This manifest describes the published tree; later documentation-only updates are ordinary incremental commits on the same branch."
   },
   "brandingIntegration": {
     "id": "PUBLIC-01D.3",

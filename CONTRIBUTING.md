@@ -4,11 +4,13 @@ This policy governs inbound contributions to this source snapshot. It applies to
 contributions accepted after publication. It does not itself grant rights in
 local build outputs, in the SDK, in tools or in any game content.
 
-This repository distributes source code only. No precompiled executables are
-provided. Distribution of locally built executables requires separate
-consideration of applicable GPL obligations, third-party dependencies and
-proprietary game content. This project's licence grants no additional rights
-over third-party or proprietary material.
+This repository distributes project source code, documentation and project
+branding assets. It contains no proprietary game files, extracted assets,
+generated guest code, SDK payloads or precompiled executable binaries.
+Distribution of locally built executables requires separate consideration of
+applicable GPL obligations, third-party dependencies and proprietary game
+content. This project's licence grants no additional rights over third-party or
+proprietary material.
 
 ## Licensing of contributions
 
@@ -85,8 +87,10 @@ code to a report; describe them instead and keep them local.
 
 This policy governs inbound contributions to the published source snapshot.
 It does not itself grant rights in local build outputs, in the SDK, in tools or
-in any game content. This repository distributes source code only. No
-precompiled executables are provided, and distribution of locally built
-executables requires separate consideration of applicable GPL obligations,
-third-party dependencies and proprietary game content. This project's licence
-grants no additional rights over third-party or proprietary material.
+in any game content. This repository distributes project source code,
+documentation and project branding assets, and contains no proprietary game
+files, extracted assets, generated guest code, SDK payloads or precompiled
+executable binaries. Distribution of locally built executables requires
+separate consideration of applicable GPL obligations, third-party dependencies
+and proprietary game content. This project's licence grants no additional rights
+over third-party or proprietary material.

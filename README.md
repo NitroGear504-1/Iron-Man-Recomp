@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/iron-man-recomp-banner.svg" alt="Iron Man Recomp — unofficial work in progress, Windows x64, source only; abstract project banner" width="100%">
+<img src="docs/assets/iron-man-recomp-banner.svg" alt="Iron Man Recomp — unofficial work in progress, Windows x64, no game files or binaries; abstract project banner" width="100%">
 
 </div>
 
@@ -8,11 +8,11 @@
 
 **Recompiling the 2008 Xbox 360 title for Windows, with a native Direct3D 12 renderer and PC-focused controls.**
 
-An unofficial, source-only work in progress built on the ReXGlue SDK. The goal is to develop a maintainable native rendering and input stack, improve compatibility, and reduce overhead on modest hardware.
+An unofficial work in progress built on the ReXGlue SDK. This repository distributes project source code, documentation and project branding assets. The goal is to develop a maintainable native rendering and input stack, improve compatibility, and reduce overhead on modest hardware.
 
 <div align="center">
 
-[Overview](#overview) · [Features](#features) · [Getting started](#getting-started) · [Known limitations](#known-limitations) · [Roadmap](#roadmap) · [Credits](#credits-and-contributing) · [Licensing](#licensing-and-disclaimer)
+[Overview](#overview) · [Features](#features) · [Getting started](#getting-started) · [Known limitations](#known-limitations) · [Roadmap](#roadmap) · [Community](#community-and-support) · [Credits](#credits-and-contributing) · [Licensing](#licensing-and-disclaimer)
 
 </div>
 
@@ -105,11 +105,29 @@ For the complete validation boundaries and deferred work, see [docs/KNOWN-LIMITA
 
 | Workstream | Focus | State |
 | --- | --- | --- |
-| **SDK-01** | ReXGlue modernization and tooling | Planned |
-| **HUD / UI** | Radar, briefing screens, text and interface composition | Planned |
-| **GFX** | Shadows, lighting, reflections, video and effects | Planned |
-| **INPUT / COMPAT** | Physical control acceptance and campaign progression | Deferred |
-| **PERF** | CPU overhead, GPU utilization, VRAM, shader caching and frame pacing | Planned |
+| **PUBLIC-01 / PUBLIC-02** | Publication preparation, licensing, attribution and the public launch | Completed |
+| **SDK-01** | ReXGlue modernization and tooling | Current priority |
+| **HUD-03B** | Mission 2 radar regression and mission-transition issues | Planned |
+| **UI-01** | Interface composition, briefing screens and text rendering | Planned |
+| **GFX-01** | Shadows, lighting, reflections, video and graphical effects | Planned |
+| **PERF** | CPU overhead, GPU utilization, VRAM and frame pacing | Planned |
+| **INPUT / COMPAT** | Physical input acceptance and campaign progression | Deferred |
+| **Stable release** | A stable, validated release of the project | Long-term goal |
+
+## Community and support
+
+This is an unofficial community project, and it moves on interest and
+participation from the people who follow it.
+
+- **Stars** — a star is a simple way to signal that the project is worth keeping an eye on.
+- **Bug reports** — reproducible defects are valuable. Include the steps, the observed result and the expected result, and describe any capture or trace instead of attaching it.
+- **Technical feedback** — comments on the renderer design, the build, the documentation, or the licensing and attribution wording are welcome, including disagreement.
+- **Contributions** — see [CONTRIBUTING.md](CONTRIBUTING.md) for the licensing, sign-off and provenance requirements.
+
+Issues and discussions belong on the
+[project issue tracker](https://github.com/NitroGear504-1/Iron-Man-Recomp/issues).
+Please do not attach game files, extracted assets, generated guest code or
+captures to a report; describe them instead and keep them local.
 
 ## Credits and contributing
 
@@ -175,9 +193,10 @@ It is not affiliated with, sponsored by, or endorsed by the game's rights
 holders, publishers, or platform vendors. Product names and marks identify
 their respective products and belong to their owners.
 
-**No game content is included.** This repository contains source code only.
-It contains no game files, extracted assets, generated guest code, shader
-dumps, captures, executables or runtime binaries. You must supply your own
+**No game content is included.** This repository contains no proprietary game
+files, extracted assets, generated guest code, shader dumps, captures,
+executables or runtime binaries. It distributes project source code,
+documentation and project branding assets only. You must supply your own
 lawfully obtained compatible copy of the game to build and run the project.
 Nothing in this repository grants any right in the game, its assets or any
 third-party material that is not included here.

@@ -1,14 +1,17 @@
 # Third-party notices
 
-This notice covers the source-only snapshot published in this repository. It
+This notice covers the published snapshot of project source code, documentation
+and project branding assets in this repository. It
 does not grant a new licence, does not certify ownership of project changes,
 and does not clear the SDK or the game.
 
-This repository distributes source code only. No precompiled executables are
-provided. Distribution of locally built executables requires separate
-consideration of applicable GPL obligations, third-party dependencies and
-proprietary game content. This project's licence grants no additional rights
-over third-party or proprietary material.
+This repository distributes project source code, documentation and project
+branding assets. It contains no proprietary game files, extracted assets,
+generated guest code, SDK payloads or precompiled executable binaries.
+Distribution of locally built executables requires separate consideration of
+applicable GPL obligations, third-party dependencies and proprietary game
+content. This project's licence grants no additional rights over third-party or
+proprietary material.
 
 ## Development history and AI-assisted development
 

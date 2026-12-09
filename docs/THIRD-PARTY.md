@@ -8,11 +8,13 @@ own contributions only, it does not override existing terms, and it grants no
 rights in original game executables, assets or generated game code, or in the
 SDK.
 
-This repository distributes source code only. No precompiled executables are
-provided. Distribution of locally built executables requires separate
-consideration of applicable GPL obligations, third-party dependencies and
-proprietary game content. This project's licence grants no additional rights
-over third-party or proprietary material.
+This repository distributes project source code, documentation and project
+branding assets. It contains no proprietary game files, extracted assets,
+generated guest code, SDK payloads or precompiled executable binaries.
+Distribution of locally built executables requires separate consideration of
+applicable GPL obligations, third-party dependencies and proprietary game
+content. This project's licence grants no additional rights over third-party or
+proprietary material.
 
 - ReXGlue SDK runtime: BSD-3-Clause at the exact
   [fork pin ab174322](https://github.com/NitroGear504-1/rexglue-sdk/tree/ab174322e988a4f461b5adf0ae8ded366b7a1af9),
