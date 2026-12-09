@@ -16,7 +16,7 @@ The project is a work in progress, aiming to develop a maintainable native rende
 
 <div align="center">
 
-[Overview](#overview) · [Features](#features) · [Getting started](#getting-started) · [Known limitations](#known-limitations) · [Roadmap](#roadmap) · [Community](#community-and-support) · [Credits](#credits-and-contributing) · [Licensing](#licensing-and-disclaimer)
+[Overview](#overview) · [Project History](#project-history) · [Features](#features) · [Getting started](#getting-started) · [Known limitations](#known-limitations) · [Roadmap](#development-roadmap) · [Community](#community-and-support) · [Credits](#credits-and-contributing) · [Licensing](#licensing-and-disclaimer)
 
 </div>
 
