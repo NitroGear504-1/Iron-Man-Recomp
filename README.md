@@ -36,6 +36,18 @@ Iron Man Recomp combines a recompilation-based runtime with a custom D3D12 host 
 | `tests/` | Included synthetic fixtures and selector tests |
 | `docs/` | Build documentation, limitations, third-party terms and provenance |
 
+## Project History
+
+This project began on November 17, 2026, as a personal passion project aimed at bringing the Xbox 360 version of Iron Man (2008) to Windows through static recompilation, with improved performance and a more native PC experience.
+
+The project initially relied on the ReXGlue SDK. However, the version available during early development exhibited noticeable performance overhead, averaging around 40 FPS on my hardware. This motivated me to develop a custom native Direct3D 12 RTV-based renderer from scratch, initially with assistance from Google's AI-powered search.
+
+As the project evolved, development gradually expanded into project-specific runtime integration, shader translation, texture handling, GPU synchronization, performance optimization, and native keyboard and mouse controls.
+
+On December 9, 2026, the project's source code was publicly released here on GitHub, marking its transition from private development to an open-source community project.
+
+Development continues with a focus on rendering accuracy, gameplay compatibility, performance on modest hardware, and a more accessible PC experience while preserving the original game's identity.
+
 ## Features
 
 | Area | Current status |
@@ -105,18 +117,23 @@ The selector fixtures run without a game or the SDK:
 
 For the complete validation boundaries and deferred work, see [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md).
 
-## Roadmap
+## Development Roadmap
 
-| Workstream | Focus | State |
-| --- | --- | --- |
-| **PUBLIC-01 / PUBLIC-02** | Publication preparation, licensing, attribution and the public launch | Completed |
-| **SDK-01** | ReXGlue modernization and tooling | Current priority |
-| **HUD-03B** | Mission 2 radar regression and mission-transition issues | Planned |
-| **UI-01** | Interface composition, briefing screens and text rendering | Planned |
-| **GFX-01** | Shadows, lighting, reflections, video and graphical effects | Planned |
-| **PERF** | CPU overhead, GPU utilization, VRAM and frame pacing | Planned |
-| **INPUT / COMPAT** | Physical input acceptance and campaign progression | Deferred |
-| **Stable release** | A stable, validated release of the project | Long-term goal |
+Iron Man Recomp is under active development, with the following areas of improvement:
+
+| Development Area | Objectives | Status |
+|---|---|---|
+| SDK Modernization | Integrate upstream ReXGlue improvements while preserving project-specific functionality | In Progress |
+| Rendering Accuracy | Resolve graphical issues involving shadows, lighting, reflections, textures, and visual effects | Ongoing |
+| HUD and User Interface | Fix radar, briefing screens, text rendering, and interface composition issues | Planned |
+| Input and Controls | Revalidate and refine native keyboard and mouse controls, camera behavior, and controller support | Ongoing |
+| Performance | Reduce CPU and GPU overhead, optimize VRAM usage, and improve frame pacing on modest hardware | Ongoing |
+| Gameplay Compatibility | Improve stability, mission transitions, and full campaign compatibility | Ongoing |
+| Accessibility | Simplify the setup, build, and configuration process | Planned |
+
+Development priorities may evolve as improvements are implemented and new technical challenges are discovered. The project prioritizes accuracy, performance, stability, and maintainability.
+
+Community contributions, technical feedback, and bug reports are welcome and greatly appreciated.
 
 ## Community and support
 
