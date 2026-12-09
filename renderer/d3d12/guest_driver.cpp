@@ -1,0 +1,1135 @@
+// The state-assembly region below is adapted from the ReXGlue/Xenia D3D12
+// command processor (src/gpu/xenos/d3d12/command_processor.cpp), BSD-3-Clause.
+// See THIRD-PARTY-NOTICES.md for the applicable upstream notice,
+// the credited components and the modification description.
+#include <rex/hash.h>
+#include <rex/logging/log_category.h>
+#include <rex/memory.h>
+#include <rex/platform/process.h>
+#include <rex/xenos/format.h>
+#include <rex/xenos/register.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <unordered_map>
+
+#include "bridge.h"
+#include "gpu/xenos/command_processor.h"
+#include "gpu/xenos/diagnostic_timing.h"
+#include "gpu/xenos/host/fixed_point.h"
+#include "gpu/xenos/null/null_xenos_graphics_driver.h"
+#include "gpu/xenos/physical_memory.h"
+#include "gpu/xenos/pipeline/shader/shader.h"
+#include "gpu_draw.h"
+#include "shader_constants.h"
+
+namespace rex::gpu::null {
+namespace {
+struct CaptureShader final : DXBCShader {
+  using DXBCShader::DXBCShader;
+  const auto &Bindings() const { return vertex_bindings_; }
+};
+class CaptureProcessor final : public CommandProcessor {
+public:
+  CaptureProcessor(XenosGraphicsDriverBase *g, const TitleInfo &t,
+                   IPhysicalMemory &m, IPhysicalWriteWatch &w,
+                   IGuestInterrupts &i)
+      : CommandProcessor(g, t, m, w, i) {}
+  void IssueSwap(u32 address, u32 w, u32 h) override {
+    diagnostic::Report();
+    if ((++swap_count_ % 300) == 0) {
+      const auto *gamma = GetGammaRamp256EntryTable();
+      REXGPU_INFO(
+          "IRONMAN_GAMMA ramp_r=0:{},64:{},128:{},192:{},255:{}",
+          uint32_t(gamma[0].color_10_red), uint32_t(gamma[64].color_10_red),
+          uint32_t(gamma[128].color_10_red), uint32_t(gamma[192].color_10_red),
+          uint32_t(gamma[255].color_10_red));
+    }
+    const auto fetch = register_file_->GetTextureFetch(0);
+    IronManPresent(
+        fetch.type == xenos::FetchConstantType::kTexture
+            ? uint32_t(fetch.base_address << 12)
+            : address & 0x1fffffff,
+        w, h, reinterpret_cast<const uint32_t *>(GetGammaRamp256EntryTable()));
+  }
+
+protected:
+  void PrepareForWait() override {
+    IronManCpuWait(true);
+    CommandProcessor::PrepareForWait();
+  }
+  void ReturnFromWait() override {
+    CommandProcessor::ReturnFromWait();
+    IronManCpuWait(false);
+  }
+  bool SetupContext() override {
+    IronManAttachWriteWatch(&write_watch_);
+    REXGPU_INFO("IRONMAN_NATIVE_RENDERER PM4/fence frontend only; Xenos ROV, EDRAM GPU "
+                "storage and ROV shader "
+                "pipelines "
+                "DISABLED");
+    return true;
+  }
+  void ShutdownContext() override {
+    IronManShutdown();
+    shaders_.clear();
+  }
+  Shader *LoadShader(xenos::ShaderType type, u32, const u32 *code,
+                     u32 count) override {
+    // Stable microcode identity; hash the original guest-endian bytes like the
+    // SDK.
+    const u64 hash = HashXXH3(std::span<const u8>(
+        reinterpret_cast<const u8 *>(code), size_t(count) * 4));
+    auto [it, inserted] = shaders_.try_emplace(hash);
+    if (inserted)
+      it->second = std::make_unique<CaptureShader>(type, hash, code, count);
+    return it->second.get();
+  }
+  bool IssueCopy() override {
+    NativeIronManResolve resolve{};
+    auto &request = resolve.request;
+    const auto &regs = *register_file_;
+    const auto fetch = regs.GetVertexFetch(0);
+    const auto *positions = GetPhysicalForRead<float>(
+        physical_memory_, uint32_t(fetch.address << 2), 24);
+    if (positions) {
+      float x = INFINITY, y = INFINITY;
+      for (unsigned i = 0; i < 3; ++i) {
+        x = std::min(x, xenos::GPUSwap(positions[i * 2], fetch.endian));
+        y = std::min(y, xenos::GPUSwap(positions[i * 2 + 1], fetch.endian));
+      }
+      const float half = regs.Get<xenos::reg::PA_SU_VTX_CNTL>().pix_center ==
+                                 xenos::PixelCenter::kD3DZero
+                             ? 0.5f
+                             : 0;
+      int32_t sx = (FloatToD3D11Fixed16p8(x + half) + 127) >> 8,
+              sy = (FloatToD3D11Fixed16p8(y + half) + 127) >> 8;
+      if (regs.Get<xenos::reg::PA_SU_SC_MODE_CNTL>().vtx_window_offset_enable) {
+        const auto offset = regs.Get<xenos::reg::PA_SC_WINDOW_OFFSET>();
+        sx += offset.window_x_offset;
+        sy += offset.window_y_offset;
+      }
+      draw_state::Scissor scissor;
+      draw_state::GetScissor(regs, scissor, false);
+      resolve.source_x =
+          uint32_t(std::max(sx, int32_t(scissor.offset[0]))) & ~7u;
+      resolve.source_y =
+          uint32_t(std::max(sy, int32_t(scissor.offset[1]))) & ~7u;
+    }
+    resolve.pitch = regs.Get<xenos::reg::RB_SURFACE_INFO>().surface_pitch;
+    resolve.dest_base =
+        regs.values[uint32_t(xenos::Register::RB_COPY_DEST_BASE)] & 0x1fffffff;
+    const auto dest = regs.Get<xenos::reg::RB_COPY_DEST_PITCH>();
+    resolve.dest_width = dest.copy_dest_pitch;
+    resolve.dest_height = dest.copy_dest_height;
+    if (!draw_state::GetResolveInfo(settings_, *register_file_,
+                                    physical_memory_, 1, 1, false, false,
+                                    request) ||
+        !IronManResolve(&resolve))
+      IronManSkip(5);
+    return true;
+  }
+  bool IssueDraw(xenos::PrimitiveType primitive, u32 count, IndexBuffer *ib,
+                 bool major) override {
+    IronManCpuScope profile(0);
+    const auto &regs = *register_file_;
+    if (regs.Get<xenos::reg::RB_MODECONTROL>().edram_mode ==
+        xenos::EDRAMMode::kCopy) {
+      profile.Next(6);
+      const auto copy_start =
+          std::to_underlying(xenos::Register::RB_COPY_CONTROL);
+      IronManResource(6, 0, 0, &regs.values[copy_start], 16, nullptr, 0);
+      return IssueCopy();
+    }
+    auto *vs = static_cast<CaptureShader *>(active_vertex_shader_);
+    auto *ps = static_cast<CaptureShader *>(active_pixel_shader_);
+    if (vs)
+      vs->AnalyzeUcode(disassembly_, "");
+    if (ps)
+      ps->AnalyzeUcode(disassembly_, "");
+    IronManDrawInfo info{};
+    info.primitive = u32(primitive);
+    info.indices = count;
+    info.indexed = ib != nullptr;
+    info.vs_hash = vs ? vs->GetUcodeDataHash() : 0;
+    info.ps_hash = ps ? ps->GetUcodeDataHash() : 0;
+    info.vertex_bindings = vs ? u32(vs->Bindings().size()) : 0;
+    info.textures = (vs ? u32(vs->GetTextureBindings().size()) : 0) +
+                    (ps ? u32(ps->GetTextureBindings().size()) : 0);
+    info.memexport = (vs && vs->GetMemExportEMWritten()) ||
+                     (ps && ps->GetMemExportEMWritten());
+    // The metadata recorder consumes descriptors, not snapshot payloads.
+    // Execution validates/reads the complete buffers below.
+    IronManObserveDraw(&info, regs.values, nullptr, 0);
+    if (IronManMetadataEnabled()) {
+      if (vs)
+        for (const auto &binding : vs->Bindings()) {
+          const auto fetch = regs.GetVertexFetch(binding.fetch_constant);
+          if (fetch.type != xenos::FetchConstantType::kVertex)
+            continue;
+          std::vector<u32> desc = {fetch.dword_0, fetch.dword_1,
+                                   binding.stride_words,
+                                   u32(binding.attributes.size())};
+          for (const auto &attribute : binding.attributes) {
+            const auto &a = attribute.fetch_instr.attributes;
+            desc.insert(desc.end(),
+                        {u32(a.data_format), u32(a.offset),
+                         u32(a.is_signed) | (u32(a.is_integer) << 1),
+                         u32(a.signed_rf_mode)});
+          }
+          IronManResource(1, binding.fetch_constant, fetch.address << 2,
+                         desc.data(), u32(desc.size()), nullptr, 0);
+        }
+      for (auto *shader : {vs, ps})
+        if (shader) {
+          u32 sd[4] = {u32(shader->GetUcodeDataHash()),
+                       u32(shader->GetUcodeDataHash() >> 32),
+                       u32(shader->GetType()),
+                       u32(shader->GetUcodeDwordCount())};
+          IronManResource(5, u32(shader->GetType()), sd[0], sd, 4,
+                         reinterpret_cast<const u8 *>(shader->GetUcodeDwords()),
+                         u32(shader->GetUcodeDwordCount() * 4));
+          for (const auto &binding : shader->GetTextureBindings()) {
+            const auto fetch = regs.GetTextureFetch(binding.fetch_constant);
+            if (fetch.type != xenos::FetchConstantType::kTexture)
+              continue;
+            IronManResource(2, binding.fetch_constant, fetch.base_address << 12,
+                           &fetch.dword_0, 6, nullptr, 0);
+          }
+        }
+    }
+    profile.Next(1);
+    auto prepare_start = std::chrono::steady_clock::now();
+    double translation_ms = 0;
+    struct Time {
+      std::chrono::steady_clock::time_point start;
+      double &translation;
+      ~Time() {
+        IronManPreparationTime(std::chrono::duration<double, std::milli>(
+                                  std::chrono::steady_clock::now() - start)
+                                  .count(),
+                              translation);
+      }
+    } time{prepare_start, translation_ms};
+    const bool polygonal = draw_state::IsPrimitivePolygonal(regs);
+    if (!info.memexport &&
+        !draw_state::IsRasterizationDone(regs, polygonal, false)) {
+      IronManSkip(7);
+      return true;
+    }
+    if (ps &&
+        !draw_state::IsPixelShaderNeededWithRasterization(*ps, regs, false))
+      ps = nullptr;
+    if (!vs || info.memexport ||
+        (major && regs.Get<xenos::reg::VGT_OUTPUT_PATH_CNTL>().path_select ==
+                      xenos::VGTOutputPath::kTessellationEnable)) {
+      IronManSkip(1);
+      return true;
+    }
+    const auto vte = regs.Get<xenos::reg::PA_CL_VTE_CNTL>();
+    const bool list = primitive == xenos::PrimitiveType::kTriangleList;
+    const bool strip = primitive == xenos::PrimitiveType::kTriangleStrip;
+    const bool fan = primitive == xenos::PrimitiveType::kTriangleFan;
+    const bool quad = primitive == xenos::PrimitiveType::kQuadList;
+    const bool rect = primitive == xenos::PrimitiveType::kRectangleList;
+    const bool point = primitive == xenos::PrimitiveType::kPointList;
+    if (!list && !strip && !fan && !quad && !rect && !point) {
+      uint32_t state[] = {regs.Get<xenos::reg::RB_MODECONTROL>().value,
+                          regs.Get<xenos::reg::RB_DEPTHCONTROL>().value,
+                          regs.Get<xenos::reg::PA_SU_SC_MODE_CNTL>().value,
+                          count};
+      IronManResource(7, uint32_t(primitive), uint32_t(info.vs_hash), state, 4,
+                     nullptr, 0);
+      IronManSkip(3);
+      return true;
+    }
+    if (!count || count > 1048576) {
+      IronManSkip(4);
+      return true;
+    }
+    // The capture snapshot above is bounded; execution reads the complete IB.
+    const uint32_t stride =
+        ib && ib->format == xenos::IndexFormat::kInt16 ? 2 : 4;
+    const uint8_t *full_indices =
+        ib ? GetPhysicalForRead(physical_memory_, ib->guest_base,
+                                size_t(count) * stride)
+           : nullptr;
+    if (ib && (!full_indices || size_t(count) * stride > ib->length)) {
+      IronManSkip(4);
+      return true;
+    }
+    const auto program = regs.Get<xenos::reg::SQ_PROGRAM_CNTL>();
+    const auto particle_surface = regs.Get<xenos::reg::RB_SURFACE_INFO>();
+    const auto particle_color = regs.Get<xenos::reg::RB_COLOR_INFO>();
+    const auto particle_blend = regs.Get<xenos::reg::RB_BLENDCONTROL>();
+    const bool screen_space =
+        vte.vtx_xy_fmt || regs.Get<xenos::reg::PA_CL_CLIP_CNTL>().clip_disable;
+    // The previous heuristic also matched a guest texture-copy shader and
+    // changed opaque copies into alpha blends. Preserve guest state until an
+    // actual reticle packet, including its textures/vertex data, is identified.
+    const bool is_main_rt =
+      particle_surface.msaa_samples == xenos::MSAASamples::k1X &&
+      (regs.Get<xenos::reg::RB_COLOR_MASK>().value & 15) != 0;
+    const bool opaque_blend =
+        (particle_blend.value & 0x1fff1fff) == 0x00010001;
+    // HUD reticles need alpha cutout whether drawn opaque (one/zero, alpha as
+    // a cutout mask) or alpha-blended (destination != zero). Opaque offscreen
+    // copies are handled by IssueCopy and never reach this path.
+    const bool alpha_blend = uint32_t(particle_blend.color_destblend) != 0;
+    const auto depthcontrol = regs.Get<xenos::reg::RB_DEPTHCONTROL>();
+    const bool depth_always =
+        !depthcontrol.z_enable || depthcontrol.zfunc == xenos::CompareFunction::kAlways;
+    // The target-lock reticle is a SMALL textured triangle/quad list (never a
+    // rectangle primitive) drawn either as a 2D screen-space HUD element (the
+    // arc is screen_space == true) or a 3D-projected marker, over the full-size
+    // 1280x720 scene/HUD buffer. Force alpha blending (SRC_ALPHA/INV_SRC_ALPHA)
+    // for it so the black pentagon behind the green arc becomes transparent.
+    //
+    // Full-screen post-process / tone-map / resolve passes (draws 327+, 768,
+    // 808, 843+...) and the small offscreen radar / shadow blits (draws
+    // 299-326) share the same ps/texture/opaque-blend/depth-always signature and
+    // write alpha == 0; forcing alpha on them discarded the whole 3D frame.
+    // Reject them by requiring a FULL-SIZE render target AND a sub-viewport
+    // scissor, so only a small over-screen reticle quad is ever matched.
+    draw_state::Scissor hud_scissor;
+    draw_state::GetScissor(regs, hud_scissor);
+    const uint32_t hud_target_w = particle_surface.surface_pitch;
+    const uint32_t hud_target_h =
+        hud_target_w >= 640 ? 720u : std::max(128u, hud_target_w);
+    const bool hud_full_screen =
+        hud_scissor.offset[0] == 0 && hud_scissor.offset[1] == 0 &&
+        hud_scissor.extent[0] >= hud_target_w &&
+        hud_scissor.extent[1] >= hud_target_h;
+    const bool reticle_pass = hud_target_w >= 1280 && !hud_full_screen &&
+                              count > 4 && count <= 64 && !rect;
+    const bool hud_alpha =
+        is_main_rt && ps && reticle_pass &&
+        !ps->GetTextureBindingsAfterTranslation().empty() &&
+        (opaque_blend || alpha_blend) &&
+        depth_always &&
+        ps->GetWritesColorTargets() >= 1;
+    const bool direct_particle =
+        !screen_space && ps && ps->GetWritesColorTargets() == 1 &&
+        (regs.Get<xenos::reg::RB_COLOR_MASK>().value & 15) &&
+        particle_surface.surface_pitch == 640 &&
+        particle_surface.msaa_samples == xenos::MSAASamples::k4X &&
+        particle_color.color_base == 720 &&
+        particle_color.color_format ==
+            xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
+        uint32_t(particle_blend.color_destblend) != 0 &&
+        !regs.Get<xenos::reg::RB_DEPTHCONTROL>().z_write_enable;
+    auto translate = [&](CaptureShader *shader,
+                         bool vertex) -> Shader::Translation * {
+      if (!shader)
+        return nullptr;
+      DXBCShaderTranslator::Modification modification(
+          vertex ? translator_.GetDefaultVertexShaderModification(
+                       shader->GetDynamicAddressableRegisterCount(
+                           program.vs_num_reg))
+                 : translator_.GetDefaultPixelShaderModification(
+                       shader->GetDynamicAddressableRegisterCount(
+                           program.ps_num_reg)));
+      if (vertex)
+        modification.vertex.output_point_size =
+            point && (shader->GetWritesPointSizeEdgeFlagKillVertex() & 1);
+      if (!vertex && program.param_gen) {
+        const auto pos = regs.Get<xenos::reg::SQ_CONTEXT_MISC>().param_gen_pos;
+        modification.pixel.param_gen_enable = pos < 16;
+        modification.pixel.param_gen_interpolator = pos < 16 ? pos : 0;
+        modification.pixel.param_gen_point = point;
+      }
+      // Native full-size particle rasterization retains the guest's half-size
+      // VPOS contract. Bit 63 is private to this target's translator copy.
+      if (!vertex && direct_particle)
+        modification.value |= uint64_t(1) << 63;
+      auto *t = shader->GetOrCreateTranslation(modification.value);
+      if (!t->IsTranslated()) {
+        const auto start = std::chrono::steady_clock::now();
+        translator_.TranslateAnalyzedShader(*t);
+        translation_ms += std::chrono::duration<double, std::milli>(
+                              std::chrono::steady_clock::now() - start)
+                              .count();
+      }
+      return t->IsValid() ? t : nullptr;
+    };
+    auto *tv = translate(vs, true);
+    auto *tp = translate(ps, false);
+    if (!tv || (ps && !tp)) {
+      IronManSkip(1);
+      return true;
+    }
+    // The bridge consumes these spans synchronously. Reuse scratch capacity
+    // rather than allocating float/stream/texture vectors for every guest draw.
+    auto &draw = scratch_draw_;
+    draw.system = {};
+    draw.vs_constants.clear();
+    draw.ps_constants.clear();
+    draw.streams.clear();
+    draw.textures.clear();
+    draw.samplers.clear();
+    draw.indices = {};
+    draw.alias_clear = false;
+    draw.alias_clear_kind = NativeAliasClearKind::kNone;
+    draw.alias_clear_reject = NativeAliasClearReject::kNone;
+    draw.alias_clear_rect[0] = draw.alias_clear_rect[1] = 0;
+    draw.alias_clear_rect[2] = draw.alias_clear_rect[3] = 0;
+    draw.alias_clear_guest_rect = {};
+    draw.alias_clear_mapped_rects.clear();
+    draw.alias_clear_depth = 0;
+    draw.alias_clear_stencil = 0;
+    draw.direct_particle = direct_particle;
+    draw.hud_alpha = hud_alpha;
+    draw.registers = &regs;
+    draw.rectangle = rect;
+    draw.point = point;
+    draw.point_size = point && (vs->GetWritesPointSizeEdgeFlagKillVertex() & 1);
+    draw.vs = &tv->GetTranslatedBinary();
+    draw.ps = tp ? &tp->GetTranslatedBinary() : nullptr;
+    draw.color_targets_written = ps ? ps->GetWritesColorTargets() : 0;
+    draw.vs_key =
+        info.vs_hash ^ (tv->GetModification() * 0x9e3779b97f4a7c15ull);
+    draw.ps_key =
+        tp ? info.ps_hash ^ (tp->GetModification() * 0x9e3779b97f4a7c15ull) : 0;
+    const auto depth = draw_state::GetNormalizedDepthControl(regs);
+    draw_state::GetHostViewport(settings_, regs, 1, 1, true, 32767, 32767,
+                                false, depth, false, false,
+                                ps && ps->IsDepthWritten(), draw.viewport);
+    draw_state::GetScissor(regs, draw.scissor);
+    // Rasterization with no covered pixels cannot write color, depth or
+    // stencil. Memexport is rejected above. Avoid preparing hundreds of
+    // invisible packets.
+    if (!draw.viewport.xy_extent[0] || !draw.viewport.xy_extent[1] ||
+        !draw.scissor.extent[0] || !draw.scissor.extent[1]) {
+      IronManSkip(2);
+      return true;
+    }
+    auto &sys = draw.system;
+    sys.flags = point ? 0 : DXBCShaderTranslator::kSysFlagPrimitivePolygonal;
+    if (point) {
+      auto limits = regs.Get<xenos::reg::PA_SU_POINT_MINMAX>();
+      auto size = regs.Get<xenos::reg::PA_SU_POINT_SIZE>();
+      sys.point_vertex_diameter_min = limits.min_size * (2.0f / 16);
+      sys.point_vertex_diameter_max = limits.max_size * (2.0f / 16);
+      sys.point_constant_diameter[0] = size.width * (2.0f / 16);
+      sys.point_constant_diameter[1] = size.height * (2.0f / 16);
+      sys.point_screen_diameter_to_ndc_radius[0] =
+          1.0f / std::max(draw.viewport.xy_extent[0], 1u);
+      sys.point_screen_diameter_to_ndc_radius[1] =
+          1.0f / std::max(draw.viewport.xy_extent[1], 1u);
+    }
+    if (vte.vtx_xy_fmt)
+      sys.flags |= DXBCShaderTranslator::kSysFlagXYDividedByW;
+    if (vte.vtx_z_fmt)
+      sys.flags |= DXBCShaderTranslator::kSysFlagZDividedByW;
+    if (vte.vtx_w0_fmt)
+      sys.flags |= DXBCShaderTranslator::kSysFlagWNotReciprocal;
+    const auto colorcontrol = regs.Get<xenos::reg::RB_COLORCONTROL>();
+    sys.flags |=
+        uint32_t(colorcontrol.alpha_test_enable ? colorcontrol.alpha_func
+                 : hud_alpha ? xenos::CompareFunction::kGreater
+                             : xenos::CompareFunction::kAlways)
+        << DXBCShaderTranslator::kSysFlagAlphaPassIfLessShift;
+    sys.alpha_test_reference = regs.Get<float>(xenos::Register::RB_ALPHA_REF);
+    if (hud_alpha && !colorcontrol.alpha_test_enable)
+      sys.alpha_test_reference = 0.0f;
+    // The SDK shader emits SV_Coverage from this value, including zero coverage
+    // for zero alpha. Dropping it allowed opaque black HUD cutout backgrounds.
+    sys.alpha_to_mask = colorcontrol.alpha_to_mask_enable
+                            ? (colorcontrol.value >> 24) | (1u << 8)
+                            : 0;
+    sys.vertex_index_endian = xenos::Endian::kNone;
+    sys.vertex_index_offset =
+        regs.Get<xenos::reg::VGT_INDX_OFFSET>().indx_offset;
+    sys.vertex_index_min = regs.Get<xenos::reg::VGT_MIN_VTX_INDX>().min_indx;
+    sys.vertex_index_max = regs.Get<xenos::reg::VGT_MAX_VTX_INDX>().max_indx;
+    std::copy_n(draw.viewport.ndc_scale, 3, sys.ndc_scale);
+    std::copy_n(draw.viewport.ndc_offset, 3, sys.ndc_offset);
+    for (unsigned i = 0; i < 4; ++i) {
+      auto ci = regs.Get<xenos::reg::RB_COLOR_INFO>(
+          xenos::reg::RB_COLOR_INFO::kRTRegisterIndices[i]);
+      sys.color_exp_bias[i] = std::exp2(float(ci.color_exp_bias));
+      // Native SNORM host targets represent Xenos fixed16's -32..32 range
+      // in -1..1. The resolve restores the factor of 32.
+      if (ci.color_format == xenos::ColorRenderTargetFormat::k_16_16 ||
+          ci.color_format == xenos::ColorRenderTargetFormat::k_16_16_16_16)
+        sys.color_exp_bias[i] *= 1.0f / 32.0f;
+      if (ci.color_format == xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA)
+        sys.flags |= DXBCShaderTranslator::kSysFlagConvertColor0ToGamma << i;
+    }
+    profile.Next(2);
+    ironman::d3d12::PackShaderConstants(
+        regs, &vs->GetConstantRegisterMap(), xenos::ShaderType::kVertex,
+        draw.vs_constants);
+    ironman::d3d12::PackShaderConstants(
+        regs, ps ? &ps->GetConstantRegisterMap() : nullptr,
+        xenos::ShaderType::kPixel, draw.ps_constants);
+    for (const auto &b : vs->Bindings()) {
+      auto f = regs.GetVertexFetch(b.fetch_constant);
+      if (f.type != xenos::FetchConstantType::kVertex || !f.size ||
+          f.size > 4 * 1024 * 1024) {
+        IronManSkip(4);
+        return true;
+      }
+      const auto *data = GetPhysicalForRead(physical_memory_, f.address << 2,
+                                            size_t(f.size) * 4);
+      if (!data) {
+        IronManSkip(4);
+        return true;
+      }
+      draw.streams.push_back({b.fetch_constant, uint32_t(f.address << 2),
+                              uint32_t(f.size * 4), data});
+    }
+    profile.Next(3);
+    const bool restart =
+        ib && regs.Get<xenos::reg::PA_SU_SC_MODE_CNTL>().multi_prim_ib_ena;
+    const uint32_t reset =
+        regs.Get<xenos::reg::VGT_MULTI_PRIM_IB_RESET_INDX>().reset_indx;
+    uint64_t index_key = uint64_t(count) |
+                         (uint64_t(uint32_t(primitive)) << 32) |
+                         (uint64_t(restart) << 40);
+    if (ib)
+      index_key ^= HashXXH3(std::span<const uint8_t>(full_indices,
+                                                     size_t(count) * stride)) ^
+                   uint64_t(ib->guest_base) * 0x9e3779b97f4a7c15ull ^
+                   (uint64_t(uint32_t(ib->endianness)) << 56) ^
+                   (uint64_t(stride) << 48);
+    index_key ^= uint64_t(reset) * 0x517cc1b727220a95ull;
+    if (auto found = converted_indices_.find(index_key);
+        found != converted_indices_.end())
+      draw.indices = found->second;
+    else {
+      static thread_local std::vector<uint32_t> index_storage;
+      static thread_local std::vector<uint32_t> run;
+      index_storage.clear();
+      run.clear();
+      run.reserve(count);
+      index_storage.reserve(size_t(count) * 3);
+      auto flush = [&]() {
+        if (point)
+          index_storage.insert(index_storage.end(), run.begin(), run.end());
+        else if (list || rect) {
+          for (size_t i = 0; i + 2 < run.size(); i += 3)
+            index_storage.insert(index_storage.end(),
+                                 {run[i], run[i + 1], run[i + 2]});
+        } else if (strip) {
+          for (size_t i = 2; i < run.size(); ++i) {
+            if (i & 1)
+              index_storage.insert(index_storage.end(),
+                                   {run[i - 1], run[i - 2], run[i]});
+            else
+              index_storage.insert(index_storage.end(),
+                                   {run[i - 2], run[i - 1], run[i]});
+          }
+        } else if (fan) {
+          for (size_t i = 2; i < run.size(); ++i)
+            index_storage.insert(index_storage.end(),
+                                 {run[0], run[i - 1], run[i]});
+        } else if (quad) {
+          for (size_t i = 0; i + 3 < run.size(); i += 4)
+            index_storage.insert(index_storage.end(),
+                                 {run[i], run[i + 1], run[i + 3], run[i + 3],
+                                  run[i + 1], run[i + 2]});
+        }
+        run.clear();
+      };
+      for (uint32_t i = 0; i < count; ++i) {
+        uint32_t index = i;
+        if (ib) {
+          auto endian = ib->endianness;
+          if (stride == 2) {
+            if (endian == xenos::Endian::k8in32)
+              endian = xenos::Endian::k8in16;
+            else if (endian == xenos::Endian::k16in32)
+              endian = xenos::Endian::kNone;
+            uint16_t raw;
+            std::memcpy(&raw, full_indices + i * 2, 2);
+            index = xenos::GPUSwap(raw, endian);
+          } else {
+            std::memcpy(&index, full_indices + i * 4, 4);
+            index = xenos::GPUSwap(index, endian);
+          }
+        }
+        if (restart && index == reset)
+          flush();
+        else
+          run.push_back(index);
+      }
+      flush();
+      // Bound eviction work; clearing thousands of vectors during a particle
+      // burst invalidated otherwise reusable HUD/world index buffers at once.
+      if (converted_indices_.size() >= 4096)
+        converted_indices_.erase(converted_indices_.begin());
+      draw.indices =
+          converted_indices_.emplace(index_key, index_storage)
+              .first->second;
+    }
+    draw.index_key = index_key;
+    profile.Next(4);
+    // Vertex texture fetches need their own stage tables, not PS descriptors.
+    if (!vs->GetTextureBindingsAfterTranslation().empty()) {
+      IronManSkip(1);
+      return true;
+    }
+    if (ps) {
+      draw.samplers = ps->GetSamplerBindingsAfterTranslation();
+      for (const auto &binding : ps->GetTextureBindingsAfterTranslation()) {
+        NativeTexture texture{};
+        texture.binding = binding;
+        texture.fetch = regs.GetTextureFetch(binding.fetch_constant);
+        const auto descriptor_key = HashXXH3(std::span<const uint8_t>(
+            reinterpret_cast<const uint8_t *>(&texture.fetch),
+            sizeof(texture.fetch)));
+        auto metadata = texture_metadata_.find(descriptor_key);
+        if (metadata == texture_metadata_.end()) {
+          TextureMetadata entry{};
+          if (texture.fetch.type == xenos::FetchConstantType::kTexture &&
+              xenos::TextureInfo::FromFetchConstant(texture.fetch,
+                                                    &entry.info) &&
+              (entry.info.dimension == xenos::DataDimension::k2DOrStacked ||
+              entry.info.dimension == xenos::DataDimension::kCube) &&
+              entry.info.memory.base_address &&
+              entry.info.memory.base_size <= 32 * 1024 * 1024) {
+            const auto layout = xenos::GetGuestTextureLayout(
+                entry.info.dimension, texture.fetch.pitch,
+                entry.info.width_minus_1 + 1, entry.info.height_minus_1 + 1,
+                entry.info.depth_or_array_size_minus_1 + 1, entry.info.is_tiled,
+                entry.info.format, entry.info.has_packed_mips, true, 0);
+            entry.size = layout.base.level_data_extent_bytes;
+            if (entry.size > 32 * 1024 * 1024)
+              entry.size = 0;
+          }
+          if (texture_metadata_.size() > 8192)
+            texture_metadata_.clear();
+          metadata = texture_metadata_.emplace(descriptor_key, entry).first;
+        }
+        texture.info = metadata->second.info;
+        texture.size = metadata->second.size;
+        if (texture.size) {
+          // Only immutable descriptor/layout metadata is cached. Resident
+          // memory and dirty-page generations are validated afresh for
+          // execution.
+          texture.data = GetPhysicalForRead(
+              physical_memory_, texture.info.memory.base_address, texture.size);
+        }
+        const auto signs = xenos::SwizzleSigns(texture.fetch);
+        sys.texture_swizzled_signs[binding.fetch_constant / 4] |=
+            uint32_t(signs) << ((binding.fetch_constant % 4) * 8);
+        draw.textures.push_back(texture);
+      }
+    }
+    // Iron Man clears RGBA8 EDRAM through a D24S8 view with 4x MSAA.
+    // 640x360 at 4 samples and 1280x720 at 1 sample have the same tile pitch.
+    // Recognize only the verified pass-through clear shader and constant,
+    // axis-aligned rectangles; ordinary world geometry follows the normal path.
+    const auto clear_control = regs.Get<xenos::reg::RB_DEPTHCONTROL>();
+    const auto clear_info = regs.Get<xenos::reg::RB_DEPTH_INFO>();
+    const auto surface = regs.Get<xenos::reg::RB_SURFACE_INFO>();
+    const auto stencil = regs.Get<xenos::reg::RB_STENCILREFMASK>();
+    const bool clear_state =
+        clear_control.z_enable && clear_control.z_write_enable &&
+        clear_control.zfunc == xenos::CompareFunction::kAlways &&
+        clear_control.stencil_enable && !clear_control.backface_enable &&
+        uint32_t(clear_control.stencilfunc) == 7 &&
+        uint32_t(clear_control.stencilzpass) == 2 &&
+        stencil.stencilwritemask == 255;
+    const bool clear_shape = (rect && draw.indices.size() == 3) ||
+                             (!rect && draw.indices.size() == 6);
+    auto extract_clear_geometry =
+        [&](std::array<std::array<float, 3>, 6> &positions, float &x0,
+            float &y0, float &x1, float &y1, float &z) -> bool {
+      const auto &stream = draw.streams[0];
+      const auto fetch = regs.GetVertexFetch(stream.fetch);
+      x0 = INFINITY;
+      y0 = INFINITY;
+      x1 = -INFINITY;
+      y1 = -INFINITY;
+      z = 0;
+      bool valid = true;
+      for (size_t i = 0; i < draw.indices.size(); ++i) {
+        const uint32_t vertex =
+            std::clamp((draw.indices[i] + sys.vertex_index_offset) &
+                           xenos::kVertexIndexMask,
+                       sys.vertex_index_min, sys.vertex_index_max);
+        if (uint64_t(vertex) * 28 + 12 > stream.size) {
+          valid = false;
+          break;
+        }
+        for (unsigned c = 0; c < 3; ++c) {
+          float v;
+          std::memcpy(&v, stream.data + vertex * 28 + c * 4, 4);
+          positions[i][c] = xenos::GPUSwap(v, fetch.endian);
+          valid &= std::isfinite(positions[i][c]);
+        }
+        if (!i)
+          z = positions[i][2];
+        else
+          valid &= positions[i][2] == z;
+        x0 = std::min(x0, positions[i][0]);
+        x1 = std::max(x1, positions[i][0]);
+        y0 = std::min(y0, positions[i][1]);
+        y1 = std::max(y1, positions[i][1]);
+      }
+      unsigned corners = 0;
+      for (size_t i = 0; valid && i < draw.indices.size(); ++i) {
+        const auto &p = positions[i];
+        valid &= (p[0] == x0 || p[0] == x1) && (p[1] == y0 || p[1] == y1);
+        corners |= 1u << ((p[0] == x1 ? 1 : 0) | (p[1] == y1 ? 2 : 0));
+      }
+      if (!rect)
+        valid &= corners == 15;
+      return valid && x1 > x0 && y1 > y0;
+    };
+    auto extract_clear_depth = [&](float z) {
+      return (z * sys.ndc_scale[2] + sys.ndc_offset[2]) *
+                 (draw.viewport.z_max - draw.viewport.z_min) +
+             draw.viewport.z_min;
+    };
+    if (vs->GetUcodeDataHash() == 751289524084006695ull && !ps &&
+        draw.streams.size() == 1 && surface.surface_pitch == 640 &&
+        surface.msaa_samples == xenos::MSAASamples::k4X &&
+        clear_info.depth_base == 720 &&
+        uint32_t(clear_info.depth_format) == 0 && clear_state && clear_shape) {
+      std::array<std::array<float, 3>, 6> positions{};
+      float x0 = 0, y0 = 0, x1 = 0, y1 = 0, z = 0;
+      if (extract_clear_geometry(positions, x0, y0, x1, y1, z) &&
+          x0 >= -0.5f && y0 >= -0.5f && x1 <= 639.5f && y1 <= 359.5f) {
+        draw.alias_clear = true;
+        draw.alias_clear_kind = NativeAliasClearKind::kBase720;
+        draw.alias_clear_rect[0] = uint32_t(std::lround((x0 + 0.5f) * 2));
+        draw.alias_clear_rect[1] = uint32_t(std::lround((y0 + 0.5f) * 2));
+        draw.alias_clear_rect[2] = uint32_t(std::lround((x1 + 0.5f) * 2));
+        draw.alias_clear_rect[3] = uint32_t(std::lround((y1 + 0.5f) * 2));
+        draw.alias_clear_depth =
+            std::clamp(extract_clear_depth(z), 0.0f, 1.0f);
+        draw.alias_clear_stencil = stencil.stencilref;
+      }
+    }
+    // Root cause (validated): the pitch-80, 4x MSAA HUD depth surface at depth
+    // base 1440 needs its clear mirrored into the matching color tiles, i.e.
+    // depth-to-color EDRAM alias synchronization. Without it the native
+    // renderer never reproduced the guest HUD clear and the black targeting
+    // polygon stayed visible. An intermediate implementation also used a
+    // wrong 2x MSAA predicate and row-interleaved tile mapping; the validated
+    // correction uses 4x MSAA with an x2 X/Y mapping to the 80x16 color tiles.
+    const bool hud_alias_probe = IronManHudAliasProbeEnabled();
+    if (hud_alias_probe && !ps && clear_info.depth_base == 1440) {
+      draw.vs_hash = vs->GetUcodeDataHash();
+      NativeHudAliasProbe probe{};
+      probe.raw_vs_hash = draw.vs_hash;
+      probe.translated_vs_key = draw.vs_key;
+      probe.stream_count = uint32_t(draw.streams.size());
+      probe.index_count = uint32_t(draw.indices.size());
+      probe.rectangle = rect;
+      probe.guest_pitch = surface.surface_pitch;
+      probe.msaa = uint32_t(surface.msaa_samples);
+      probe.msaa_samples = 1u << probe.msaa;
+      probe.depth_format = uint32_t(clear_info.depth_format);
+      probe.cond_vs_hash = probe.raw_vs_hash == 751289524084006695ull;
+      probe.cond_no_ps = true;
+      probe.cond_stream_count = probe.stream_count == 1;
+      probe.cond_pitch = probe.guest_pitch == 80;
+      probe.cond_msaa = surface.msaa_samples == xenos::MSAASamples::k4X;
+      probe.cond_depth_base = clear_info.depth_base == 1440;
+      probe.cond_depth_format = probe.depth_format == 0;
+      probe.cond_shape = clear_shape;
+      probe.cond_state = clear_state;
+      probe.strict_candidate = probe.cond_vs_hash && probe.cond_no_ps &&
+                               probe.cond_stream_count && probe.cond_pitch &&
+                               probe.cond_msaa && probe.cond_depth_base &&
+                               probe.cond_depth_format;
+      IronManHudAliasProbeRecord(&probe);
+    }
+    const bool hud_alias_candidate =
+        vs->GetUcodeDataHash() == 751289524084006695ull && !ps &&
+        draw.streams.size() == 1 && surface.surface_pitch == 80 &&
+        surface.msaa_samples == xenos::MSAASamples::k4X &&
+        clear_info.depth_base == 1440 &&
+        uint32_t(clear_info.depth_format) == 0;
+    if (hud_alias_candidate) {
+      draw.alias_clear_kind = NativeAliasClearKind::kHud1440;
+      draw.alias_clear_stencil = stencil.stencilref;
+      if (!clear_shape) {
+        draw.alias_clear_reject = NativeAliasClearReject::kGeometry;
+      } else {
+        std::array<std::array<float, 3>, 6> positions{};
+        float x0 = 0, y0 = 0, x1 = 0, y1 = 0, z = 0;
+        if (!extract_clear_geometry(positions, x0, y0, x1, y1, z)) {
+          draw.alias_clear_reject = NativeAliasClearReject::kGeometry;
+        } else {
+          const float clear_depth = extract_clear_depth(z);
+          draw.alias_clear_depth = std::clamp(clear_depth, 0.0f, 1.0f);
+          draw.alias_clear_guest_rect[0] = int32_t(std::lround(x0 + 0.5f));
+          draw.alias_clear_guest_rect[1] = int32_t(std::lround(y0 + 0.5f));
+          draw.alias_clear_guest_rect[2] = int32_t(std::lround(x1 + 0.5f));
+          draw.alias_clear_guest_rect[3] = int32_t(std::lround(y1 + 0.5f));
+          if (!clear_state) {
+            draw.alias_clear_reject = NativeAliasClearReject::kStateMismatch;
+          } else {
+            NativeHudAliasCoverage coverage{};
+            constexpr int32_t kHudDepthTileWidth = 40;
+            constexpr int32_t kHudDepthTileHeight = 8;
+            const int64_t scissor_left = draw.scissor.offset[0];
+            const int64_t scissor_top = draw.scissor.offset[1];
+            const int64_t scissor_right =
+                scissor_left + draw.scissor.extent[0];
+            const int64_t scissor_bottom =
+                scissor_top + draw.scissor.extent[1];
+            const int64_t viewport_left = draw.viewport.xy_offset[0];
+            const int64_t viewport_top = draw.viewport.xy_offset[1];
+            const int64_t viewport_right =
+                viewport_left + draw.viewport.xy_extent[0];
+            const int64_t viewport_bottom =
+                viewport_top + draw.viewport.xy_extent[1];
+            const int64_t clip_left = std::max(scissor_left, viewport_left);
+            const int64_t clip_top = std::max(scissor_top, viewport_top);
+            const int64_t clip_right = std::min(scissor_right, viewport_right);
+            const int64_t clip_bottom = std::min(scissor_bottom, viewport_bottom);
+            const float geometry_left = x0 + 0.5f;
+            const float geometry_top = y0 + 0.5f;
+            const float geometry_right = x1 + 0.5f;
+            const float geometry_bottom = y1 + 0.5f;
+            const float covered_left =
+                std::max(geometry_left, float(clip_left));
+            const float covered_top =
+                std::max(geometry_top, float(clip_top));
+            const float covered_right =
+                std::min(geometry_right, float(clip_right));
+            const float covered_bottom =
+                std::min(geometry_bottom, float(clip_bottom));
+            coverage.geometry[0] = x0;
+            coverage.geometry[1] = y0;
+            coverage.geometry[2] = x1;
+            coverage.geometry[3] = y1;
+            coverage.geometry_pixels[0] = geometry_left;
+            coverage.geometry_pixels[1] = geometry_top;
+            coverage.geometry_pixels[2] = geometry_right;
+            coverage.geometry_pixels[3] = geometry_bottom;
+            coverage.viewport[0] = int32_t(viewport_left);
+            coverage.viewport[1] = int32_t(viewport_top);
+            coverage.viewport[2] = int32_t(viewport_right);
+            coverage.viewport[3] = int32_t(viewport_bottom);
+            coverage.scissor[0] = int32_t(scissor_left);
+            coverage.scissor[1] = int32_t(scissor_top);
+            coverage.scissor[2] = int32_t(scissor_right);
+            coverage.scissor[3] = int32_t(scissor_bottom);
+            coverage.covered[0] = covered_left;
+            coverage.covered[1] = covered_top;
+            coverage.covered[2] = covered_right;
+            coverage.covered[3] = covered_bottom;
+            const auto pixel_aligned = [](float value) {
+              return std::fabs(value - std::round(value)) <= 0.0001f;
+            };
+            if (covered_left >= covered_right || covered_top >= covered_bottom) {
+              draw.alias_clear_reject = NativeAliasClearReject::kNoCoverage;
+              coverage.fail =
+                  uint32_t(NativeHudAliasCoverageFail::kNoCoverage);
+            } else if (!pixel_aligned(covered_left) ||
+                       !pixel_aligned(covered_top) ||
+                       !pixel_aligned(covered_right) ||
+                       !pixel_aligned(covered_bottom)) {
+              draw.alias_clear_reject =
+                  NativeAliasClearReject::kSampleCoverage;
+              coverage.fail =
+                  uint32_t(NativeHudAliasCoverageFail::kSampleCoverage);
+            } else {
+              const int32_t guest_left = int32_t(std::lround(covered_left));
+              const int32_t guest_top = int32_t(std::lround(covered_top));
+              const int32_t guest_right = int32_t(std::lround(covered_right));
+              const int32_t guest_bottom = int32_t(std::lround(covered_bottom));
+              coverage.covered_rect[0] = guest_left;
+              coverage.covered_rect[1] = guest_top;
+              coverage.covered_rect[2] = guest_right;
+              coverage.covered_rect[3] = guest_bottom;
+              draw.alias_clear_guest_rect[0] = guest_left;
+              draw.alias_clear_guest_rect[1] = guest_top;
+              draw.alias_clear_guest_rect[2] = guest_right;
+              draw.alias_clear_guest_rect[3] = guest_bottom;
+              if (guest_left % kHudDepthTileWidth != 0 ||
+                  guest_right % kHudDepthTileWidth != 0 ||
+                  guest_top % kHudDepthTileHeight != 0 ||
+                  guest_bottom % kHudDepthTileHeight != 0) {
+                draw.alias_clear_reject = NativeAliasClearReject::kPartialTile;
+                coverage.fail =
+                    uint32_t(NativeHudAliasCoverageFail::kPartialTile);
+              } else if (clear_depth <
+                             std::min(draw.viewport.z_min,
+                                      draw.viewport.z_max) -
+                                 0.000001f ||
+                         clear_depth >
+                             std::max(draw.viewport.z_min,
+                                      draw.viewport.z_max) +
+                                 0.000001f) {
+                draw.alias_clear_reject = NativeAliasClearReject::kDepthClip;
+                coverage.fail =
+                    uint32_t(NativeHudAliasCoverageFail::kDepthClip);
+              } else {
+                const uint32_t mapped_left = uint32_t(guest_left) * 2;
+                const uint32_t mapped_top = uint32_t(guest_top) * 2;
+                const uint32_t mapped_right = uint32_t(guest_right) * 2;
+                const uint32_t mapped_bottom = uint32_t(guest_bottom) * 2;
+                draw.alias_clear_mapped_rects.push_back(
+                    {mapped_left, mapped_top, mapped_right, mapped_bottom});
+                coverage.mapped[0] = mapped_left;
+                coverage.mapped[1] = mapped_top;
+                coverage.mapped[2] = mapped_right;
+                coverage.mapped[3] = mapped_bottom;
+                coverage.accepted = true;
+                draw.alias_clear = true;
+              }
+            }
+          if (hud_alias_probe)
+            IronManHudAliasCoverageRecord(&coverage);
+          }
+          }
+      }
+    }
+    const bool hud03_probe = IronManHud03ProbeEnabled();
+    const bool hud03_alias_clear = IronManHud03AliasClearEnabled();
+    const bool hud03_tracking = hud03_probe || hud03_alias_clear ||
+                                IronManHud03RadarReadbackEnabled();
+    const bool hud03_relevant = !ps && clear_info.depth_base == 1440 &&
+                                surface.surface_pitch == 200;
+    const bool hud03_candidate =
+        vs->GetUcodeDataHash() == 751289524084006695ull && !ps &&
+        draw.streams.size() == 1 && surface.surface_pitch == 200 &&
+        surface.msaa_samples == xenos::MSAASamples::k4X &&
+        clear_info.depth_base == 1440 &&
+        uint32_t(clear_info.depth_format) == 0;
+    if (hud03_relevant && hud03_tracking) {
+      NativeHud03ClearProbe probe{};
+      probe.raw_vs_hash = vs->GetUcodeDataHash();
+      probe.translated_vs_key = draw.vs_key;
+      probe.stream_count = uint32_t(draw.streams.size());
+      probe.index_count = uint32_t(draw.indices.size());
+      probe.guest_pitch = surface.surface_pitch;
+      probe.msaa = uint32_t(surface.msaa_samples);
+      probe.msaa_samples = 1u << probe.msaa;
+      probe.depth_format = uint32_t(clear_info.depth_format);
+      probe.depth_base = clear_info.depth_base;
+      probe.depth_control = clear_control.value;
+      probe.stencil_refmask = stencil.value;
+      probe.depth_info = clear_info.value;
+      probe.surface_info = surface.value;
+      probe.rectangle = rect;
+      probe.clear_shape = clear_shape;
+      probe.clear_state = clear_state;
+      probe.alias_candidate = hud03_candidate;
+      probe.correction_enabled = hud03_alias_clear;
+      probe.cond_vs_hash =
+          vs->GetUcodeDataHash() == 751289524084006695ull;
+      probe.cond_no_ps = !ps;
+      probe.cond_stream_count = draw.streams.size() == 1;
+      probe.cond_pitch = surface.surface_pitch == 200;
+      probe.cond_msaa = surface.msaa_samples == xenos::MSAASamples::k4X;
+      probe.cond_depth_base = clear_info.depth_base == 1440;
+      probe.cond_depth_format = uint32_t(clear_info.depth_format) == 0;
+      probe.depth_pitch_tiles = 5;
+      probe.depth_tile_rows = 25;
+      probe.depth_first_tile = 1440;
+      probe.depth_last_tile = 1564;
+      probe.color_pitch_tiles = 5;
+      probe.color_tile_rows = 25;
+      probe.color_first_tile = 1440;
+      probe.color_last_tile = 1564;
+      if (clear_shape && draw.streams.size() == 1 && draw.streams[0].data &&
+          draw.streams[0].size >= 12 &&
+          (draw.indices.size() == 3 || draw.indices.size() == 6)) {
+        std::array<std::array<float, 3>, 6> positions{};
+        float x0 = 0, y0 = 0, x1 = 0, y1 = 0, z = 0;
+        if (extract_clear_geometry(positions, x0, y0, x1, y1, z)) {
+          probe.geometry[0] = x0;
+          probe.geometry[1] = y0;
+          probe.geometry[2] = x1;
+          probe.geometry[3] = y1;
+          probe.geometry_pixels[0] = x0 + 0.5f;
+          probe.geometry_pixels[1] = y0 + 0.5f;
+          probe.geometry_pixels[2] = x1 + 0.5f;
+          probe.geometry_pixels[3] = y1 + 0.5f;
+          const int64_t scissor_left = draw.scissor.offset[0];
+          const int64_t scissor_top = draw.scissor.offset[1];
+          const int64_t scissor_right =
+              scissor_left + draw.scissor.extent[0];
+          const int64_t scissor_bottom =
+              scissor_top + draw.scissor.extent[1];
+          const int64_t viewport_left = draw.viewport.xy_offset[0];
+          const int64_t viewport_top = draw.viewport.xy_offset[1];
+          const int64_t viewport_right =
+              viewport_left + draw.viewport.xy_extent[0];
+          const int64_t viewport_bottom =
+              viewport_top + draw.viewport.xy_extent[1];
+          probe.viewport[0] = int32_t(viewport_left);
+          probe.viewport[1] = int32_t(viewport_top);
+          probe.viewport[2] = int32_t(viewport_right);
+          probe.viewport[3] = int32_t(viewport_bottom);
+          probe.scissor[0] = int32_t(scissor_left);
+          probe.scissor[1] = int32_t(scissor_top);
+          probe.scissor[2] = int32_t(scissor_right);
+          probe.scissor[3] = int32_t(scissor_bottom);
+          const int64_t clip_left = std::max(scissor_left, viewport_left);
+          const int64_t clip_top = std::max(scissor_top, viewport_top);
+          const int64_t clip_right = std::min(scissor_right, viewport_right);
+          const int64_t clip_bottom = std::min(scissor_bottom, viewport_bottom);
+          const float covered_left =
+              std::max(x0 + 0.5f, float(clip_left));
+          const float covered_top =
+              std::max(y0 + 0.5f, float(clip_top));
+          const float covered_right =
+              std::min(x1 + 0.5f, float(clip_right));
+          const float covered_bottom =
+              std::min(y1 + 0.5f, float(clip_bottom));
+          probe.covered[0] = covered_left;
+          probe.covered[1] = covered_top;
+          probe.covered[2] = covered_right;
+          probe.covered[3] = covered_bottom;
+          const auto pixel_aligned = [](float value) {
+            return std::fabs(value - std::round(value)) <= 0.0001f;
+          };
+          probe.sample_coverage =
+              covered_left < covered_right && covered_top < covered_bottom &&
+              pixel_aligned(covered_left) && pixel_aligned(covered_top) &&
+              pixel_aligned(covered_right) && pixel_aligned(covered_bottom);
+          if (probe.sample_coverage) {
+            const int32_t guest_left = int32_t(std::lround(covered_left));
+            const int32_t guest_top = int32_t(std::lround(covered_top));
+            const int32_t guest_right = int32_t(std::lround(covered_right));
+            const int32_t guest_bottom = int32_t(std::lround(covered_bottom));
+            probe.covered_rect[0] = guest_left;
+            probe.covered_rect[1] = guest_top;
+            probe.covered_rect[2] = guest_right;
+            probe.covered_rect[3] = guest_bottom;
+            probe.tile_coverage = guest_left % 40 == 0 &&
+                                  guest_right % 40 == 0 &&
+                                  guest_top % 8 == 0 && guest_bottom % 8 == 0;
+            probe.within_bounds = guest_left >= 0 && guest_top >= 0 &&
+                                  guest_right <= 200 && guest_bottom <= 200;
+            probe.mapped_rect[0] = uint32_t(guest_left) * 2;
+            probe.mapped_rect[1] = uint32_t(guest_top) * 2;
+            probe.mapped_rect[2] = uint32_t(guest_right) * 2;
+            probe.mapped_rect[3] = uint32_t(guest_bottom) * 2;
+            if (probe.within_bounds) {
+              const int32_t depth_first_column = guest_left / 40;
+              const int32_t depth_last_column = (guest_right - 1) / 40;
+              const int32_t depth_first_row = guest_top / 8;
+              const int32_t depth_last_row = (guest_bottom - 1) / 8;
+              probe.depth_covered_tile_columns =
+                  uint32_t(depth_last_column - depth_first_column + 1);
+              probe.depth_covered_tile_rows =
+                  uint32_t(depth_last_row - depth_first_row + 1);
+              probe.depth_covered_first_tile =
+                  1440 + uint32_t(depth_first_row * 5 + depth_first_column);
+              probe.depth_covered_last_tile =
+                  1440 + uint32_t(depth_last_row * 5 + depth_last_column);
+              const int32_t color_first_column = guest_left * 2 / 80;
+              const int32_t color_last_column = (guest_right * 2 - 1) / 80;
+              const int32_t color_first_row = guest_top * 2 / 16;
+              const int32_t color_last_row = (guest_bottom * 2 - 1) / 16;
+              probe.color_covered_tile_columns =
+                  uint32_t(color_last_column - color_first_column + 1);
+              probe.color_covered_tile_rows =
+                  uint32_t(color_last_row - color_first_row + 1);
+              probe.color_covered_first_tile =
+                  1440 + uint32_t(color_first_row * 5 + color_first_column);
+              probe.color_covered_last_tile =
+                  1440 + uint32_t(color_last_row * 5 + color_last_column);
+            }
+            const float clear_depth = extract_clear_depth(z);
+            constexpr float kHud03DepthTolerance = 1.0f / 16777216.0f;
+            probe.clear_depth = clear_depth;
+            probe.depth_tolerance = kHud03DepthTolerance;
+            probe.depth_valid =
+                std::isfinite(clear_depth) &&
+                clear_depth >= -kHud03DepthTolerance &&
+                clear_depth <= 1.0f + kHud03DepthTolerance &&
+                clear_depth >= std::min(draw.viewport.z_min,
+                                       draw.viewport.z_max) -
+                                   kHud03DepthTolerance &&
+                clear_depth <= std::max(draw.viewport.z_min,
+                                       draw.viewport.z_max) +
+                                   kHud03DepthTolerance;
+            probe.normalized_depth = std::clamp(clear_depth, 0.0f, 1.0f);
+            probe.stencil = stencil.stencilref;
+            if (probe.depth_valid) {
+              uint32_t depth24 = uint32_t(std::nearbyint(
+                  double(probe.normalized_depth) * 16777216.0));
+              if (depth24 > 0x7fffff)
+                --depth24;
+              depth24 = std::min(depth24, 0xffffffu);
+              probe.packed = (depth24 << 8) | (stencil.stencilref & 255);
+            }
+          }
+        }
+      }
+      if (!hud03_candidate) {
+        probe.reject_reason = uint32_t(NativeAliasClearReject::kStateMismatch);
+      } else if (!clear_state) {
+        probe.reject_reason = uint32_t(NativeAliasClearReject::kStateMismatch);
+      } else if (!clear_shape || !probe.sample_coverage) {
+        probe.reject_reason = uint32_t(NativeAliasClearReject::kSampleCoverage);
+      } else if (!probe.tile_coverage) {
+        probe.reject_reason = uint32_t(NativeAliasClearReject::kPartialTile);
+      } else if (!probe.within_bounds) {
+        probe.reject_reason = uint32_t(NativeAliasClearReject::kOutsideDestination);
+      } else if (!probe.depth_valid) {
+        probe.reject_reason = uint32_t(NativeAliasClearReject::kDepthClip);
+      } else {
+        probe.coverage_accepted = true;
+      }
+      if (hud03_probe)
+        IronManHud03ClearProbeRecord(&probe);
+      if (hud03_candidate && clear_state && probe.sample_coverage &&
+          probe.tile_coverage && probe.within_bounds && probe.depth_valid) {
+        draw.alias_clear_kind = NativeAliasClearKind::kHud1440Pitch200;
+        draw.alias_clear_stencil = probe.stencil;
+        draw.alias_clear_depth = probe.normalized_depth;
+        draw.alias_clear_guest_rect[0] = probe.covered_rect[0];
+        draw.alias_clear_guest_rect[1] = probe.covered_rect[1];
+        draw.alias_clear_guest_rect[2] = probe.covered_rect[2];
+        draw.alias_clear_guest_rect[3] = probe.covered_rect[3];
+        draw.alias_clear_mapped_rects.push_back(
+            {probe.mapped_rect[0], probe.mapped_rect[1], probe.mapped_rect[2],
+             probe.mapped_rect[3]});
+        draw.alias_clear = hud03_alias_clear;
+      }
+    }
+    profile.Next(5);
+    if (!draw.indices.empty())
+      IronManDraw(&draw);
+    return true;
+  }
+
+private:
+  uint64_t swap_count_ = 0;
+  NativeIronManDraw scratch_draw_;
+  const XenosSettings &settings_ = GetXenosSettings();
+  DXBCOptions options_;
+  DXBCShaderTranslator translator_{
+      settings_, options_, GraphicsProvider::GPUVendorID::kNvidia,
+      false,     false,    true};
+  std::unordered_map<u64, std::unique_ptr<CaptureShader>> shaders_;
+  std::unordered_map<u64, std::vector<uint32_t>> converted_indices_;
+  struct TextureMetadata {
+    xenos::TextureInfo info{};
+    u32 size = 0;
+  };
+  std::unordered_map<u64, TextureMetadata> texture_metadata_;
+  string::StringBuffer disassembly_;
+};
+} // namespace
+NullXenosGraphicsDriver::NullXenosGraphicsDriver() = default;
+NullXenosGraphicsDriver::~NullXenosGraphicsDriver() = default;
+Result<void> NullXenosGraphicsDriver::SetSurface(const NativeWindow &w) {
+  if (w.type != NativeWindow::Type::kWin32 || !IronManInitialize(w.window))
+    return Err(ErrorCategory::kRuntime,
+               "Native D3D12 initialization failed");
+  return Ok();
+}
+void NullXenosGraphicsDriver::CreateProvider(bool) {}
+std::unique_ptr<CommandProcessor>
+NullXenosGraphicsDriver::CreateCommandProcessor() {
+  return std::make_unique<CaptureProcessor>(
+      this, title_info_, *physical_memory_, *write_watch_, *guest_interrupts_);
+}
+} // namespace rex::gpu::null

@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 NitroGear504
+#pragma once
+#include <rex/guest.h>
+#include <rex/xenos/register.h>
+#include <rex/xenos/texture.h>
+
+#include <array>
+#include <span>
+#include <vector>
+
+#include "bridge.h"
+#include "gpu/xenos/draw_state.h"
+#include "gpu/xenos/pipeline/shader/dxbc.h"
+
+enum class NativeAliasClearKind : uint8_t {
+  kNone,
+  kBase720,
+  kHud1440,
+  kHud1440Pitch200
+};
+enum class NativeAliasClearReject : uint8_t {
+  kNone,
+  kStateMismatch,
+  kGeometry,
+  kSampleCoverage,
+  kPartialTile,
+  kNoCoverage,
+  kDepthClip,
+  kOutsideDestination
+};
+
+// Synchronous hand-off from the PM4 thread. All guest spans are consumed/copied
+// before this call returns; no asynchronous work retains guest pointers.
+struct NativeStream {
+  uint32_t fetch, address, size;
+  const uint8_t *data;
+};
+struct NativeTexture {
+  rex::gpu::DXBCShader::TextureBinding binding;
+  rex::xenos::TextureFetch fetch;
+  rex::xenos::TextureInfo info;
+  const uint8_t *data = nullptr;
+  uint32_t size = 0;
+};
+struct NativeIronManDraw {
+  uint64_t vs_key = 0, ps_key = 0, vs_hash = 0;
+  const std::vector<uint8_t> *vs = nullptr;
+  const std::vector<uint8_t> *ps = nullptr;
+  const rex::xenos::RegisterFile *registers = nullptr;
+  rex::gpu::DXBCShaderTranslator::SystemConstants system{};
+  rex::gpu::draw_state::HostViewport viewport{};
+  rex::gpu::draw_state::Scissor scissor{};
+  std::vector<float> vs_constants, ps_constants;
+  std::vector<NativeStream> streams;
+  std::span<const uint32_t> indices;
+  uint64_t index_key = 0;
+  std::vector<NativeTexture> textures;
+  std::vector<rex::gpu::DXBCShader::SamplerBinding> samplers;
+  bool rectangle = false;
+  bool point = false, point_size = false;
+  bool direct_particle = false;
+  bool hud_alpha = false;
+  uint32_t color_targets_written = 1;
+  bool alias_clear = false;
+  NativeAliasClearKind alias_clear_kind = NativeAliasClearKind::kNone;
+  NativeAliasClearReject alias_clear_reject = NativeAliasClearReject::kNone;
+  uint32_t alias_clear_rect[4]{};
+  std::array<int32_t, 4> alias_clear_guest_rect{};
+  std::vector<std::array<uint32_t, 4>> alias_clear_mapped_rects;
+  float alias_clear_depth = 0;
+  uint32_t alias_clear_stencil = 0;
+};
+struct NativeHudAliasProbe {
+  uint64_t raw_vs_hash = 0, translated_vs_key = 0;
+  uint32_t stream_count = 0, index_count = 0, guest_pitch = 0, msaa = 0,
+           msaa_samples = 0, depth_format = 0;
+  bool rectangle = false;
+  bool cond_vs_hash = false, cond_no_ps = false, cond_stream_count = false,
+       cond_pitch = false, cond_msaa = false, cond_depth_base = false,
+       cond_depth_format = false, cond_shape = false, cond_state = false,
+       strict_candidate = false;
+};
+enum class NativeHudAliasCoverageFail : uint8_t {
+  kNone = 0,
+  kGeometry = 1,
+  kNoCoverage = 2,
+  kSampleCoverage = 3,
+  kPartialTile = 4,
+  kDepthClip = 5,
+};
+struct NativeHudAliasCoverage {
+  float geometry[4]{};
+  float geometry_pixels[4]{};
+  int32_t viewport[4]{};
+  int32_t scissor[4]{};
+  float covered[4]{};
+  int32_t covered_rect[4]{};
+  uint32_t mapped[4]{};
+  bool accepted = false;
+  uint32_t fail = uint32_t(NativeHudAliasCoverageFail::kNone);
+};
+struct NativeHud03ClearProbe {
+  uint64_t raw_vs_hash = 0, translated_vs_key = 0;
+  uint32_t stream_count = 0, index_count = 0, guest_pitch = 0, msaa = 0,
+           msaa_samples = 0, depth_format = 0, depth_base = 0;
+  uint32_t depth_control = 0, stencil_refmask = 0, depth_info = 0,
+           surface_info = 0;
+  float geometry[4]{};
+  float geometry_pixels[4]{};
+  int32_t viewport[4]{};
+  int32_t scissor[4]{};
+  float covered[4]{};
+  int32_t covered_rect[4]{};
+  uint32_t mapped_rect[4]{};
+  float clear_depth = 0;
+  float normalized_depth = 0;
+  float depth_tolerance = 0;
+  uint32_t stencil = 0, packed = 0;
+  uint32_t depth_pitch_tiles = 0, depth_tile_rows = 0, depth_first_tile = 0,
+           depth_last_tile = 0;
+  uint32_t color_pitch_tiles = 0, color_tile_rows = 0, color_first_tile = 0,
+           color_last_tile = 0;
+  uint32_t depth_covered_tile_columns = 0, depth_covered_tile_rows = 0,
+           depth_covered_first_tile = 0, depth_covered_last_tile = 0;
+  uint32_t color_covered_tile_columns = 0, color_covered_tile_rows = 0,
+           color_covered_first_tile = 0, color_covered_last_tile = 0;
+  bool rectangle = false, clear_shape = false, clear_state = false;
+  bool sample_coverage = false, tile_coverage = false, within_bounds = false;
+  bool depth_valid = false, alias_candidate = false,
+       correction_enabled = false, coverage_accepted = false;
+  uint32_t reject_reason = 0;
+  bool cond_vs_hash = false, cond_no_ps = false, cond_stream_count = false,
+       cond_pitch = false, cond_msaa = false, cond_depth_base = false,
+       cond_depth_format = false;
+};
+struct NativeIronManResolve {
+  rex::gpu::draw_state::ResolveRequest request;
+  uint32_t pitch = 0, source_x = 0, source_y = 0, dest_base = 0, dest_width = 0,
+           dest_height = 0;
+};
+extern "C" IRONMAN_BACKEND_API void IronManDraw(const NativeIronManDraw *draw);
+extern "C" IRONMAN_BACKEND_API void IronManHudAliasProbeRecord(const NativeHudAliasProbe *probe);
+extern "C" IRONMAN_BACKEND_API bool IronManHudAliasProbeEnabled();
+extern "C" IRONMAN_BACKEND_API void
+IronManHudAliasCoverageRecord(const NativeHudAliasCoverage *coverage);
+extern "C" IRONMAN_BACKEND_API void IronManHud03ClearProbeRecord(
+    const NativeHud03ClearProbe *probe);
+extern "C" IRONMAN_BACKEND_API bool IronManHud03ProbeEnabled();
+extern "C" IRONMAN_BACKEND_API bool IronManHud03AliasClearEnabled();
+extern "C" IRONMAN_BACKEND_API bool IronManHud03RadarReadbackEnabled();
+extern "C" IRONMAN_BACKEND_API void IronManPreparationTime(double ms, double translation_ms);
+extern "C" IRONMAN_BACKEND_API void IronManAttachWriteWatch(rex::IPhysicalWriteWatch *watch);
+extern "C" IRONMAN_BACKEND_API bool IronManResolve(const NativeIronManResolve *request);

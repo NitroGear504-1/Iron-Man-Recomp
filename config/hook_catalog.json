@@ -1,0 +1,304 @@
+{
+  "titleId": "534507F2",
+  "symbolNamesAreGenerated": true,
+  "semanticNamesRequireRuntimeValidation": true,
+  "hooks": [
+    {
+      "symbol": "sub_822EE610",
+      "address": "0x822EE610",
+      "role": "Application render dispatch",
+      "confidence": "high",
+      "line": 10991,
+      "directCalls": [
+        "sub_822DDE28",
+        "sub_8226A970",
+        "sub_82357C30",
+        "sub_8226B088",
+        "sub_8226B540",
+        "sub_82357C38",
+        "sub_82357C70",
+        "sub_82247D90",
+        "sub_822CE598",
+        "sub_822A5540",
+        "sub_822814E0",
+        "sub_82283F98",
+        "sub_82284318",
+        "sub_82288E90",
+        "sub_8224E3D0",
+        "sub_82606E20",
+        "sub_822468E0",
+        "sub_8229DD58",
+        "sub_822474C0",
+        "sub_8223B5C8",
+        "sub_8223B1B0",
+        "sub_822454E8",
+        "sub_82248230",
+        "sub_82254788",
+        "sub_82245A80",
+        "sub_82247FA8",
+        "sub_82256230",
+        "sub_82270420",
+        "sub_8224D928",
+        "sub_8224C6D0",
+        "sub_8224D580",
+        "sub_822456B8",
+        "sub_82247E80",
+        "sub_822480E8",
+        "sub_8226B898",
+        "sub_8224C0A0",
+        "sub_822CEC70",
+        "sub_822D3170"
+      ]
+    },
+    {
+      "symbol": "sub_82247E80",
+      "address": "0x82247E80",
+      "role": "Scene list traversal",
+      "confidence": "high",
+      "line": 6993,
+      "directCalls": [
+        "sub_82254788",
+        "sub_8224A3E8"
+      ]
+    },
+    {
+      "symbol": "sub_8224A3E8",
+      "address": "0x8224A3E8",
+      "role": "Mesh/object render candidate",
+      "confidence": "medium",
+      "line": 6937,
+      "directCalls": [
+        "sub_8229DAB8",
+        "sub_82246E88",
+        "sub_82270420",
+        "sub_821CA790",
+        "sub_82179EB0",
+        "sub_82207D60",
+        "sub_82241A30",
+        "sub_82242540"
+      ]
+    },
+    {
+      "symbol": "sub_82241E38",
+      "address": "0x82241E38",
+      "role": "CPU-generated vertex/staging candidate",
+      "confidence": "medium",
+      "line": 6901,
+      "directCalls": [
+        "sub_821745A0"
+      ]
+    },
+    {
+      "symbol": "sub_8223F8A0",
+      "address": "0x8223F8A0",
+      "role": "Material/shader state setup",
+      "confidence": "medium",
+      "line": 6788,
+      "directCalls": [
+        "sub_82255478",
+        "sub_82255538",
+        "sub_8223F828",
+        "sub_82327620",
+        "sub_82255780",
+        "sub_822545A8",
+        "sub_822558B8"
+      ]
+    },
+    {
+      "symbol": "sub_82327620",
+      "address": "0x82327620",
+      "role": "Shader resource binding, stage to verify",
+      "confidence": "medium",
+      "line": 12343,
+      "directCalls": [
+        "sub_82328CD8",
+        "sub_82606E20"
+      ]
+    },
+    {
+      "symbol": "sub_823278D8",
+      "address": "0x823278D8",
+      "role": "Shader resource binding, stage to verify",
+      "confidence": "medium",
+      "line": 12139,
+      "directCalls": [
+        "sub_82328CD8",
+        "sub_82606E20"
+      ]
+    },
+    {
+      "symbol": "sub_82327460",
+      "address": "0x82327460",
+      "role": "Float4 constant bank upload",
+      "confidence": "high",
+      "line": 12257,
+      "directCalls": []
+    },
+    {
+      "symbol": "sub_82327540",
+      "address": "0x82327540",
+      "role": "Float4 constant bank upload",
+      "confidence": "high",
+      "line": 12178,
+      "directCalls": []
+    },
+    {
+      "symbol": "sub_822545A8",
+      "address": "0x822545A8",
+      "role": "Texture/sampler wrapper",
+      "confidence": "medium",
+      "line": 7349,
+      "directCalls": [
+        "sub_8231DEF0",
+        "sub_8231DD60"
+      ]
+    },
+    {
+      "symbol": "sub_82321210",
+      "address": "0x82321210",
+      "role": "Device creation",
+      "confidence": "high",
+      "line": 12218,
+      "directCalls": [
+        "sub_826148D8",
+        "sub_826074A0",
+        "sub_8235C9E0",
+        "sub_82614970",
+        "sub_8232CFD0",
+        "sub_823212F0"
+      ]
+    },
+    {
+      "symbol": "sub_8231B270",
+      "address": "0x8231B270",
+      "role": "Surface descriptor sample/pitch/tile calculation",
+      "confidence": "high",
+      "line": 12435,
+      "directCalls": [
+        "sub_8224FD38"
+      ]
+    },
+    {
+      "symbol": "sub_8231B8A8",
+      "address": "0x8231B8A8",
+      "role": "Surface allocation wrapper",
+      "confidence": "high",
+      "line": 12124,
+      "directCalls": [
+        "sub_826148D8",
+        "sub_8231B270",
+        "sub_82328AD0",
+        "sub_82614970",
+        "__imp__RtlEnterCriticalSection",
+        "sub_82328998",
+        "__imp__RtlLeaveCriticalSection"
+      ]
+    },
+    {
+      "symbol": "sub_8231B788",
+      "address": "0x8231B788",
+      "role": "Texture creation wrapper",
+      "confidence": "high",
+      "line": 11529,
+      "directCalls": [
+        "sub_826148D8",
+        "sub_8231AF60",
+        "sub_82614970"
+      ]
+    },
+    {
+      "symbol": "sub_82327AA8",
+      "address": "0x82327AA8",
+      "role": "Vertex declaration construction",
+      "confidence": "high",
+      "line": 12471,
+      "directCalls": [
+        "sub_826074A0"
+      ]
+    },
+    {
+      "symbol": "sub_8231E850",
+      "address": "0x8231E850",
+      "role": "Viewport setter",
+      "confidence": "high",
+      "line": 12167,
+      "directCalls": [
+        "sub_8231C1A0"
+      ]
+    },
+    {
+      "symbol": "sub_82322E88",
+      "address": "0x82322E88",
+      "role": "Surface resolve/copy candidate",
+      "confidence": "high",
+      "line": 12278,
+      "directCalls": [
+        "sub_8231A8F0",
+        "sub_823229A8",
+        "sub_82322A68",
+        "sub_8231BEC0",
+        "sub_8232D6C8",
+        "sub_8232DA60",
+        "sub_82320318",
+        "sub_82606E20",
+        "sub_8231F738",
+        "sub_82328CD8"
+      ]
+    },
+    {
+      "symbol": "sub_82327B98",
+      "address": "0x82327B98",
+      "role": "Indirect command-buffer emission",
+      "confidence": "high",
+      "line": 12101,
+      "directCalls": [
+        "sub_82320318",
+        "sub_823271B0"
+      ]
+    },
+    {
+      "symbol": "sub_82320318",
+      "address": "0x82320318",
+      "role": "Push-buffer flush/space helper",
+      "confidence": "high",
+      "line": 12112,
+      "directCalls": [
+        "sub_8231FDF0",
+        "sub_8231F738",
+        "sub_82320250",
+        "sub_823200C8",
+        "sub_82320418"
+      ]
+    },
+    {
+      "symbol": "sub_82326948",
+      "address": "0x82326948",
+      "role": "Present wrapper calling VdSwap",
+      "confidence": "high",
+      "line": 12188,
+      "directCalls": [
+        "sub_82606E20",
+        "sub_82320318",
+        "sub_82331908",
+        "sub_826074A0",
+        "__imp__VdGetSystemCommandBuffer",
+        "sub_8231F250",
+        "__imp__VdSwap",
+        "__imp__VdSetDisplayMode",
+        "__imp__VdGetCurrentDisplayInformation",
+        "sub_82326770",
+        "sub_82326418",
+        "sub_823265C0",
+        "__imp__VdPersistDisplay",
+        "__imp__MmFreePhysicalMemory",
+        "sub_82333768",
+        "sub_8231F8D0",
+        "sub_82320418",
+        "sub_82321138",
+        "sub_82321078",
+        "sub_8232B0D0",
+        "sub_8231BD00"
+      ]
+    }
+  ]
+}

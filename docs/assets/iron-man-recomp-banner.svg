@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-FileCopyrightText: Copyright (C) 2026 NitroGear504
+SPDX-License-Identifier: GPL-3.0-only
+-->
+
+<!-- Iron Man Recomp - original project banner. Self-contained SVG: no scripts, no
+     external resources, no embedded raster data, no remote fonts. Palette: crimson
+     #971F30, metallic gold #BFA06A, graphite #101318, energy blue #68D9F3. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-labelledby="bannerTitle bannerDesc">
+<title id="bannerTitle">Iron Man Recomp</title>
+<desc id="bannerDesc">Unofficial work-in-progress banner for the Iron Man Recomp project, maintained by NitroGear504: an abstract geometric energy core over a dark technical grid.</desc>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#101318"/><stop offset="0.55" stop-color="#141922"/><stop offset="1" stop-color="#0B0E12"/>
+</linearGradient>
+<radialGradient id="core" cx="0.5" cy="0.5" r="0.5">
+<stop offset="0" stop-color="#BFA06A"/><stop offset="0.45" stop-color="#971F30"/><stop offset="1" stop-color="#971F30" stop-opacity="0"/>
+</radialGradient>
+<radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
+<stop offset="0" stop-color="#68D9F3" stop-opacity="0.16"/><stop offset="1" stop-color="#68D9F3" stop-opacity="0"/>
+</radialGradient>
+<pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+<path d="M40 0H0V40" fill="none" stroke="#68D9F3" stroke-opacity="0.07" stroke-width="1"/>
+</pattern>
+</defs>
+<rect width="1280" height="360" fill="url(#bg)"/>
+<rect width="1280" height="360" fill="url(#grid)"/>
+<rect x="0" y="0" width="1280" height="2" fill="#971F30" fill-opacity="0.85"/>
+<rect x="64" y="86" width="5" height="248" fill="#971F30"/>
+<g fill="none" stroke="#BFA06A" stroke-opacity="0.35" stroke-width="1.5">
+<path d="M24 24h44M24 24v44M1256 24h-44M1256 24v44M24 336h44M24 336v-44M1256 336h-44M1256 336v-44"/>
+</g>
+<g>
+<circle cx="1040" cy="180" r="175" fill="url(#halo)"/>
+<circle cx="1040" cy="180" r="152" fill="none" stroke="#68D9F3" stroke-opacity="0.35" stroke-width="2" stroke-dasharray="1.5 14"/>
+<circle cx="1040" cy="180" r="118" fill="none" stroke="#BFA06A" stroke-opacity="0.45" stroke-width="1"/>
+<circle cx="1040" cy="180" r="96" fill="none" stroke="#971F30" stroke-opacity="0.9" stroke-width="3" stroke-dasharray="84 24" stroke-dashoffset="-14"/>
+<g stroke="#68D9F3" stroke-opacity="0.35" stroke-width="1">
+<path d="M1080 180h-14M1014 180h-14M1061 209l-10-10M1019 151l10 10M1061 151l-10 10M1019 209l10-10"/>
+</g>
+<polygon points="1094,180 1067,226.8 1013,226.8 986,180 1013,133.2 1067,133.2" fill="none" stroke="#BFA06A" stroke-opacity="0.8" stroke-width="2"/>
+<circle cx="1040" cy="180" r="38" fill="none" stroke="#68D9F3" stroke-opacity="0.75" stroke-width="1.5" stroke-dasharray="20 12"/>
+<circle cx="1040" cy="180" r="26" fill="url(#core)"/>
+<circle cx="1040" cy="180" r="9" fill="#BFA06A"/>
+</g>
+<g fill="none" stroke="#68D9F3" stroke-opacity="0.3" stroke-width="1">
+<path d="M888 180H800V126H690"/>
+<path d="M888 180H830V236H700"/>
+<path d="M900 146h-54v-34h-56"/>
+</g>
+<g fill="#68D9F3" fill-opacity="0.55">
+<rect x="687" y="123" width="6" height="6"/><rect x="697" y="233" width="6" height="6"/><rect x="787" y="109" width="6" height="6"/>
+</g>
+<g font-family="'Segoe UI','Helvetica Neue',Arial,'DejaVu Sans',sans-serif">
+<text x="96" y="86" font-size="12" letter-spacing="2" fill="#BFA06A">UNOFFICIAL · WORK IN PROGRESS · SOURCE-ONLY SNAPSHOT</text>
+<text x="96" y="176" font-size="78" font-weight="700" letter-spacing="6" fill="#E9ECF1">IRON MAN</text>
+<text x="96" y="252" font-size="78" font-weight="700" letter-spacing="14" fill="#BFA06A">RECOMP</text>
+<rect x="96" y="272" width="451" height="3" fill="#971F30"/>
+<text x="96" y="302" font-size="13" letter-spacing="1.8" fill="#68D9F3">NATIVE DIRECT3D 12 HOST RENDERER · RECOMPILATION-BASED RUNTIME</text>
+<text x="96" y="330" font-size="12" letter-spacing="2.6" fill="#8C94A1">MAINTAINER · NitroGear504</text>
+</g>
+</svg>

@@ -1,0 +1,58 @@
+LicenseRef-ReXGlue-Partial
+
+This identifier is used for the five files in this repository that contain
+both upstream-derived material and project-written material:
+
+  src/main.cpp
+  config/IronMan_manifest.toml
+  renderer/d3d12/gpu_texture_upload.h
+  renderer/d3d12/guest_driver.cpp
+  scripts/Prepare-Runtime.ps1
+
+Two sets of terms apply to those files, and no other terms are imposed:
+
+  - the upstream-derived portions are licensed under the BSD-3-Clause licence by
+    their upstream copyright holders, whose grants and notices are preserved
+    below and in THIRD-PARTY-NOTICES.md; and
+  - the remainder of each file is a project contribution licensed under
+    GPL-3.0-only, to the extent rights subsist, whose full text is in LICENSE.
+
+The split between the two portions is not representable as a single SPDX
+expression, so no combined AND or OR expression is asserted here. The boundary
+of each portion is stated in the section notice inside the file and in the
+per-file table of THIRD-PARTY-NOTICES.md.
+
+The upstream copyright notices for the conveyed material are:
+
+  Copyright (c) 2026, Tom Clay
+  Copyright (c) 2022, Ben Vanik and Xenia project contributors
+  Copyright (c) 2018, Ben Vanik
+
+The upstream notice, including the copyright holder's address, is reproduced
+verbatim in THIRD-PARTY-NOTICES.md. The standard BSD-3-Clause licence text, as
+granted by the upstream copyright holders, follows.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

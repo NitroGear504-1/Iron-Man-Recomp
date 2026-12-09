@@ -1,0 +1,120 @@
+version = 1
+
+SPDX-PackageName = "Iron-Man-Recomp"
+SPDX-PackageSupplier = "Person: NitroGear504"
+SPDX-PackageDownloadLocation = "NOASSERTION"
+
+# Repository-level licence mapping for the published source snapshot.
+# Files with an in-file SPDX header are annotated by that header; the
+# paths listed here carry a sidecar and are mapped here as well, so the
+# complete mapping is available in one place.
+
+[[annotations]]
+path = ".gitattributes"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = ".gitignore"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "CMakePresets.json"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "EXPORT-MANIFEST.json"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "README.md"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "config/IronMan-native.json"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "config/IronMan_manifest.toml"
+SPDX-FileCopyrightText = ["Copyright (C) 2026 NitroGear504", "Copyright (c) 2026, Tom Clay", "Copyright (c) 2022, Ben Vanik and Xenia project contributors"]
+SPDX-License-Identifier = "LicenseRef-ReXGlue-Partial"
+
+[[annotations]]
+path = "config/developer-missions.psd1"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "config/hook_catalog.json"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "config/keyboard-mouse-profile.psd1"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "config/native-pc-profile.psd1"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "docs/BUILD.md"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "docs/PERFORMANCE.md"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "docs/PROVENANCE.md"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "docs/THIRD-PARTY.md"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "renderer/d3d12/gpu_texture_upload.h"
+SPDX-FileCopyrightText = ["Copyright (C) 2026 NitroGear504", "Copyright (c) 2026, Tom Clay", "Copyright (c) 2022, Ben Vanik and Xenia project contributors"]
+SPDX-License-Identifier = "LicenseRef-ReXGlue-Partial"
+
+[[annotations]]
+path = "renderer/d3d12/guest_driver.cpp"
+SPDX-FileCopyrightText = ["Copyright (C) 2026 NitroGear504", "Copyright (c) 2026, Tom Clay", "Copyright (c) 2022, Ben Vanik and Xenia project contributors"]
+SPDX-License-Identifier = "LicenseRef-ReXGlue-Partial"
+
+[[annotations]]
+path = "scripts/Prepare-Runtime.ps1"
+SPDX-FileCopyrightText = ["Copyright (C) 2026 NitroGear504", "Copyright (c) 2026, Tom Clay", "Copyright (c) 2022, Ben Vanik and Xenia project contributors", "Copyright (c) 2018, Ben Vanik"]
+SPDX-License-Identifier = "LicenseRef-ReXGlue-Partial"
+
+[[annotations]]
+path = "src/main.cpp"
+SPDX-FileCopyrightText = ["Copyright (C) 2026 NitroGear504", "Copyright (c) 2026, Tom Clay", "Copyright (c) 2022, Ben Vanik and Xenia project contributors"]
+SPDX-License-Identifier = "LicenseRef-ReXGlue-Partial"
+
+[[annotations]]
+path = "THIRD-PARTY-NOTICES.md"
+SPDX-FileCopyrightText = ["Copyright (C) 2026 NitroGear504", "Copyright (c) 2026, Tom Clay", "Copyright (c) 2022, Ben Vanik and Xenia project contributors"]
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "CONTRIBUTING.md"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "docs/KNOWN-LIMITATIONS.md"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"

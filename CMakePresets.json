@@ -1,0 +1,22 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "native-local",
+      "displayName": "Iron Man (local generation, exact SDK)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/native-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "clang++"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "native-local",
+      "configurePreset": "native-local",
+      "targets": ["IronMan"]
+    }
+  ]
+}

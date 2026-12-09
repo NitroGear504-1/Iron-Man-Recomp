@@ -1,0 +1,15 @@
+/extracted_game/
+/.local/
+/iron_man/generated/
+**/out/
+**/build/
+CMakeUserPresets.json
+
+/runtime/
+/dist/
+/native_renderer_recomp/captures/
+/native_renderer_recomp/cache/
+**/.local/
+
+/generated/
+/captures/
