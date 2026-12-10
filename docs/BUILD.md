@@ -10,14 +10,14 @@ Place the exact SDK checkout under `.local/sdk`. For a fresh checkout:
 
 ```powershell
 git clone https://github.com/NitroGear504-1/rexglue-sdk.git .local/sdk
-git -C .local/sdk checkout --detach ab174322e988a4f461b5adf0ae8ded366b7a1af9
+git -C .local/sdk checkout --detach 7051949553c2437e0962ad9d88482cb3fec97740
 git -C .local/sdk submodule update --init --recursive
 ```
 
 An existing checkout at the same pin can be reused outside this repository,
 as long as it is independent of any workspace you plan to rename. If copying
 a checkout, copy the Git repositories and submodule worktrees, not their
-build caches. `Setup.ps1` checks the SDK commit and all 16 recursive Git links
+build caches. `Setup.ps1` checks the SDK commit and all 18 recursive Git links
 and builds the Release install under that checkout's `out/install/win-amd64`.
 
 Put the complete, user-supplied extracted game tree in `extracted_game/`,
@@ -85,7 +85,7 @@ with `./tests/guest_selectors.ps1` (no game or SDK needed).
 
 | Local path | Contents |
 | --- | --- |
-| `.local/sdk/` | Pinned SDK source, dependencies, build and install |
+| `.local/sdk/` | Pinned SDK source, dependencies (18 recursive pins), build and install |
 | `.local/` | Local paths and generated codegen manifest |
 | `extracted_game/` | Original read-only runtime inputs |
 | `generated/default/` | Locally generated guest source |
@@ -94,6 +94,28 @@ with `./tests/guest_selectors.ps1` (no game or SDK needed).
 | `runtime/user/` | Campaign profile and saves |
 | `out/cache/` | Runtime and pipeline caches |
 | `captures/` | Launch logs, diagnostic files and isolated developer saves |
+
+## Modernized SDK validation (SDK-01C)
+
+The SDK pin moved to the modernized candidate `70519495`, upstream v0.13.0 plus
+the Iron Man fork's five ported units. The runtime module inventory is now
+derived from the SDK install instead of a remembered list, so a module the
+candidate adds or drops is staged automatically; the product's own native
+Xenos bridge keeps the `rexgpu-xenos-null` module name and is never replaced
+by the SDK's null provider.
+
+- Installed ReXGlue `0.13.0.6-dev.g70519495` after checking the exact commit
+  and all 18 recursive pins.
+- Regenerated the guest source with the candidate's generator: 216 files, the
+  same 104 translation units and the same 28,892 guest routines as before.
+  The emitter format is unchanged, so the selectors in `Guest-Selectors.ps1`
+  needed no adjustment and still reject every malformed fixture.
+- Compiled and linked `IronMan.exe` and both native renderer modules with no
+  compiler warnings, and staged 18 SDK modules that match the install by hash.
+- The generated guest code changed in exactly two places: the two memset
+  routines use a 128-byte instead of a 32-byte granularity, and the function
+  table moved to its own `REX_FUNCTION_TABLE_BASE` address. The product
+  references neither address.
 
 ## Physical acceptance and diagnostics
 

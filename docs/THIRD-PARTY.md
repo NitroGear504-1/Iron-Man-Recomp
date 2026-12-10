@@ -7,11 +7,22 @@ It would not override existing terms or grant rights to original game
 executables, assets or generated game code.
 
 - ReXGlue SDK runtime: BSD-3-Clause at the exact
-  [fork pin ab174322](https://github.com/NitroGear504-1/rexglue-sdk/tree/ab174322e988a4f461b5adf0ae8ded366b7a1af9),
-  with Xenia notices in its LICENSE. Obtain it separately; recursively use
-  the gitlinks at that pin. Preserve upstream notices and BSD non-endorsement.
+  [candidate pin 70519495](https://github.com/NitroGear504-1/rexglue-sdk/tree/7051949553c2437e0962ad9d88482cb3fec97740),
+  with Xenia notices in its LICENSE. The candidate is upstream v0.13.0 plus the
+  Iron Man fork's five ported units; the upstream LICENSE is byte-identical to
+  the previous pin's. Obtain it separately; recursively use the gitlinks at
+  that pin. Preserve upstream notices and BSD non-endorsement.
+- The pin adds two recursive dependencies to the fifteen the previous pin
+  carried: `thirdparty/Vulkan-Headers` (`9fbc2a78`), Apache-2.0, copyright
+  The Khronos Group Inc., and `thirdparty/VulkanMemoryAllocator`
+  (`0f1a757d`), MIT, copyright Advanced Micro Devices, Inc. Both are used by
+  the SDK's Vulkan backend. Retain their notices for any redistribution.
 - ReXGlue code generation uses the GNU PowerPC disassembler; the upstream
-  tool's GPL terms are distinct from the BSD runtime. See the
+  tool's GPL terms are distinct from the BSD runtime. The candidate install
+  states this itself: the `rexglue` tool is distributed under GPL 2.0 or later
+  and ships `rexglue-COPYING.txt` and `rexglue-NOTICE.txt`, while the SDK
+  libraries and the runtime stay under the SDK license. The tool is a build
+  input only and is not redistributed here. See the
   [SDK dependency inventory](https://docs.rexglue.com/appendix/third-party/)
   and check the actual pinned sources before redistributing any tool.
 - The SDK includes LGPL libmspack and FFmpeg components and other dependencies

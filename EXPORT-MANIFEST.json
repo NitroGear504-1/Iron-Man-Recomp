@@ -3,7 +3,7 @@
   "files": [
     {
       "path": "config/IronMan_manifest.toml",
-      "sourceBlob": "79aa2dacc3b531d18f5aa44a1c4bc0f63aa34cf2",
+      "sourceBlob": "af7496ff2cae857488f099f191bf9b2ccf40cc76",
       "class": "local codegen metadata"
     },
     {
@@ -83,7 +83,7 @@
     },
     {
       "path": "tests/partial_hover_input.cpp",
-      "sourceBlob": "e958937b7684655f0545f5ec223c7a2b4d61b453",
+      "sourceBlob": "5d6ccfdd28ac195b8ab0a5628744ba803da8d603",
       "class": "build / input contract"
     },
     {
@@ -225,7 +225,7 @@
     },
     {
       "path": "renderer/d3d12/guest_driver.cpp",
-      "sourceBlob": "71f1485430e9205024f0bc62c81e3efdad4b91b5",
+      "sourceBlob": "4df9f4c2971c7d2e7c71dd0935513ba7605eb05e",
       "change": "Project naming and layout adaptation"
     },
     {
@@ -267,8 +267,8 @@
   "developmentMilestone": {
     "id": "PUBLIC-01B.5",
     "candidateBase": "f12c99d",
-    "sdkPin": "ab174322e988a4f461b5adf0ae8ded366b7a1af9",
-    "recursiveSdkPins": 16,
+    "sdkPin": "7051949553c2437e0962ad9d88482cb3fec97740",
+    "recursiveSdkPins": 18,
     "gameplay": "User accepted the independently compiled original-function runtime and native PC controls before migration",
     "workspaceValidation": {
       "verifiedGameFiles": 227,
@@ -280,6 +280,22 @@
       "diagnostics": ["renderer frame captures", "camera probe CSVs"],
       "incrementalRebuild": "no work to do",
       "archiveDependency": "No old workspace paths in active SDK and runtime build graphs, caches or launch configuration"
+    },
+    "sdk01cValidation": {
+      "sdkCommit": "7051949553c2437e0962ad9d88482cb3fec97740",
+      "sdkVersion": "0.13.0.6-dev.g70519495",
+      "recursiveSdkPins": 18,
+      "generatedFiles": 216,
+      "generatedGuestRoutines": 28892,
+      "selectorChanges": 0,
+      "compilerWarnings": 0,
+      "sdkUnitTests": "2535 passed, 0 failed",
+      "shaderConstantPackingCases": 524,
+      "partialHoverCases": 10,
+      "partialHoverAssertions": 5816,
+      "startupAndShutdown": ["Legacy / Escape exit 0", "PC / FirstFlight exit 0"],
+      "runtimeModuleInventory": "derived from the SDK install; 18 modules staged and hash-verified",
+      "status": "Local development; not licensed for publication by this manifest"
     },
     "perfFollowUp": [
       "FPS drops during combat",

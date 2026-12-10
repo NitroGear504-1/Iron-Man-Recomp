@@ -90,9 +90,10 @@ G1–G3 literal anchors from the PUBLIC-01B.8 targeted evidence and PUBLIC-01B.9
 work plan. It retains only the site PCs, routine IDs, and operand and edge
 constraints needed to validate the supported game revision. The pinned
 ReXGlue emitter supplies the disassembly comments, local labels and emitted
-call-link PCs. See ReXGlue `ab174322`, `src/codegen/function_graph.cpp`
+call-link PCs. See ReXGlue `70519495`, `src/codegen/function_graph.cpp`
 (`FunctionNode` code emission) and `src/codegen/builder/context.cpp`
-(`BuilderContext::ConsumeNext`). Comments still delimit consumed instructions;
+(`BuilderContext::ConsumeNext`). The modernized emitter keeps this format
+byte for byte, so the selectors run against it unchanged. Comments still delimit consumed instructions;
 labels and emitted call links check their PC associations.
 
 - G1 selects the deadline addition and the callback back edge after cursor
@@ -117,7 +118,7 @@ license and does not clear publication.
 
 ## Renderer leaf remediations (PUBLIC-01B.10B)
 
-The packing change uses the pinned ReXGlue `ab174322`
+The packing change uses the pinned ReXGlue `70519495`
 `Shader::ConstantRegisterMap` contract
 (`src/gpu/xenos/pipeline/shader/shader.h`) and the Xenos shader register
 banks (`include/rex/xenos/register.h`). Similar sparse traversal in the
@@ -220,3 +221,42 @@ The export manifest listed the pipeline contract header and the texture upload
 header as unchanged copies of the baseline snapshot. Both files were rewritten
 in this round, so they are now listed with the other rewritten export files;
 their previous snapshot blobs remain in the repository history.
+
+## Modernized SDK adaptation (SDK-01C)
+
+The SDK pin moved from the fork base `ab174322` to the modernized candidate
+`70519495`, which is upstream v0.13.0 plus the fork's five ported units. The
+upstream `LICENSE` is byte-identical between the two pins; the SDK libraries
+and the runtime stay under it. The `rexglue` code generator is a separate
+build input under GPL 2.0 or later, as the candidate install states in
+`rexglue-NOTICE.txt`, and is not redistributed here. See
+[THIRD-PARTY.md](THIRD-PARTY.md) for the two dependencies the pin adds.
+
+The project-side changes are limited to what the new upstream contracts
+require:
+
+| Area | Original behaviour | Adapted behaviour | Reason |
+| --- | --- | --- | --- |
+| Xenos wait hooks | `PrepareForWait()` and `ReturnFromWait()` without arguments, called by the SDK only around a long `WAIT_REG_MEM` poll | the same two overrides with upstream's `(bool is_memory, u32 address, u32 attempt)` signature, forwarding every argument to the base class | upstream v0.13.0 changed the internal base class; the old overrides no longer override anything and do not compile |
+| The memory-wait case | the old contract could not express a memory poll, so the capture path never saw one | no extra action: the polled guest dword is published by the native renderer through the normal resource and write-watch path, and the SDK's poll loop re-reads guest memory on every back-off, so the value converges on its own | upstream offers the hook so a backend with deferred submission can commit and converge the polled dword; this frontend has no deferred command buffer to flush, and flushing one would change the frame the capture records |
+| Host idle bracket | `IronManCpuWait(true/false)` bracketed the long polls and the command ring stall | unchanged; the SDK now also reports the short spin polls, so the bracket covers them too | the bracket measures the time the command processor spends blocked in a GPU wait; the reported quantity keeps its meaning and becomes more complete |
+| SDK revision guard | the exact commit and 16 recursive pins | the exact commit and 18 recursive pins, each verified at its recorded commit | the pin moves to upstream v0.13.0, which adds two gitlinks |
+| Runtime module list | 18 module names written out in the staging script | the inventory is derived from the SDK install; the product's own `rexgpu-xenos-null` bridge and the Tracy profiler client are excluded by name and reason | a module the candidate adds or drops is staged automatically; the product's own bridge keeps that module name and must not be replaced by the SDK's null provider |
+| Staging integrity | each staged module was hash-checked after copying | the same check, plus every SDK-named module already in the runtime must match the install, so a module from an older SDK cannot survive a pin move | the pin move invalidates every staged module |
+| Code generator revision | the tool's `--version` printed one line | the tool prints its licence notice under the version line, so the revision is read from the first line | the candidate tool is GPL 2.0 or later and states so on every run |
+| Generated guest source | produced by the v0.11.0-era generator | regenerated with the candidate's generator: the same 104 units and the same 28,892 routines, 28,890 of them byte-identical | the codegen changed since the merge base; the old sources are stale by construction |
+
+The two guest routines that changed are the title's own memset
+implementations, whose granularity moved from 32 to 128 bytes. The generated
+precompiled header gained a dedicated `REX_FUNCTION_TABLE_BASE` for the
+recompiled function table, and the generated init descriptor passes it. The
+project references neither the image base nor the function table, so no
+product source follows from those two changes.
+
+The guest preparation selectors were written against the pinned emitter's
+format. The modernized emitter keeps that format byte for byte: the same
+routine prologue, the same `loc_` labels, the same disassembly comments and
+the same emitted call links. The selectors therefore needed no change, and
+their rejection fixtures still reject every malformed input. No selector
+constraint was relaxed.
+
