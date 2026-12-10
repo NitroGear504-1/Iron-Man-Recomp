@@ -136,6 +136,10 @@ See [performance follow-up](PERFORMANCE.md) for later matched measurements.
 
 ## PUBLIC-01B.5 validation
 
+This section records the PUBLIC-01B.5 milestone as it was run, against the SDK pin
+and the submodule count that were current **at that time**. The current pin and pin
+count are in "First-time setup" and in "Modernized SDK validation (SDK-01C)" above.
+
 - Installed ReXGlue `ab174322` from the local SDK checkout after checking
   all 16 recursive pins. Verified all 227 extracted game files against the
   preserved originals; an unsupported executable revision was rejected.

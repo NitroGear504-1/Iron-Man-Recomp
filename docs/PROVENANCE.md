@@ -225,8 +225,8 @@ their previous snapshot blobs remain in the repository history.
 ## Modernized SDK adaptation (SDK-01C)
 
 The SDK pin moved from the fork base `ab174322` to the modernized candidate
-`70519495`, which is upstream v0.13.0 plus the fork's five ported units. The
-upstream `LICENSE` is byte-identical between the two pins; the SDK libraries
+`70519495`, which is upstream v0.13.0 plus the Iron Man fork's five ported units
+across six commits. The upstream `LICENSE` is byte-identical between the two pins; the SDK libraries
 and the runtime stay under it. The `rexglue` code generator is a separate
 build input under GPL 2.0 or later, as the candidate install states in
 `rexglue-NOTICE.txt`, and is not redistributed here. See
@@ -259,4 +259,13 @@ routine prologue, the same `loc_` labels, the same disassembly comments and
 the same emitted call links. The selectors therefore needed no change, and
 their rejection fixtures still reject every malformed input. No selector
 constraint was relaxed.
+
+The export manifest records the move in two places. The `developmentMilestone`
+block still describes the PUBLIC-01B.5 milestone as it was validated, against
+the `ab174322` pin and its sixteen recursive pins. A new top-level `currentSdk`
+block states the pin in force for this adaptation, the candidate's version
+string, the eighteen recursive pins, the integration branch and the validation
+totals, so the current pin is never read out of a historical record. The
+manifest's per-file `sourceBlob` entries were re-verified against the working
+tree after every file changed.
 

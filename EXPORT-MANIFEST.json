@@ -267,8 +267,8 @@
   "developmentMilestone": {
     "id": "PUBLIC-01B.5",
     "candidateBase": "f12c99d",
-    "sdkPin": "7051949553c2437e0962ad9d88482cb3fec97740",
-    "recursiveSdkPins": 18,
+    "sdkPin": "ab174322e988a4f461b5adf0ae8ded366b7a1af9",
+    "recursiveSdkPins": 16,
     "gameplay": "User accepted the independently compiled original-function runtime and native PC controls before migration",
     "workspaceValidation": {
       "verifiedGameFiles": 227,
@@ -301,6 +301,32 @@
       "FPS drops during combat",
       "FPS drops at certain flight views"
     ],
+    "status": "Local development; not licensed for publication by this manifest"
+  },
+  "currentSdk": {
+    "id": "SDK-01C",
+    "sdkCommit": "7051949553c2437e0962ad9d88482cb3fec97740",
+    "sdkVersion": "0.13.0.6-dev.g70519495",
+    "recursiveSdkPins": 18,
+    "sdkBranch": "candidate/v0.13.0-port",
+    "sdkDescription": "upstream v0.13.0 plus the Iron Man fork's five ported units across six commits",
+    "integrationCandidateBranch": "integration/v0.13.0-port",
+    "integrationCandidateBase": "506510869e74e59df0cd982b78581f1c2e5607c6",
+    "protectedBaselineSdkPin": "ab174322e988a4f461b5adf0ae8ded366b7a1af9",
+    "generatedFiles": 216,
+    "generatedGuestUnits": 104,
+    "generatedGuestRoutines": 28892,
+    "changedGuestRoutines": 2,
+    "selectorChanges": 0,
+    "compilerWarnings": 0,
+    "sdkUnitTests": "2535 passed, 0 failed",
+    "shaderConstantPackingCases": 524,
+    "partialHoverCases": 10,
+    "partialHoverAssertions": 5816,
+    "startupAndShutdown": ["Legacy / Escape exit 0", "PC / FirstFlight exit 0"],
+    "runtimeModuleInventory": "derived from the SDK install; 18 modules staged and hash-verified",
+    "gameplayAcceptance": "deferred to SDK-01D/E",
+    "records": ".local/SDK-01C/",
     "status": "Local development; not licensed for publication by this manifest"
   }
 }
