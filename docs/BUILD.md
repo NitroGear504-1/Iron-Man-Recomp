@@ -31,6 +31,7 @@ game's packages, movies and audio for runtime.
 ./scripts/Generate.ps1
 ./scripts/Build.ps1 -Clean
 ./scripts/Test-PartialHoverInput.ps1
+./scripts/Test-CameraPlayerIdentity.ps1
 ```
 
 The optional ignored `.local/development.psd1` can override these defaults:
@@ -133,6 +134,22 @@ movement, boost, double-click hover, recenter and landing, Unibeam charge and
 release, and controller handoff. In Legacy, check controller-only input.
 In a campaign run check the Mark I to Mark II progression without F2.
 See [performance follow-up](PERFORMANCE.md) for later matched measurements.
+
+### SDK-01F-R1: Escape to Mission 2
+
+During mission unload, the native camera replacement check could follow a
+cached player actor's stale manager address and fault while reading the manager
+type. The correction reads through bounded copies, validates the manager's
+backlink, and uses the existing no-identity path when the read or ownership
+check fails. It does not change the camera's rebind criteria.
+
+Run `./scripts/Test-CameraPlayerIdentity.ps1` alongside the standalone input
+check. It verifies a live identity and rejects a wrong owner, decommitted pages,
+and a read that crosses into an unreadable page. It needs the Windows build
+environment but does not need game data or a built ReXGlue runtime. Separately,
+the maintainer played Escape into controllable Mission 2 with the PC profile,
+confirmed native mouse camera, movement and flight, and exited normally. This
+does not establish physical-controller or full-campaign compatibility.
 
 ## PUBLIC-01B.5 validation
 
