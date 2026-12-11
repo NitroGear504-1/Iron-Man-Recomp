@@ -37,16 +37,23 @@ function Get-RuntimeHashes([string]$Directory) {
 }
 
 if (!(Test-Path -LiteralPath $GameRoot -PathType Container)) {
-    throw 'Choose the extracted game directory with -GameRoot, not an ISO or individual file.'
+    Write-Output 'wrong-input game Choose your complete extracted Iron Man game folder.'
+    exit 2
 }
 $GameRoot = (Resolve-Path -LiteralPath $GameRoot).ProviderPath
-$gameHash = Get-SupportedGuestHash $GameRoot
+try {
+    $gameHash = Get-SupportedGuestHash $GameRoot
+} catch {
+    Write-Output "wrong-input game $($_.Exception.Message)"
+    exit 2
+}
 # A matching XEX alone is not a playable extraction. Check the bootstrap and
 # first route packages; the rest of the intact extraction is still required.
 foreach ($package in 'CoreGameCode', 'DVD_MainMenu', 'CIS_MainMenu', 'DVD_Escape', 'CIS_Escape') {
     $file = Get-Item -LiteralPath (Join-Path $GameRoot "$package.pkg") -ErrorAction SilentlyContinue
     if (!$file -or $file.PSIsContainer -or !$file.Length) {
-        throw "Missing or empty $package.pkg. Select the complete extraction."
+        Write-Output "wrong-input game Missing or empty $package.pkg. Select the complete extraction."
+        exit 2
     }
 }
 
@@ -88,7 +95,12 @@ try {
             [version]$Matches[1] -lt [version]'3.25') {
             throw 'CMake 3.25 or newer is required.'
         }
-        $sdk = Get-LocalPath SdkSource $SdkSource '.local/sdk'
+        $sdk = Get-LocalPath SdkSource $SdkSource ''
+        if (!$sdk) {
+            $sdk = Join-Path $data 'sdk'
+            Write-Output 'progress 0.05 Obtaining the pinned SDK source'
+            & "$PSScriptRoot/Get-Sdk.ps1" -Destination $sdk
+        }
         if (!(Test-Path -LiteralPath $sdk -PathType Container)) {
             throw "Missing SDK at '$sdk'. Obtain the exact checkout ($guestSdkPin); see docs/BUILD.md."
         }
@@ -103,15 +115,19 @@ try {
         }
         if (Test-Path -LiteralPath $receipt) { Remove-Item -LiteralPath $receipt }
         if (!(Test-Path -LiteralPath (Join-Path $sdk 'out/install/win-amd64/bin/rexglue.exe') -PathType Leaf)) {
+            Write-Output 'progress 0.15 Building the pinned SDK tools'
             & "$PSScriptRoot/Setup.ps1" -SdkSource $sdk -PythonExecutable $PythonExecutable -Jobs $Jobs
         }
         if (!(Test-Path -LiteralPath (Join-Path $output 'default'))) {
+            Write-Output 'progress 0.55 Generating local guest source'
             & "$PSScriptRoot/Generate.ps1" -SdkSource $sdk -GameRoot $GameRoot
         }
+        Write-Output 'progress 0.75 Compiling the local runtime'
         & "$PSScriptRoot/Build.ps1" -SdkSource $sdk -GameRoot $GameRoot -Jobs $Jobs
         $inventory = [ordered]@{ schema = 1; game = $gameHash; sdk = $guestSdkPin; files = @(Get-RuntimeHashes $runtime) }
         [IO.File]::WriteAllText("$receipt.tmp", ($inventory | ConvertTo-Json))
         [IO.File]::Move("$receipt.tmp", $receipt, $true)
+        Write-Output 'progress 1 Preparation complete'
         Write-Output 'Preparation completed. Run Play.ps1 again without -Prepare to start.'
         return
     }
