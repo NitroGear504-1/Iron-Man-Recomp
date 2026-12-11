@@ -64,7 +64,7 @@ Use the [Windows x64 setup guide](docs/BUILD.md) to validate your own extracted 
 
 ## Known limitations
 
-Escape → Mission 2 was verified on the accepted development build. Full campaign compatibility, Mission 2 radar, graphical accuracy and controller coverage are still limited. See [the compatibility notes](docs/KNOWN-LIMITATIONS.md) for the tested hardware, route and input limitations.
+The maintainer accepted normal startup, save restoration and gameplay through Escape and FirstFlight on the private alpha candidate. Full campaign, graphics and controller coverage remain limited. The Escape ending cutscene can flicker repeatedly; see [the compatibility notes and visual-flicker warning](docs/KNOWN-LIMITATIONS.md).
 
 ## Development Roadmap
 

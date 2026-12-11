@@ -25,10 +25,10 @@ outside the build and player-data folders. Do not install into Program Files.
 
 ## First-time preparation
 
-1. Extract the private ALPHA-03B-R2 test archive. It expands into the
-   `IronManRecomp-v0.1.0-alpha.1-ALPHA-03B-R2-private-test` directory; use that
-   directory as the source root. This is a maintainer test package, not a
-   RecompLauncher release.
+1. Extract the source archive and use the folder containing
+   `IronManRecomp.cmd` as the source root. This is a manual Windows x64 build,
+   not a supported RecompLauncher installation. Install the prerequisites
+   above before preparing from an ordinary PowerShell 7 session.
 2. Preparation uses the exact ReXGlue source checkout
    `7051949553c2437e0962ad9d88482cb3fec97740`
    (`0.13.0.6-dev.g70519495`) and all 18 recursive submodule pins.

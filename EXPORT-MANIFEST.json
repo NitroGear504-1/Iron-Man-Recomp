@@ -121,7 +121,7 @@
     },
     {
       "path": "docs/BUILD.md",
-      "sourceBlob": "b0b88356d33f51070daab002c18d20d85876bfb7",
+      "sourceBlob": "826fdc69edb02262b7fe45a3458333b2db9953b9",
       "upstreamBlob": "ef97480bcc624f794f94131a258c52a5e26b36e4",
       "class": "project addition"
     },
@@ -132,7 +132,7 @@
     },
     {
       "path": "docs/KNOWN-LIMITATIONS.md",
-      "sourceBlob": "5e7d0d01b1df9595b05a07fe3f97f42b6f8df7df",
+      "sourceBlob": "80f78698537400630113acb9a17d2467d3fc663f",
       "class": "public documentation and notices"
     },
     {
@@ -190,7 +190,7 @@
     },
     {
       "path": "README.md",
-      "sourceBlob": "ce07dabb5bcf7a20e8b748ccc5d0de7fbf133c9a",
+      "sourceBlob": "569b2c6a0fe5287a9b51d7328ad4ad388af1d685",
       "upstreamBlob": "c70479a8e1a376c01c9cdd01b0da4c50acfe6cec",
       "class": "project addition"
     },
@@ -614,7 +614,7 @@
     {
       "path": "docs/BUILD.md",
       "upstreamBlob": "ef97480bcc624f794f94131a258c52a5e26b36e4",
-      "publishedBlob": "b0b88356d33f51070daab002c18d20d85876bfb7",
+      "publishedBlob": "826fdc69edb02262b7fe45a3458333b2db9953b9",
       "change": "Public attribution, notice, documentation or release workflow overlay"
     },
     {
@@ -632,7 +632,7 @@
     {
       "path": "README.md",
       "upstreamBlob": "c70479a8e1a376c01c9cdd01b0da4c50acfe6cec",
-      "publishedBlob": "ce07dabb5bcf7a20e8b748ccc5d0de7fbf133c9a",
+      "publishedBlob": "569b2c6a0fe5287a9b51d7328ad4ad388af1d685",
       "change": "Public attribution, notice, documentation or release workflow overlay"
     },
     {
@@ -1041,6 +1041,8 @@
     "publicParent": "de26eb7950805b0af408493d3f1e0c0c02c34064",
     "payload": "Allowlisted project source, documentation, licence and text vector banner; no precompiled or generated payload.",
     "preparation": "ALPHA-03B-R1: Windows x64 preparation via CMD or PowerShell; exact SDK and 18 recursive pins, reused from the managed data/sdk directory when present.",
-    "startup": "ALPHA-03B-R2: normal play uses the original title menu and persistent profile; direct mission boots are explicit developer choices."
+    "startup": "ALPHA-03B-R2: normal play uses the original title menu and persistent profile; direct mission boots are explicit developer choices.",
+    "acceptance": "ALPHA-03B-R2 maintainer acceptance on Windows x64: original menu, campaign selection, save restoration, Escape and FirstFlight, normal exit and repeat launch. R1 and R2 staged runtimes match. Not a clean-machine or RecompLauncher acceptance.",
+    "distribution": "Manual Windows x64 source prerelease only. The included RecompLauncher manifest is a prototype; the launcher-managed data layout is not supported."
   }
 }
