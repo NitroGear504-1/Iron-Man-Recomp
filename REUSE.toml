@@ -15,6 +15,16 @@ SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
 SPDX-License-Identifier = "GPL-3.0-only"
 
 [[annotations]]
+path = "IronManRecomp.cmd"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = "recomplauncher.json"
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
 path = ".gitignore"
 SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
 SPDX-License-Identifier = "GPL-3.0-only"

@@ -289,7 +289,7 @@
     },
     {
       "path": "REUSE.toml",
-      "sourceBlob": "84eb42e868f7b2b755d721a01ca1ed8ebc9b326c",
+      "sourceBlob": "677b88122d2da01a8d021faeeb35ec439c86b591",
       "class": "public licence or attribution"
     },
     {
@@ -336,7 +336,7 @@
     },
     {
       "path": "scripts/Play.ps1",
-      "sourceBlob": "6a9ae8a91b4128311d5c4ae6a5487caf9a4d0d97",
+      "sourceBlob": "b7a5ea38ea1d52e4628a79d65c9dd588da039bac",
       "class": "manual local preparation and launch"
     },
     {
@@ -560,7 +560,12 @@
     }
   ],
   "newFiles": [
-    "EXPORT-MANIFEST.json"
+    "EXPORT-MANIFEST.json",
+    "IronManRecomp.cmd",
+    "IronManRecomp.cmd.license",
+    "recomplauncher.json",
+    "recomplauncher.json.license",
+    "scripts/Get-Sdk.ps1"
   ],
   "binaryAssets": [],
   "excluded": [
