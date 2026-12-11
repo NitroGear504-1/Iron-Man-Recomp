@@ -7,7 +7,7 @@ It would not override existing terms or grant rights to original game
 executables, assets or generated game code.
 
 - ReXGlue SDK runtime: BSD-3-Clause at the exact
-  [candidate pin 70519495](https://github.com/NitroGear504-1/rexglue-sdk/tree/7051949553c2437e0962ad9d88482cb3fec97740),
+  [current pin 64cf64ec](https://github.com/NitroGear504-1/rexglue-sdk/tree/64cf64ec7db94f1c0aa8b42944bd7565a4756c26),
   with Xenia notices in its LICENSE. The candidate is upstream v0.13.0 plus the
   Iron Man fork's five ported units; the upstream LICENSE is byte-identical to
   the previous pin's. Obtain it separately; recursively use the gitlinks at

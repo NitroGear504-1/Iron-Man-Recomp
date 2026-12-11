@@ -10,9 +10,15 @@ Place the exact SDK checkout under `.local/sdk`. For a fresh checkout:
 
 ```powershell
 git clone https://github.com/NitroGear504-1/rexglue-sdk.git .local/sdk
-git -C .local/sdk checkout --detach 7051949553c2437e0962ad9d88482cb3fec97740
+git -C .local/sdk checkout --detach 64cf64ec7db94f1c0aa8b42944bd7565a4756c26
+git -C .local/sdk fetch --no-tags https://github.com/rexglue/rexglue-sdk.git refs/tags/v0.13.0:refs/tags/v0.13.0
 git -C .local/sdk submodule update --init --recursive
 ```
+
+The upstream version tag must resolve to `c6a2915b67f2d62103a896cb5f8ff17c50dd185e`.
+The SDK version should be `0.13.0.6-dev.g64cf64ec`. Historical validation below used
+the source-equivalent predecessor. Keep the prior receipts with the SDK
+install and generated tree that produced them.
 
 An existing checkout at the same pin can be reused outside this repository,
 as long as it is independent of any workspace you plan to rename. If copying

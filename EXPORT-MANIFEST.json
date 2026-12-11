@@ -276,8 +276,14 @@
       "runtimeLinked": true,
       "verifiedSdkRuntimeModules": 18,
       "inputAssertions": 5816,
-      "startup": ["Legacy / Escape", "PC / FirstFlight"],
-      "diagnostics": ["renderer frame captures", "camera probe CSVs"],
+      "startup": [
+        "Legacy / Escape",
+        "PC / FirstFlight"
+      ],
+      "diagnostics": [
+        "renderer frame captures",
+        "camera probe CSVs"
+      ],
       "incrementalRebuild": "no work to do",
       "archiveDependency": "No old workspace paths in active SDK and runtime build graphs, caches or launch configuration"
     },
@@ -293,7 +299,10 @@
       "shaderConstantPackingCases": 524,
       "partialHoverCases": 10,
       "partialHoverAssertions": 5816,
-      "startupAndShutdown": ["Legacy / Escape exit 0", "PC / FirstFlight exit 0"],
+      "startupAndShutdown": [
+        "Legacy / Escape exit 0",
+        "PC / FirstFlight exit 0"
+      ],
       "runtimeModuleInventory": "derived from the SDK install; 18 modules staged and hash-verified",
       "status": "Local development; not licensed for publication by this manifest"
     },
@@ -305,8 +314,8 @@
   },
   "currentSdk": {
     "id": "SDK-01C",
-    "sdkCommit": "7051949553c2437e0962ad9d88482cb3fec97740",
-    "sdkVersion": "0.13.0.6-dev.g70519495",
+    "sdkCommit": "64cf64ec7db94f1c0aa8b42944bd7565a4756c26",
+    "sdkVersion": "0.13.0.6-dev.g64cf64ec",
     "recursiveSdkPins": 18,
     "sdkBranch": "candidate/v0.13.0-port",
     "sdkDescription": "upstream v0.13.0 plus the Iron Man fork's five ported units across six commits",
@@ -323,10 +332,15 @@
     "shaderConstantPackingCases": 524,
     "partialHoverCases": 10,
     "partialHoverAssertions": 5816,
-    "startupAndShutdown": ["Legacy / Escape exit 0", "PC / FirstFlight exit 0"],
+    "startupAndShutdown": [
+      "Legacy / Escape exit 0",
+      "PC / FirstFlight exit 0"
+    ],
     "runtimeModuleInventory": "derived from the SDK install; 18 modules staged and hash-verified",
     "gameplayAcceptance": "deferred to SDK-01D/E",
     "records": ".local/SDK-01C/",
-    "status": "Local development; not licensed for publication by this manifest"
+    "status": "Local development; not licensed for publication by this manifest",
+    "equivalentHistoricalSdkCommit": "c87f6d8194c0fad114da0501dfa5ffe4404b1e2c",
+    "historicalValidation": "Existing validation and build receipts apply to the original SDK metadata, not to binaries built from the rewritten commit. The SDK source tree and recursive pins are unchanged."
   }
 }
