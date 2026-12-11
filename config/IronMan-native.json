@@ -1,7 +1,6 @@
 {
   "Version": "source-review-candidate",
   "GameRoot": "../../extracted_game",
-  "TitleArguments": "-level Escape -mission DefaultMission",
   "Width": 1280,
   "Height": 720,
   "AudioQueueFrames": 32,

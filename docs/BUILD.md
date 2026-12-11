@@ -128,12 +128,17 @@ by the SDK's null provider.
 ```
 
 Close the title between runs. Developer mission runs never open campaign
-saves. For timed startup smoke tests use `-TestSeconds 30 -Wait`; keep
+saves. Without a mission selector or explicit title arguments, the launcher
+opens the game's main menu and uses the campaign profile. To boot directly
+into Escape for diagnostics, pass `-DeveloperMission Escape`. For timed
+startup smoke tests use `-TestSeconds 30 -Wait`; keep
 diagnostics off for ordinary gameplay. In FirstFlight, check ground aim,
 movement, boost, double-click hover, recenter and landing, Unibeam charge and
 release, and controller handoff. In Legacy, check controller-only input.
 In a campaign run check the Mark I to Mark II progression without F2.
 See [performance follow-up](PERFORMANCE.md) for later matched measurements.
+See the [alpha follow-up backlog](ALPHA-BACKLOG.md) for open graphics and input
+reports from the accepted launch path.
 
 ### SDK-01F-R1: Escape to Mission 2
 
