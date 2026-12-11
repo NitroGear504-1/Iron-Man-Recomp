@@ -67,7 +67,7 @@ here are:
 ## ReXGlue and Xenia notice
 
 The following notice is reproduced from the historical SDK root `LICENSE` at
-`ab174322e988a4f461b5adf0ae8ded366b7a1af9`. The common root notice is not a
+`c87f6d8194c0fad114da0501dfa5ffe4404b1e2c`. The common root notice is not a
 substitute for the component notices listed above, and those notices are
 retained where their material is conveyed. The current pin carries the same root notice.
 
@@ -119,7 +119,7 @@ in `docs/PROVENANCE.md`.
 
 | Category | Material | Upstream | Status | Treatment |
 | --- | --- | --- | --- | --- |
-| Dependency | ReXGlue SDK runtime and code-generation tools | ReXGlue, BSD-3-Clause runtime, pin `7051949553c2437e0962ad9d88482cb3fec97740` | **Not redistributed.** Obtained and built separately by the recipient | The SDK's own third-party obligations — Microsoft PE/DXC header terms, DXBC/RSA signature tooling, GPL-tool terms for the code-generation path, and static LGPL components (libmspack, FFmpeg) — are separate and unresolved; see `docs/THIRD-PARTY.md` |
+| Dependency | ReXGlue SDK runtime and code-generation tools | ReXGlue, BSD-3-Clause runtime, pin `64cf64ec7db94f1c0aa8b42944bd7565a4756c26` | **Not redistributed.** Obtained and built separately by the recipient | The SDK's own third-party obligations — Microsoft PE/DXC header terms, DXBC/RSA signature tooling, GPL-tool terms for the code-generation path, and static LGPL components (libmspack, FFmpeg) — are separate and unresolved; see `docs/THIRD-PARTY.md` |
 | Reference-only repository | XenonRecomp | MIT, `ddd128bcca99fe8bfbb99bea583c972351fa6ace` | Used as a development reference; not bundled, and no material in this snapshot is derived from it | No notice is required because nothing is carried. Retain the MIT permission notice if any part is ever copied. The SDK's own headers acknowledge XenonRecomp-derived parts inside the SDK, which is a dependency and is not redistributed |
 | Reference-only repository | rexdex recompiler | MIT | Referenced by the SDK documentation; not used, bundled or derived from | No notice is required because nothing is carried |
 | Optional external input | Controller mapping database | SDL_GameControllerDB, zlib | Optional local input, not vendored | Recipients supply it under its own terms |

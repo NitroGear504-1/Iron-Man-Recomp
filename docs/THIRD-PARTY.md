@@ -17,7 +17,7 @@ content. This project's licence grants no additional rights over third-party or
 proprietary material.
 
 - ReXGlue SDK runtime: BSD-3-Clause at the exact
-  fork pin `7051949553c2437e0962ad9d88482cb3fec97740`,
+  fork pin `64cf64ec7db94f1c0aa8b42944bd7565a4756c26`,
   with the same Xenia and BSD notices in its LICENSE as the previous pin. The fork is based on upstream v0.13.0 plus six project-specific commits. Obtain it separately; recursively use
   the gitlinks at that pin. Preserve upstream notices and BSD non-endorsement.
 - ReXGlue code generation uses the GNU PowerPC disassembler; the upstream

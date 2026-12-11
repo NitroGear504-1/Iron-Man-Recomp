@@ -48,4 +48,17 @@ try {
 }
 $changes = @(git -C $destination status --porcelain --untracked-files=no --ignore-submodules=untracked)
 if ($LASTEXITCODE -or $changes.Count) { throw 'The SDK checkout has tracked changes after retrieval.' }
+# The fork has the release commit but does not advertise the upstream
+# v0.13.0 tag used by the SDK to derive the installed version.
+$versionTag = 'refs/tags/v0.13.0'
+$versionBase = 'c6a2915b67f2d62103a896cb5f8ff17c50dd185e'
+$tagCommit = git -C $destination rev-parse --verify "${versionTag}^{commit}" 2>$null
+if ($LASTEXITCODE) {
+    & git -C $destination fetch --no-tags https://github.com/rexglue/rexglue-sdk.git "${versionTag}:$versionTag"
+    if ($LASTEXITCODE) { throw 'Could not retrieve the upstream SDK version tag.' }
+    $tagCommit = git -C $destination rev-parse --verify "${versionTag}^{commit}"
+}
+if ($LASTEXITCODE -or $tagCommit -cne $versionBase) {
+    throw 'The upstream SDK version tag does not match the expected commit.'
+}
 Write-Output "Pinned SDK ready at $destination ($pin)."

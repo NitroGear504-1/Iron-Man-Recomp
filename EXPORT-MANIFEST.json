@@ -67,7 +67,7 @@
     },
     {
       "path": "config/IronMan_manifest.toml",
-      "sourceBlob": "729e6a4e6689d4b58740ba34956318bbaaee1011",
+      "sourceBlob": "71fff4f0b8a4bc3f4a4720c77053f505836992e3",
       "upstreamBlob": "af7496ff2cae857488f099f191bf9b2ccf40cc76",
       "class": "snapshot: local codegen metadata (mixed provenance)"
     },
@@ -121,7 +121,7 @@
     },
     {
       "path": "docs/BUILD.md",
-      "sourceBlob": "826fdc69edb02262b7fe45a3458333b2db9953b9",
+      "sourceBlob": "e7810925adf77c2a23750f9cb79bdcdf94dc976b",
       "upstreamBlob": "ef97480bcc624f794f94131a258c52a5e26b36e4",
       "class": "project addition"
     },
@@ -159,7 +159,7 @@
     },
     {
       "path": "docs/THIRD-PARTY.md",
-      "sourceBlob": "7156d8fd9d6c562bc4d3103a1eb60065d9fcbb12",
+      "sourceBlob": "fa48df83321db55dff7e4ad65efced699a08eef6",
       "upstreamBlob": "7d4e49fce0f3bf1693be01dbbc44d100e0ce5658",
       "class": "project addition"
     },
@@ -318,7 +318,7 @@
     },
     {
       "path": "scripts/Get-Sdk.ps1",
-      "sourceBlob": "69515f1064dc3314c17a5376bc6fe3a170fe3434",
+      "sourceBlob": "064587a87093e1cf13a054dc403c1413e3585d82",
       "class": "project addition"
     },
     {
@@ -335,7 +335,7 @@
     },
     {
       "path": "scripts/Local-Environment.ps1",
-      "sourceBlob": "56377f7697c0083e2753dd8191248fc12437ea5a",
+      "sourceBlob": "ee768f289137e85138793225064896e09839c802",
       "upstreamBlob": "3a1475bfc08f94f132b832ed1b74ecf662aad4ba",
       "class": "project addition"
     },
@@ -575,7 +575,7 @@
     },
     {
       "path": "THIRD-PARTY-NOTICES.md",
-      "sourceBlob": "c5a8c74f589b4100f99c7476f4ff10c974389ee6",
+      "sourceBlob": "190d9f5f2e533e3ce0ca09f72227c3e9f0678500",
       "class": "public documentation and notices"
     }
   ],
@@ -608,13 +608,13 @@
     {
       "path": "config/IronMan_manifest.toml",
       "upstreamBlob": "af7496ff2cae857488f099f191bf9b2ccf40cc76",
-      "publishedBlob": "729e6a4e6689d4b58740ba34956318bbaaee1011",
+      "publishedBlob": "71fff4f0b8a4bc3f4a4720c77053f505836992e3",
       "change": "Public attribution, notice, documentation or release workflow overlay"
     },
     {
       "path": "docs/BUILD.md",
       "upstreamBlob": "ef97480bcc624f794f94131a258c52a5e26b36e4",
-      "publishedBlob": "826fdc69edb02262b7fe45a3458333b2db9953b9",
+      "publishedBlob": "e7810925adf77c2a23750f9cb79bdcdf94dc976b",
       "change": "Public attribution, notice, documentation or release workflow overlay"
     },
     {
@@ -626,7 +626,7 @@
     {
       "path": "docs/THIRD-PARTY.md",
       "upstreamBlob": "7d4e49fce0f3bf1693be01dbbc44d100e0ce5658",
-      "publishedBlob": "7156d8fd9d6c562bc4d3103a1eb60065d9fcbb12",
+      "publishedBlob": "fa48df83321db55dff7e4ad65efced699a08eef6",
       "change": "Public attribution, notice, documentation or release workflow overlay"
     },
     {
@@ -752,7 +752,7 @@
     {
       "path": "scripts/Local-Environment.ps1",
       "upstreamBlob": "3a1475bfc08f94f132b832ed1b74ecf662aad4ba",
-      "publishedBlob": "56377f7697c0083e2753dd8191248fc12437ea5a",
+      "publishedBlob": "ee768f289137e85138793225064896e09839c802",
       "change": "Public attribution, notice, documentation or release workflow overlay"
     },
     {
@@ -1029,16 +1029,18 @@
     ]
   },
   "currentSdk": {
-    "sdkCommit": "7051949553c2437e0962ad9d88482cb3fec97740",
-    "sdkVersion": "0.13.0.6-dev.g70519495",
+    "sdkCommit": "64cf64ec7db94f1c0aa8b42944bd7565a4756c26",
+    "sdkVersion": "0.13.0.6-dev.g64cf64ec",
     "recursiveSdkPins": 18,
     "acceptedDevelopmentSource": "0ae44ba53fda1e5be0153fc5895bb7dc633133b5",
     "sourceAvailability": "Release prerequisite: the exact pin and its recursive dependencies must be reachable from a clean checkout.",
-    "verification": "Development build and Escape to Mission 2 verified; controller acceptance conditional."
+    "verification": "Historical development build and Escape to Mission 2 verified; controller acceptance conditional. Rewritten SDK not compiled for this record.",
+    "equivalentHistoricalSdkCommit": "c87f6d8194c0fad114da0501dfa5ffe4404b1e2c",
+    "historicalValidation": "Existing validation and build receipts apply to the original SDK metadata, not to binaries built from the rewritten commit. The SDK source tree and recursive pins are unchanged."
   },
   "releaseCandidate": {
     "proposedTag": "v0.1.0-alpha.1",
-    "publicParent": "de26eb7950805b0af408493d3f1e0c0c02c34064",
+    "publicParent": "8aaf19cd6a831183d4ce34fed14b7db977476744",
     "payload": "Allowlisted project source, documentation, licence and text vector banner; no precompiled or generated payload.",
     "preparation": "ALPHA-03B-R1: Windows x64 preparation via CMD or PowerShell; exact SDK and 18 recursive pins, reused from the managed data/sdk directory when present.",
     "startup": "ALPHA-03B-R2: normal play uses the original title menu and persistent profile; direct mission boots are explicit developer choices.",

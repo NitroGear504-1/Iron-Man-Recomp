@@ -30,12 +30,23 @@ outside the build and player-data folders. Do not install into Program Files.
    not a supported RecompLauncher installation. Install the prerequisites
    above before preparing from an ordinary PowerShell 7 session.
 2. Preparation uses the exact ReXGlue source checkout
-   `7051949553c2437e0962ad9d88482cb3fec97740`
-   (`0.13.0.6-dev.g70519495`) and all 18 recursive submodule pins.
+   `64cf64ec7db94f1c0aa8b42944bd7565a4756c26`
+   (`0.13.0.6-dev.g64cf64ec`) and all 18 recursive submodule pins.
    The launcher obtains it from the [project SDK fork](https://github.com/NitroGear504-1/rexglue-sdk)
    in the player data folder's `sdk` subdirectory. If that checkout already
-   has the accepted commit and all pins, preparation reuses it without
-   downloading it again. The older fork pin and vanilla upstream v0.13.0
+   has the exact commit and all pins, preparation reuses it. It fetches the
+   upstream version tag if missing. For an external SDK checkout, fetch the
+   tag before building the SDK, from that checkout:
+
+   ```powershell
+   git fetch --no-tags https://github.com/rexglue/rexglue-sdk.git refs/tags/v0.13.0:refs/tags/v0.13.0
+   git rev-parse 'refs/tags/v0.13.0^{commit}'
+   ```
+
+   Confirm the tag resolves to `c6a2915b67f2d62103a896cb5f8ff17c50dd185e`.
+   Use a fresh source and SDK checkout rather than reusing an SDK install
+   or generated tree stamped with the old revision. Keep any old receipts
+   with the old install. The older fork pin and vanilla upstream v0.13.0
    are not substitutes.
 3. Select the directory containing your extracted `Default.xex` **and** all
    original packages, movies and audio. Do not pass an ISO, a single file, a

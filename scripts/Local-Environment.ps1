@@ -15,7 +15,7 @@ function Get-LocalPath([string]$Name, [string]$Override, [string]$Default) {
 }
 
 # Upstream v0.13.0 plus the Iron Man fork's five ported units.
-$guestSdkPin = '7051949553c2437e0962ad9d88482cb3fec97740'
+$guestSdkPin = '64cf64ec7db94f1c0aa8b42944bd7565a4756c26'
 
 # Every recursive submodule the pinned SDK must carry, at its exact commit.
 # v0.13.0 adds thirdparty/Vulkan-Headers and thirdparty/VulkanMemoryAllocator
