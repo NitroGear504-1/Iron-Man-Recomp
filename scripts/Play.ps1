@@ -17,11 +17,7 @@ if (!$IsWindows -or [Runtime.InteropServices.RuntimeInformation]::ProcessArchite
     throw 'Use x64 PowerShell 7 on Windows x64.'
 }
 . "$PSScriptRoot/Local-Environment.ps1"
-
-function Test-Within([string]$Path, [string]$Parent) {
-    $prefix = $Parent.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-    $Path -eq $Parent -or $Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
-}
+. "$PSScriptRoot/Preparation-Paths.ps1"
 
 function Get-RuntimeHashes([string]$Directory) {
     $names = @('IronMan.exe', 'ironman_native_backend.dll', 'rexgpu-xenos-null.dll')
@@ -65,14 +61,13 @@ $data = if ($DataRoot) {
 $local = Join-Path $workspace '.local'
 $output = Join-Path $workspace 'generated'
 $build = Join-Path $workspace 'out'
-foreach ($writable in $local, $output, $build, $data) {
-    if ((Test-Within $GameRoot $writable) -or (Test-Within $writable $GameRoot)) {
-        throw 'Keep the game extraction outside the project output, SDK and player data directories.'
-    }
+$sdk = $null
+if ($Prepare) {
+    $sdk = Get-LocalPath SdkSource $SdkSource ''
+    $managedSdk = !$sdk
+    if ($managedSdk) { $sdk = Join-Path $data 'sdk' }
 }
-if ((Test-Within $data $workspace) -or (Test-Within $workspace $data)) {
-    throw 'Choose a player data directory separate from the installation.'
-}
+Assert-PreparationLayout -Install $workspace -Game $GameRoot -Data $data -Sdk $sdk
 
 $runtime = Join-Path $build 'native-release/runtime'
 $receipt = Join-Path $local 'alpha-runtime.json'
@@ -95,18 +90,12 @@ try {
             [version]$Matches[1] -lt [version]'3.25') {
             throw 'CMake 3.25 or newer is required.'
         }
-        $sdk = Get-LocalPath SdkSource $SdkSource ''
-        if (!$sdk) {
-            $sdk = Join-Path $data 'sdk'
+        if ($managedSdk) {
             Write-Output 'progress 0.05 Obtaining the pinned SDK source'
             & "$PSScriptRoot/Get-Sdk.ps1" -Destination $sdk
         }
         if (!(Test-Path -LiteralPath $sdk -PathType Container)) {
             throw "Missing SDK at '$sdk'. Obtain the exact checkout ($guestSdkPin); see docs/BUILD.md."
-        }
-        if ((Test-Within $sdk $GameRoot) -or (Test-Within $GameRoot $sdk) -or
-            (Test-Within $sdk $data) -or (Test-Within $data $sdk)) {
-            throw 'Keep the SDK, game extraction and player data in separate directories.'
         }
         Assert-PinnedSdk $sdk
         $sdkChanges = @(git -C $sdk status --porcelain --untracked-files=no --ignore-submodules=untracked)

@@ -25,26 +25,18 @@ outside the build and player-data folders. Do not install into Program Files.
 
 ## First-time preparation
 
-1. Extract the private ALPHA-03 test archive. It expands into the
-   `IronManRecomp-v0.1.0-alpha.1-ALPHA-03-private-test` directory; use that
+1. Extract the private ALPHA-03B-R1 test archive. It expands into the
+   `IronManRecomp-v0.1.0-alpha.1-ALPHA-03B-R1-private-test` directory; use that
    directory as the source root. This is a maintainer test package, not a
    RecompLauncher release.
-2. Obtain the exact ReXGlue source checkout
+2. Preparation uses the exact ReXGlue source checkout
    `7051949553c2437e0962ad9d88482cb3fec97740`
-   (`0.13.0.6-dev.g70519495`) and initialize its 18 recursive submodules
-   with `git submodule update --init --recursive` in that checkout.
-   Use `.local/sdk` or pass `-SdkSource` explicitly. Once the maintainer has
-   published the pin, use the [project SDK fork](https://github.com/NitroGear504-1/rexglue-sdk):
-
-   ```powershell
-   git clone https://github.com/NitroGear504-1/rexglue-sdk.git .local/sdk
-   git -C .local/sdk checkout --detach 7051949553c2437e0962ad9d88482cb3fec97740
-   git -C .local/sdk submodule update --init --recursive
-   ```
-
-   If checkout reports an unknown commit, stop: the pin is not reachable yet.
-   An existing, clean checkout of that exact pin also works. The older public
-   fork pin and vanilla upstream v0.13.0 are not substitutes.
+   (`0.13.0.6-dev.g70519495`) and all 18 recursive submodule pins.
+   The launcher obtains it from the [project SDK fork](https://github.com/NitroGear504-1/rexglue-sdk)
+   in the player data folder's `sdk` subdirectory. If that checkout already
+   has the accepted commit and all pins, preparation reuses it without
+   downloading it again. The older fork pin and vanilla upstream v0.13.0
+   are not substitutes.
 3. Select the directory containing your extracted `Default.xex` **and** all
    original packages, movies and audio. Do not pass an ISO, a single file, a
    DLC tree or a patched executable. It stays in place and is opened read-only.
@@ -73,7 +65,10 @@ outside the build and player-data folders. Do not install into Program Files.
    .\IronManRecomp.cmd --play --game "$game"
    ```
 
-   With an external SDK, add `-SdkSource 'D:\ReXGlue SDK'` to the first command.
+   To use a clean checkout elsewhere, add `-SdkSource 'D:\ReXGlue SDK'` to
+   the PowerShell preparation command. An explicit `.local/sdk` checkout
+   under the install is also supported. Keep the SDK separate from the game,
+   saves, settings, logs, caches and installation output.
    Preparation checks the tools and pins, builds the SDK if needed, generates
    guest source and builds and stages the native runtime. It reports completion
    only after recording the staged runtime's hashes. The second command
@@ -89,15 +84,17 @@ controllers can be used with the PC profile; see [compatibility](KNOWN-LIMITATIO
 - Player data defaults to `%LOCALAPPDATA%\IronManRecomp`: `user` for saves,
   profile and `IronMan.toml` settings, `logs` for session logs and `cache` for
   caches. For a disposable test or separate profile, pass `-DataRoot` to the
-  play command. Do not use the game or installation folder as a data root.
+  play command or `--data` to the CMD entry point. Do not use the game or
+  installation folder as a data root.
   Renderer traces can grow during play; after closing the game, you can
   remove old session folders from `logs` without touching saves or settings.
-- The source, SDK, generated tree and `out/native-release/runtime` are separate
-  from that data. Do not share your local build output. To update, unpack a
-  new source folder and prepare it. To roll back, launch from the old prepared
-  folder. Back up `user` first when changing versions; save-format compatibility
-  across future releases has not been verified. Deleting an install does not
-  remove the default player-data folder.
+- The managed `sdk` directory is a sibling of `user`, `cache` and `logs`
+  under the data root. The generated tree and `out/native-release/runtime`
+  belong to the installation. To update, unpack a new source folder and prepare
+  it with the same data root. To roll back, launch from the old prepared folder.
+  Back up `user` first when changing versions; save-format compatibility across
+  future releases has not been verified. Deleting an install does not remove
+  the separate player-data folder or its managed SDK.
 - If a prerequisite is missing, install it and retry preparation. For a moved
   SDK or source folder, use a fresh unpacked folder and SDK build tree. If
   generation was interrupted, move this install's `generated/default` aside

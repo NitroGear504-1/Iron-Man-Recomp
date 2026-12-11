@@ -116,6 +116,10 @@ from, are not published either.
 
 ## The published file set
 
+The ALPHA-03B-R1 launcher layout check, SDK retrieval diagnostics, and
+directory-layout tests are project contributions under GPL-3.0-only.
+They do not redistribute or change the separately obtained SDK.
+
 [EXPORT-MANIFEST.json](../EXPORT-MANIFEST.json) lists every published file
 with its published blob identity and its provenance class, and records the
 milestone state this snapshot was taken at. The internal engineering records

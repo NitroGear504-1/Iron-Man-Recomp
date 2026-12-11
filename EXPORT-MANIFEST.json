@@ -121,7 +121,7 @@
     },
     {
       "path": "docs/BUILD.md",
-      "sourceBlob": "48b38487da7c75089ef5d17785fa13e016a99d61",
+      "sourceBlob": "816fe3c77c001fe8399cc3050c1d7f2b5de7b778",
       "upstreamBlob": "ef97480bcc624f794f94131a258c52a5e26b36e4",
       "class": "project addition"
     },
@@ -148,7 +148,7 @@
     },
     {
       "path": "docs/PROVENANCE.md",
-      "sourceBlob": "b41ea8551544333cae514fb24f0dc1d90a76e3fe",
+      "sourceBlob": "b56cae3171344be91f2214229e97c1a891076980",
       "upstreamBlob": "94f875e2f3979357a2e5505dc31d038fb3916597",
       "class": "project addition"
     },
@@ -317,6 +317,11 @@
       "class": "project addition"
     },
     {
+      "path": "scripts/Get-Sdk.ps1",
+      "sourceBlob": "69515f1064dc3314c17a5376bc6fe3a170fe3434",
+      "class": "project addition"
+    },
+    {
       "path": "scripts/Guest-Selectors.ps1",
       "sourceBlob": "4b68a445af4cdd85ba8ad7b69084142e77083495",
       "upstreamBlob": "091693a91b7bd77ae34eb076dde59777c0d4ab13",
@@ -336,8 +341,13 @@
     },
     {
       "path": "scripts/Play.ps1",
-      "sourceBlob": "b7a5ea38ea1d52e4628a79d65c9dd588da039bac",
+      "sourceBlob": "77a573a3637ea6e437b5ec0da1fb344e8329ab42",
       "class": "manual local preparation and launch"
+    },
+    {
+      "path": "scripts/Preparation-Paths.ps1",
+      "sourceBlob": "0f39dfde1a67c5a7f861bfdbd8dcc1b130affd7e",
+      "class": "project addition"
     },
     {
       "path": "scripts/Prepare-Runtime.ps1",
@@ -548,6 +558,11 @@
       "class": "snapshot: build / input contract"
     },
     {
+      "path": "tests/preparation_paths.ps1",
+      "sourceBlob": "6c5fbf257ea6e9d7ee0393f742624b1b6854d17f",
+      "class": "project addition"
+    },
+    {
       "path": "tests/shader_constants.cpp",
       "sourceBlob": "ed960303e9b6f2c44b5997fbe2a9ef6fd5d37f52",
       "upstreamBlob": "43b7410881a4633268c7d18dd2b1aa62b65e5f8c",
@@ -564,8 +579,7 @@
     "IronManRecomp.cmd",
     "IronManRecomp.cmd.license",
     "recomplauncher.json",
-    "recomplauncher.json.license",
-    "scripts/Get-Sdk.ps1"
+    "recomplauncher.json.license"
   ],
   "binaryAssets": [],
   "excluded": [
@@ -595,13 +609,13 @@
     {
       "path": "docs/BUILD.md",
       "upstreamBlob": "ef97480bcc624f794f94131a258c52a5e26b36e4",
-      "publishedBlob": "810926154a9f3d7c9773a34411d0949f97b4582a",
+      "publishedBlob": "816fe3c77c001fe8399cc3050c1d7f2b5de7b778",
       "change": "Public attribution, notice, documentation or release workflow overlay"
     },
     {
       "path": "docs/PROVENANCE.md",
       "upstreamBlob": "94f875e2f3979357a2e5505dc31d038fb3916597",
-      "publishedBlob": "b41ea8551544333cae514fb24f0dc1d90a76e3fe",
+      "publishedBlob": "b56cae3171344be91f2214229e97c1a891076980",
       "change": "Public attribution, notice, documentation or release workflow overlay"
     },
     {
@@ -1021,6 +1035,6 @@
     "proposedTag": "v0.1.0-alpha.1",
     "publicParent": "de26eb7950805b0af408493d3f1e0c0c02c34064",
     "payload": "Allowlisted project source, documentation, licence and text vector banner; no precompiled or generated payload.",
-    "preparation": "Manual Windows x64 local build from the supported original extraction and exact SDK checkout."
+    "preparation": "ALPHA-03B-R1: Windows x64 preparation via CMD or PowerShell; exact SDK and 18 recursive pins, reused from the managed data/sdk directory when present."
   }
 }
