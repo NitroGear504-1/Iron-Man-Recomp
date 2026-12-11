@@ -70,6 +70,10 @@ class Pad final : public rex::hid::IInputDriver {
 std::unique_ptr<rex::IDriver> Create() { return std::make_unique<Pad>(); }
 class Provider final : public rex::IModule, public rex::IDriverModule {
  public:
+  // Upstream v0.13.0 resolves an interface only from the modules that list it,
+  // so the provider must declare the driver interface it serves. The SDK's own
+  // driver provider modules declare it the same way.
+  REX_MODULE_SERVES(::rex::IDriverModule)
   std::string_view GetName() const override { return "input02f_test"; }
   rex::Result<void> Connect(rex::IInterfaceFactory&) override { return {}; }
   void Disconnect() override {}

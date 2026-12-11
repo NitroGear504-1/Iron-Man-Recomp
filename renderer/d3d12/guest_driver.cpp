@@ -57,12 +57,28 @@ public:
   }
 
 protected:
-  void PrepareForWait() override {
+  // Upstream v0.13.0 calls these for the command ring stall and for every
+  // unmatched WAIT_REG_MEM poll, and reports what is being polled.
+  //
+  // A memory wait polls guest RAM. The upstream contract lets a backend that
+  // defers command buffer submission commit and converge the polled dword at
+  // this point, because otherwise a value the GPU has not written yet stays
+  // invisible. The capture path needs no such action: the native renderer
+  // publishes the polled guest dword through the normal resource and
+  // write-watch path, and the SDK's poll loop re-reads guest memory on every
+  // back-off, so the value converges as soon as the renderer writes it. There
+  // is no deferred command buffer inside this frontend to flush, and flushing
+  // one would change the frame the capture records.
+  //
+  // The host-side bracket is unchanged: it measures the time the command
+  // processor spends blocked in a GPU wait. The details are forwarded so the
+  // base contract stays honoured.
+  void PrepareForWait(bool is_memory, u32 address, u32 attempt) override {
     IronManCpuWait(true);
-    CommandProcessor::PrepareForWait();
+    CommandProcessor::PrepareForWait(is_memory, address, attempt);
   }
-  void ReturnFromWait() override {
-    CommandProcessor::ReturnFromWait();
+  void ReturnFromWait(bool is_memory, u32 address, u32 attempt) override {
+    CommandProcessor::ReturnFromWait(is_memory, address, attempt);
     IronManCpuWait(false);
   }
   bool SetupContext() override {

@@ -1,156 +1,98 @@
-# Permanent Windows development workspace
+# Install and play on Windows x64
 
-Use Windows x64, PowerShell 7, Git, Ninja, CMake 3.25 or newer, Python 3, the
-Visual Studio x64 C++ tools with Clang and the Windows SDK, and the Vulkan
-SDK with glslc and VMA. Run the following commands from the repository root.
+This source package builds the game locally. It contains no SDK, game files,
+generated guest source, runtime DLLs or executable. Keep each release in a
+separate writable folder and keep your complete Xbox 360 game extraction
+outside the build and player-data folders. Do not install into Program Files.
 
-## First-time setup
+## Requirements
 
-Place the exact SDK checkout under `.local/sdk`. For a fresh checkout:
+- Windows x64 with a Direct3D 12-capable GPU and current driver. Windows 11
+  x64 and a GeForce GTX 950 are the tested reference, not minimum specs.
+- x64 PowerShell 7; Git, CMake 3.25 or newer and Ninja on PATH.
+- Visual Studio 2026 or its Build Tools, Desktop development with C++ for
+  x64, C++ Clang Compiler for Windows, and a Windows SDK.
+- LunarG Vulkan SDK with glslc and the Vulkan Memory Allocator component
+  (`com.lunarg.vulkan.vma`) for the build, even though gameplay uses D3D12.
+- A real Python 3 install on PATH for SDK setup (not the Microsoft Store
+  alias); use `-PythonExecutable` if necessary. The tested build used Python
+  3.14.
+- Allow several GiB and time for the SDK and native build. Start with at
+  least 15 GiB free for build files as a planning allowance, separate from
+  the extraction. Reduce `-Jobs` if compilation exhausts memory.
+- If Windows reports missing MSVC runtime DLLs, install the current official
+  [Microsoft Visual C++ x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
-```powershell
-git clone https://github.com/NitroGear504-1/rexglue-sdk.git .local/sdk
-git -C .local/sdk checkout --detach ab174322e988a4f461b5adf0ae8ded366b7a1af9
-git -C .local/sdk submodule update --init --recursive
-```
+## First-time preparation
 
-An existing checkout at the same pin can be reused outside this repository,
-as long as it is independent of any workspace you plan to rename. If copying
-a checkout, copy the Git repositories and submodule worktrees, not their
-build caches. `Setup.ps1` checks the SDK commit and all 16 recursive Git links
-and builds the Release install under that checkout's `out/install/win-amd64`.
+1. Obtain the exact ReXGlue source checkout
+   `7051949553c2437e0962ad9d88482cb3fec97740`
+   (`0.13.0.6-dev.g70519495`) and initialize its 18 recursive submodules
+   with `git submodule update --init --recursive` in that checkout.
+   Use `.local/sdk` or pass `-SdkSource` explicitly. Once the maintainer has
+   published the pin, use the [project SDK fork](https://github.com/NitroGear504-1/rexglue-sdk):
 
-Put the complete, user-supplied extracted game tree in `extracted_game/`,
-or configure a stable external location. Keep the original media and
-extraction intact. The generator validates the supported `Default.xex`
-SHA-256 before generating guest source. The launcher also requires the
-game's packages, movies and audio for runtime.
+   ```powershell
+   git clone https://github.com/NitroGear504-1/rexglue-sdk.git .local/sdk
+   git -C .local/sdk checkout --detach 7051949553c2437e0962ad9d88482cb3fec97740
+   git -C .local/sdk submodule update --init --recursive
+   ```
 
-```powershell
-./scripts/Setup.ps1
-./scripts/Generate.ps1
-./scripts/Build.ps1 -Clean
-./scripts/Test-PartialHoverInput.ps1
-```
+   If checkout reports an unknown commit, stop: the pin is not reachable yet.
+   An existing, clean checkout of that exact pin also works. The older public
+   fork pin and vanilla upstream v0.13.0 are not substitutes.
+2. Select the directory containing your extracted `Default.xex` **and** all
+   original packages, movies and audio. Do not pass an ISO, a single file, a
+   DLC tree or a patched executable. It stays in place and is opened read-only.
+   Only Title ID `534507F2`, Media ID `3A8D6F4B`, version `0.0.0.1`, with the
+   following exact executable SHA-256 is currently accepted:
 
-The optional ignored `.local/development.psd1` can override these defaults:
+   ```text
+   3E857D04568EFD02C4F7B1CA4AB42892932FED0C7EEACDD1C4BD59606AF1AAF6
+   ```
 
-```powershell
-@{
-    SdkSource = '.local/sdk'
-    # PythonExecutable = 'path/to/python.exe' # if Python 3 is not on PATH
-    GameRoot = 'extracted_game'
-    # ControllerMappings = '.local/gamecontrollerdb.txt'
-    UserRoot = 'runtime/user'
-    CacheRoot = 'out/cache'
-    CaptureRoot = 'captures'
-}
-```
+   The script also checks for nonempty startup packages. This does not certify
+   every asset; use the complete extraction of your own supported disc.
+3. From the unpacked source folder in PowerShell 7, run:
 
-Paths in this file may be absolute or relative to the workspace. Explicit
-`-SdkSource`, `-PythonExecutable`, `-GameRoot` and `-ControllerMappings`
-arguments, where supported, override their settings and are resolved from the current
-directory. Use ignored locations or paths outside the repo. If generating
-with an explicit `-SdkInstall`, it must be the Release install from the
-same SDK pin used for the build; its generator must match the install from
-the selected SDK checkout. If using `-GameRoot` for generation, use the same
-option for build and launch or set `GameRoot` in local settings. The optional
-controller mapping database
-must be obtained separately; provide it to each build via the setting or
-argument. A clean build without it stages no mapping database.
+   ```powershell
+   $game = Read-Host 'Path to your extracted game folder'
+   .\scripts\Play.ps1 -Prepare -GameRoot $game
+   .\scripts\Play.ps1 -GameRoot $game
+   ```
 
-## Daily development and clean rebuilds
+   With an external SDK, add `-SdkSource 'D:\ReXGlue SDK'` to the first command.
+   Preparation checks the tools and pins, builds the SDK if needed, generates
+   guest source and builds and stages the native runtime. It reports completion
+   only after recording the staged runtime's hashes. The second command
+   verifies that runtime and starts the PC profile without compiling or
+   requiring the SDK. To launch later, run only the second command.
 
-```powershell
-./scripts/Build.ps1
-./scripts/Launch.ps1 -ControlProfile PC
-```
+WASD moves, the mouse controls the camera, Space maps to A, Escape maps to B,
+and F2 toggles mouse capture. See the controls printed at launch. Existing
+controllers can be used with the PC profile; see [compatibility](KNOWN-LIMITATIONS.md).
 
-Build updates local wrappers, configures the existing Ninja tree, builds
-only changed targets, and verifies the staged SDK modules by hash.
-It writes `out/native-release/runtime/IronMan.exe`. Use `Build.ps1 -Clean`
-to discard that build tree and rebuild without old objects or CMake state.
-Clean does not remove guest source, the SDK, saves, captures, or pipeline
-caches. Re-run Setup when installing the SDK at a new location. If guest
-generation needs to be repeated, move `generated/default` out of the way,
-then run Generate and Build -Clean. Generate refuses to mix old and new
-generated units. The normal runtime uses the original guest functions and
-requires none of the private optimized replacements.
+## Files, updates and recovery
 
-Preparation checks a local identity receipt produced by Generate against the
-supported XEX, pinned code generator, manifest, and generated source files.
-If an older generated tree has no receipt, move it aside and regenerate; do
-not copy a receipt between output trees. Run the source-only selector fixtures
-with `./tests/guest_selectors.ps1` (no game or SDK needed).
-
-| Local path | Contents |
-| --- | --- |
-| `.local/sdk/` | Pinned SDK source, dependencies, build and install |
-| `.local/` | Local paths and generated codegen manifest |
-| `extracted_game/` | Original read-only runtime inputs |
-| `generated/default/` | Locally generated guest source |
-| `out/native-release/` | Ninja/CMake tree, wrappers, executable and runtime DLLs |
-| `out/input02f-tests/` | Headless input check logs and trigger CSVs |
-| `runtime/user/` | Campaign profile and saves |
-| `out/cache/` | Runtime and pipeline caches |
-| `captures/` | Launch logs, diagnostic files and isolated developer saves |
-
-## Physical acceptance and diagnostics
-
-```powershell
-./scripts/Launch.ps1 -ListDeveloperMissions
-./scripts/Launch.ps1 -ControlProfile PC -DeveloperMission FirstFlight
-./scripts/Launch.ps1 -ControlProfile Legacy
-./scripts/Launch.ps1 -ControlProfile PC -DeveloperMission FirstFlight -Capture -CameraProbe
-```
-
-Close the title between runs. Developer mission runs never open campaign
-saves. For timed startup smoke tests use `-TestSeconds 30 -Wait`; keep
-diagnostics off for ordinary gameplay. In FirstFlight, check ground aim,
-movement, boost, double-click hover, recenter and landing, Unibeam charge and
-release, and controller handoff. In Legacy, check controller-only input.
-In a campaign run check the Mark I to Mark II progression without F2.
-See [performance follow-up](PERFORMANCE.md) for later matched measurements.
-
-## PUBLIC-01B.5 validation
-
-- Installed ReXGlue `ab174322` from the local SDK checkout after checking
-  all 16 recursive pins. Verified all 227 extracted game files against the
-  preserved originals; an unsupported executable revision was rejected.
-- Generated 104 guest translation units and compiled and linked
-  `IronMan.exe` and both native renderer modules from a build tree with no
-  previous objects. The subsequent scripted build reported no work to do
-  and verified all 18 staged SDK DLLs against the local install.
-- Passed the SDK `PadState` ABI checks, 5,816 input assertions across ten
-  cases, and trigger CSV merge checks. Timed Legacy/Escape and
-  PC/FirstFlight runs started and exited cleanly with isolated saves. The
-  PC run produced eight renderer frames and eleven camera CSVs.
-- Checked 17 active configuration and build-graph files, including both
-  CMake caches and the launch configuration: no old workspace path.
-  Private inputs, generated code, binaries, local configuration and
-  diagnostics remained ignored; the 63-file source allowlist passed.
-
-The earlier physical acceptance applies to the independently built
-original-function reference. The new workspace passed automated smoke
-tests; those tests did not repeat physical gameplay or measure performance.
-
-## Archive and publication
-
-Keep the private workspace and optimized runtime as historical references.
-Their historical CMake caches, Ninja files and IDE presets may embed the
-old absolute paths. The migration inventory found 18 such CMake caches:
-two title boot/playtest caches, two standalone renderer caches, eight
-numbered renderer build caches, three private validation title caches, and
-three SDK caches (two main and one private). After an archive rename,
-reconfigure from a fresh build tree rather than reusing those caches;
-confirm any old launch shortcuts and
-private scripts before running them. Do not repoint the active workspace
-to the archived SDK, extracted files or runtime.
-
-The published source snapshot contains no asset, generated guest source, binary,
-personal configuration or capture. Private optimization sources remain
-excluded; they would need a separate rights review before any redistribution.
-The file-level redistribution review, the third-party notices and the licence
-are recorded in the public provenance and third-party documents, and the
-source-only allowlist check is run against the published tree as part of the
-snapshot procedure.
+- Player data defaults to `%LOCALAPPDATA%\IronManRecomp`: `user` for saves,
+  profile and `IronMan.toml` settings, `logs` for session logs and `cache` for
+  caches. For a disposable test or separate profile, pass `-DataRoot` to the
+  play command. Do not use the game or installation folder as a data root.
+  Renderer traces can grow during play; after closing the game, you can
+  remove old session folders from `logs` without touching saves or settings.
+- The source, SDK, generated tree and `out/native-release/runtime` are separate
+  from that data. Do not share your local build output. To update, unpack a
+  new source folder and prepare it. To roll back, launch from the old prepared
+  folder. Back up `user` first when changing versions; save-format compatibility
+  across future releases has not been verified. Deleting an install does not
+  remove the default player-data folder.
+- If a prerequisite is missing, install it and retry preparation. For a moved
+  SDK or source folder, use a fresh unpacked folder and SDK build tree. If
+  generation was interrupted, move this install's `generated/default` aside
+  before retrying. Do not copy another build's identity receipt.
+- If preparation still fails, report the failing step and the last relevant
+  error lines with private paths redacted. If launch fails, check the new folder
+  under `logs`. Do not attach game files or generated code.
+- Developers can still use the individual `Setup.ps1`, `Generate.ps1`,
+  `Build.ps1` and `Launch.ps1` scripts. The standard build does not require the
+  withheld guest replacements or optional controller mapping database.

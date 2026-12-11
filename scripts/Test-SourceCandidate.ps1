@@ -7,6 +7,11 @@ $expected=@($m.files.path)+@($m.newFiles)
 if (@($expected | Sort-Object -Unique).Count -ne $expected.Count) { throw 'Duplicate allowlist entries.' }
 $actual=@(git -C $root ls-files)
 if ($LASTEXITCODE) { throw 'Cannot read staged inventory.' }
+if (@(git -C $root ls-files --stage | Where-Object { $_ -notmatch '^100(644|755) [0-9a-f]+ 0\s' }).Count) {
+    throw 'Expected only regular files in the source candidate.'
+}
+git -C $root diff --quiet --
+if ($LASTEXITCODE) { throw 'Stage the reviewed source files before running the policy check.' }
 if (@(Compare-Object ($expected | Sort-Object) ($actual | Sort-Object)).Count) {
     throw 'Git index does not match the explicit allowlist.'
 }
@@ -34,7 +39,7 @@ $upstreamNoticeFile='THIRD-PARTY-NOTICES.md'
 $upstreamNoticeAddress='tomc@tctechstuff.com'
 $hits=0
 foreach ($p in $actual) {
-    if ($p -match '(^|/)\.\.?(/|$)|\.(xex|iso|pkg|obj|dll|exe|pdb|png|log|csv|zip|7z|rar|bin)$|(^|/)(generated|extracted_game|captures)(/|$)') {
+    if ($p -match '(^|/)\.\.?(/|$)|\.(xex|iso|pkg|obj|dll|exe|pdb|png|log|csv|zip|7z|rar|bin)$|(^|/)(\.local|generated|extracted_game|captures|out)(/|$)|^runtime/') {
         throw 'Forbidden payload path in the allowlist.'
     }
     $file=Join-Path $root $p

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 NitroGear504
 #include "native_camera_control.h"
 
+#include "camera_player_identity.h"
 #include "generated/default/IronMan_funcs.h"
 #include "native_camera_probe.h"
 
@@ -558,7 +559,8 @@ bool NormalReferenceValid(const uint8_t* base, uint32_t actor, uint32_t caller) 
 }
 
 uint32_t IdentityCameraReason(const uint8_t* base, State& state, uint32_t entity,
-                              uint32_t controller, bool replacement_check = false) {
+                              uint32_t controller, bool replacement_check = false,
+                              ironman::camera_control::CameraPlayerIdentity* identity_out = nullptr) {
   auto& a = state.authority;
   if (a.lockout && !replacement_check) return kIdentityChanged;
   const auto lock_identity = [&] {
@@ -576,15 +578,13 @@ uint32_t IdentityCameraReason(const uint8_t* base, State& state, uint32_t entity
     lock_identity();
     return kNoIdentity;
   }
-  const uint32_t manager = LoadGuestU32(base, actor + 4);
-  if (!manager || LoadGuestU32(base, manager + 12) != 1 ||
-      LoadGuestU32(base, manager + 104) != actor) {
+  const auto identity = ironman::camera_control::ReadCameraPlayerIdentity(base, actor);
+  if (!identity) {
     lock_identity();
     return kNoIdentity;
   }
-  const uint32_t player_entity = LoadGuestU32(base, manager + 28);
   const uint64_t revision = ironman::camera_probe::PlayerIdentityRevision();
-  if (!replacement_check && a.bound && (a.actor != actor || a.manager != manager || a.entity != player_entity ||
+  if (!replacement_check && a.bound && (a.actor != actor || a.manager != identity->manager || a.entity != identity->entity ||
       a.revision != revision || (controller && a.controller != controller))) {
     lock_identity();
     return kIdentityChanged;
@@ -599,21 +599,22 @@ uint32_t IdentityCameraReason(const uint8_t* base, State& state, uint32_t entity
   // character configuration accessor (manager+16). Never guess from type alone.
   const uint32_t target = LoadGuestU32(base, controller + 644);
   const uint32_t secondary = LoadGuestU32(base, controller + 648);
-  if (!target || target != LoadGuestU32(base, manager + 16) || !secondary ||
+  if (!target || target != identity->holder || !secondary ||
       (!replacement_check && a.bound && (target != a.target || secondary != a.secondary))) return kTargetMismatch;
+  if (identity_out) *identity_out = *identity;
   return kGround;
 }
 
 uint32_t GroundAuthorityReason(const uint8_t* base, State& state, uint32_t entity,
                                uint32_t controller, bool replacement_check = false) {
-  const auto identity = IdentityCameraReason(base, state, entity, controller, replacement_check);
-  if (identity != kGround) return identity;
+  ironman::camera_control::CameraPlayerIdentity identity{};
+  const auto reason = IdentityCameraReason(base, state, entity, controller, replacement_check, &identity);
+  if (reason != kGround) return reason;
   const auto& a = state.authority;
   const uint32_t actor = ironman::camera_probe::PlayerActor();
-  const uint32_t manager = LoadGuestU32(base, actor + 4);
   const uint64_t now = ironman::camera_probe::NowMicroseconds();
   if (a.updating || !a.sink_ready || a.sink_epoch != a.epoch || a.sink_actor != actor ||
-      a.sink_manager != manager || a.sink_entity != LoadGuestU32(base, manager + 28) ||
+      a.sink_manager != identity.manager || a.sink_entity != identity.entity ||
       a.sink_holder != LoadGuestU32(base, controller + 644) ||
       a.sink_revision != ironman::camera_probe::PlayerIdentityRevision() ||
       now < a.sink_time || now - a.sink_time > 100000 ||

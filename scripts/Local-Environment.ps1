@@ -14,7 +14,32 @@ function Get-LocalPath([string]$Name, [string]$Override, [string]$Default) {
     [IO.Path]::GetFullPath($path, $workspace)
 }
 
-$guestSdkPin = 'ab174322e988a4f461b5adf0ae8ded366b7a1af9'
+# Upstream v0.13.0 plus the Iron Man fork's five ported units.
+$guestSdkPin = '7051949553c2437e0962ad9d88482cb3fec97740'
+
+# Every recursive submodule the pinned SDK must carry, at its exact commit.
+# v0.13.0 adds thirdparty/Vulkan-Headers and thirdparty/VulkanMemoryAllocator
+# to the fifteen pins the fork baseline carried.
+$guestSdkSubmodules = [ordered]@{
+    'thirdparty/FFmpeg'                 = '0604b464c7cb4ebc94940cf1f324a3b26b87717c'
+    'thirdparty/Vulkan-Headers'         = '9fbc2a782ee3f8a4db64e7d991e23da75e893f44'
+    'thirdparty/VulkanMemoryAllocator'  = '0f1a757da579831283413295cc7f3b47eb521c77'
+    'thirdparty/catch2'                 = '88abf9bf325c798c33f54f6b9220ef885b267f4f'
+    'thirdparty/cli11'                  = 'bfffd37e1f804ca4fae1caae106935791696b6a9'
+    'thirdparty/excrypt'                = '088094585aee1694cdeef9a9330d29d14aef9203'
+    'thirdparty/glslang'                = 'f4f1d8a352ca1908943aea2ad8c54b39b4879080'
+    'thirdparty/imgui'                  = '6d910d5487d11ca567b61c7824b0c78c569d62f0'
+    'thirdparty/inja'                   = '7d1b4600b68595085a949743331c2e5673f511ea'
+    'thirdparty/libmspack'              = '305907723a4e7ab2018e58040059ffb5e77db837'
+    'thirdparty/sdl3'                   = '147a8ee32dbf9ac02f3794964490687b6bbda1bc'
+    'thirdparty/simde'                  = '71fd833d9666141edcd1d3c109a80e228303d8d7'
+    'thirdparty/simde/test/munit'       = 'da8f73412998e4f1adf1100dc187533a51af77fd'
+    'thirdparty/spdlog'                 = '79524ddd08a4ec981b7fea76afd08ee05f83755d'
+    'thirdparty/tlsf'                   = 'deff9ab509341f264addbd3c8ada533678591905'
+    'thirdparty/tomlplusplus'           = '30172438cee64926dc41fdd9c11fb3ba5b2ba9de'
+    'thirdparty/tracy'                  = '05cceee0df3b8d7c6fa87e9638af311dbabc63cb'
+    'thirdparty/xxHash'                 = 'e626a72bc2321cd320e953a0ccf1584cad60f363'
+}
 
 function Assert-PinnedSdk([string]$Source) {
     $pin = $guestSdkPin
@@ -23,8 +48,30 @@ function Assert-PinnedSdk([string]$Source) {
         throw "Expected SDK commit $pin at '$Source'."
     }
     $dependencies = @(git -C $Source submodule status --recursive)
-    if ($LASTEXITCODE -or $dependencies.Count -ne 16 -or ($dependencies -match '^[-+U]')) {
-        throw 'Initialize and verify all 16 recursive SDK pins first.'
+    if ($LASTEXITCODE -or $dependencies.Count -ne $guestSdkSubmodules.Count -or ($dependencies -match '^[-+U]')) {
+        throw "Initialize and verify all $($guestSdkSubmodules.Count) recursive SDK pins first."
+    }
+    # Every recursive submodule must be present at its recorded commit, not
+    # merely present and in sync with an arbitrary tree.
+    $seen = @{}
+    foreach ($entry in $dependencies) {
+        if ($entry -notmatch '^\s(?<sha>[0-9a-f]{40}) (?<path>\S+) \(.+\)$') {
+            throw "Unreadable SDK submodule status: $entry"
+        }
+        $path = $Matches['path']
+        $sha = $Matches['sha']
+        if (!$guestSdkSubmodules.Contains($path)) {
+            throw "Unexpected SDK submodule: $path"
+        }
+        if ($guestSdkSubmodules[$path] -ne $sha) {
+            throw "SDK submodule $path is at $sha, expected $($guestSdkSubmodules[$path])."
+        }
+        $seen[$path] = $true
+    }
+    foreach ($path in $guestSdkSubmodules.Keys) {
+        if (!$seen.ContainsKey($path)) {
+            throw "Missing SDK submodule: $path"
+        }
     }
 }
 

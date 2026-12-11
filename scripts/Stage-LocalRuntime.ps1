@@ -5,23 +5,40 @@ param(
   [string]$ControllerMappings
 )
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/Local-Environment.ps1"
 $sdk=(Resolve-Path -LiteralPath $SdkSource).Path
-if ((git -C $sdk rev-parse HEAD) -ne 'ab174322e988a4f461b5adf0ae8ded366b7a1af9') {
-  throw 'Wrong SDK pin.'
-}
-$modules='rexapp rexapu-sdl3 rexapu rexbase rexfilesystem rexgpu rexhid-sdl3 rexhid-xinput rexhid rexkernel rexppc rexui-sdl3 rexui rexxam rexxbdm SDL3 rexgpu-xenos-d3d12 rexgpu-xenos-vulkan' -split ' '
+Assert-PinnedSdk $sdk
 $bin=Join-Path $sdk 'out/install/win-amd64/bin'
 $runtime=Join-Path $PSScriptRoot '../out/native-release/runtime'
 if (!(Test-Path -LiteralPath (Join-Path $runtime 'IronMan.exe') -PathType Leaf)) {
   throw 'Build the Iron Man executable first.'
 }
+# The inventory is derived from the pinned SDK install, not from a remembered
+# count. Two install payloads are deliberately not staged:
+$productModules=@{
+  # The product builds its own native Xenos bridge under this exact module
+  # name (CMake target ironman_xenos_bridge, OUTPUT_NAME rexgpu-xenos-null).
+  # Staging the SDK's null provider would replace the product's own bridge.
+  'rexgpu-xenos-null.dll' = 'the product provides its own native Xenos bridge under this module name'
+}
+$notRuntimeModules=@{
+  # Tracy's profiler client is loaded by an instrumented build only; the
+  # shipped runtime never loads it.
+  'TracyClient.dll' = 'the Tracy profiler client is not a runtime module of the product'
+}
+$modules=@(Get-ChildItem -LiteralPath $bin -Filter '*.dll' -File |
+  Where-Object { !$productModules.ContainsKey($_.Name) -and !$notRuntimeModules.ContainsKey($_.Name) } |
+  Sort-Object -Property Name | ForEach-Object { $_.Name })
+if (!$modules.Count) {
+  throw "No runtime modules found in the pinned SDK install at '$bin'."
+}
 foreach ($module in $modules) {
-  $source=Join-Path $bin "$module.dll"
+  $source=Join-Path $bin "$module"
   if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing SDK install module $module." }
 }
 foreach ($module in $modules) {
-  $source=Join-Path $bin "$module.dll"
-  $target=Join-Path $runtime "$module.dll"
+  $source=Join-Path $bin "$module"
+  $target=Join-Path $runtime "$module"
   $hash = (Get-FileHash -LiteralPath $source).Hash
   if ((Test-Path -LiteralPath $target -PathType Leaf) -and (Get-FileHash -LiteralPath $target).Hash -eq $hash) {
     continue
@@ -29,6 +46,24 @@ foreach ($module in $modules) {
   Copy-Item -LiteralPath $source -Destination $target -Force
   if ($hash -ne (Get-FileHash -LiteralPath $target).Hash) {
     throw "Payload hash mismatch: $module"
+  }
+}
+# Integrity: every SDK-named module in the runtime must be the staged one, so a
+# module left over from an older SDK cannot survive a pin move. The product's
+# own modules must not be the SDK's copies.
+foreach ($file in Get-ChildItem -LiteralPath $runtime -Filter '*.dll' -File) {
+  $source=Join-Path $bin $file.Name
+  if (!(Test-Path -LiteralPath $source -PathType Leaf)) { continue }
+  $sdkHash=(Get-FileHash -LiteralPath $source).Hash
+  $runtimeHash=(Get-FileHash -LiteralPath $file.FullName).Hash
+  if ($productModules.ContainsKey($file.Name)) {
+    if ($sdkHash -eq $runtimeHash) {
+      throw "Refusing to stage: $($file.Name) in the runtime is the SDK's copy ($($productModules[$file.Name]))."
+    }
+    continue
+  }
+  if ($sdkHash -ne $runtimeHash) {
+    throw "Stale runtime module: $($file.Name) does not match the pinned SDK install."
   }
 }
 if ($ControllerMappings) {

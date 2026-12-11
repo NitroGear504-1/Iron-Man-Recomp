@@ -25,7 +25,10 @@ $toolHash = (Get-FileHash -LiteralPath $tool).Hash
 if ($toolHash -ne (Get-FileHash -LiteralPath (Join-Path $pinnedInstall 'bin/rexglue.exe')).Hash) {
     throw 'The selected code generator does not match the pinned SDK install.'
 }
-$toolVersion = & $tool --version
+# The modernized SDK prints its licence notice under the version line, so the
+# revision is the first line only.
+$toolVersion = @(& $tool --version)
+$toolVersion = if ($toolVersion.Count) { $toolVersion[0] } else { '' }
 if ($LASTEXITCODE -or $toolVersion -notmatch "\.g$($guestSdkPin.Substring(0,8))$") {
     throw 'The installed code generator does not report the pinned SDK revision.'
 }

@@ -16,12 +16,12 @@ The project is a work in progress, aiming to develop a maintainable native rende
 
 <div align="center">
 
-[Overview](#overview) · [Project History](#project-history) · [Features](#features) · [Getting started](#getting-started) · [Known limitations](#known-limitations) · [Roadmap](#development-roadmap) · [Community](#community-and-support) · [Credits](#credits-and-contributing) · [Licensing](#licensing-and-disclaimer)
+[Overview](#overview) · [Project History](#project-history) · [Features](#features) · [Getting started](#getting-started) · [Known limitations](#known-limitations) · [Roadmap](#development-roadmap) · [Community](#community-and-support) · [Credits and contributing](#credits-and-contributing) · [Licensing](#licensing-and-disclaimer)
 
 </div>
 
 > [!IMPORTANT]
-> This is a development snapshot, not a finished PC port. No game files or precompiled executables are included. A lawfully obtained compatible copy of the game and the pinned SDK are required. See [Known limitations](#known-limitations) before building.
+> This is an early alpha source candidate, not a finished PC port. No game files or precompiled executables are included. A lawfully obtained compatible copy of the game and the pinned SDK are required. See [Known limitations](#known-limitations) before building.
 
 ## Overview
 
@@ -53,69 +53,18 @@ Development continues with a focus on rendering accuracy, gameplay compatibility
 | Area | Current status |
 | --- | --- |
 | **Native D3D12 renderer** | Implemented, experimental; draws, blending, presentation, resource management and texture conversion |
-| **PC controls** | PC input profile and native mouse camera implemented; physical acceptance of this snapshot deferred |
+| **PC controls** | Native keyboard and mouse verified on the accepted development build; controller support is conditional |
 | **Runtime integration** | Host scaffold, guest selectors, telemetry and staging implemented |
 | **Validation** | Automated input, guest selector and targeted renderer regression checks completed in the development workspace |
 | **Campaign compatibility** | Not fully validated |
 
-### Validation highlights
-
-| Input assertions | Live texture comparisons | Runtime modules | Selector rejection fixtures |
-| :---: | :---: | :---: | :---: |
-| **5,816 passed** | **339 / 339 passed** | **18 / 18 verified** | **12 / 12 passed** |
-
-These are recorded development-baseline results, not an independent build or gameplay test of this exported snapshot. Targeted renderer fixtures covered rectangle and point-sprite geometry, presentation, resolve, texture upload and shader constant packing. Some fixture tooling and frozen references remain local and are not distributed here. The live untile check compared 190.02 MiB across seven guest formats with zero mismatched rows; live primitive counters establish activity, not visual correctness. See [validation scope and limitations](docs/KNOWN-LIMITATIONS.md).
-
 ## Getting started
 
-### Requirements
-
-| Requirement | Notes |
-| --- | --- |
-| Windows x64 | The supported host platform. |
-| PowerShell 7 | The setup, generation, build and launch entry points are PowerShell scripts. |
-| Git | The SDK checkout is pinned by revision and pulls 16 recursive submodules. |
-| CMake 3.25 or newer, and Ninja | The native build graph. |
-| Python 3 | Required by the local generator. |
-| Visual Studio x64 C++ tools with Clang, and the Windows SDK | The native toolchain. |
-| Vulkan SDK with `glslc` and VMA | Shader compilation and memory allocation for the host renderer. |
-| ReXGlue SDK checkout | Obtained separately and pinned to the recorded revision; a local input, not part of this repository. |
-| A lawful copy of the supported game | Supplied by the user. The generator validates the supported `Default.xex` SHA-256 before generating guest source. |
-
-### Build and run
-
-The full preparation — the SDK checkout, the game tree and the configuration
-defaults — is documented in [docs/BUILD.md](docs/BUILD.md).
-
-```powershell
-# 1. Place the pinned SDK checkout at .local/sdk, then fetch its submodules.
-git clone https://github.com/NitroGear504-1/rexglue-sdk.git .local/sdk
-git -C .local/sdk checkout --detach ab174322e988a4f461b5adf0ae8ded366b7a1af9
-git -C .local/sdk submodule update --init --recursive
-
-# 2. Put your own extracted game tree in extracted_game/, then prepare,
-#    generate, build and check the input path.
-./scripts/Setup.ps1
-./scripts/Generate.ps1
-./scripts/Build.ps1
-./scripts/Test-PartialHoverInput.ps1
-
-# 3. Launch the recompiled title.
-./scripts/Launch.ps1 -ControlProfile PC
-```
-
-The launcher also requires the game's packages, movies and audio at runtime.
-The selector fixtures run without a game or the SDK:
-`./tests/guest_selectors.ps1`.
+Use the [Windows x64 setup guide](docs/BUILD.md) to validate your own extracted game, build from the pinned SDK and launch with the PC controls. No binaries or game files are provided. Preparation requires the exact SDK revision, not the latest SDK release.
 
 ## Known limitations
 
-- The D3D12 native RTV backend is experimental. The recorded live capture used the stage-5 pass-through colour pipeline; the full-game renderer and tone-transfer paths were not exercised in that capture.
-- Physical PC and Legacy control acceptance, Mark I → Mark II transition testing and full campaign compatibility are deferred for this snapshot.
-- Radar, interface composition, shadows, lighting, reflections, video and effects remain areas of development.
-- Combat and certain flight-view frame-rate drops remain open; matched performance comparison is deferred. There is no locked-60-FPS guarantee.
-
-For the complete validation boundaries and deferred work, see [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md).
+Escape → Mission 2 was verified on the accepted development build. Full campaign compatibility, Mission 2 radar, graphical accuracy and controller coverage are still limited. See [the compatibility notes](docs/KNOWN-LIMITATIONS.md) for the tested hardware, route and input limitations.
 
 ## Development Roadmap
 
@@ -123,7 +72,7 @@ Iron Man Recomp is under active development, with the following areas of improve
 
 | Development Area | Objectives | Status |
 |---|---|---|
-| SDK Modernization | Integrate upstream ReXGlue improvements while preserving project-specific functionality | In Progress |
+| SDK Modernization | Integrate upstream ReXGlue improvements while preserving project-specific functionality | Integrated |
 | Rendering Accuracy | Resolve graphical issues involving shadows, lighting, reflections, textures, and visual effects | Ongoing |
 | HUD and User Interface | Fix radar, briefing screens, text rendering, and interface composition issues | Planned |
 | Input and Controls | Revalidate and refine native keyboard and mouse controls, camera behavior, and controller support | Ongoing |

@@ -20,7 +20,10 @@ if(NOT EXISTS "${CMAKE_BINARY_DIR}/playable_hooks.cpp")
 endif()
 # Override a stale cached package location when selecting a different SDK.
 set(rexglue_DIR "${SDK}/out/install/win-amd64/lib/cmake/rexglue" CACHE PATH "Pinned ReXGlue package" FORCE)
-find_package(rexglue 0.11 REQUIRED CONFIG PATHS "${rexglue_DIR}" NO_DEFAULT_PATH)
+# The modernized SDK candidate reports 0.13.0.x; the requirement keeps the
+# project from configuring against an older package that predates the
+# upstream v0.13.0 interfaces and the Xenos wait contract.
+find_package(rexglue 0.13 REQUIRED CONFIG PATHS "${rexglue_DIR}" NO_DEFAULT_PATH)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/runtime")
 add_library(ironman_native_backend SHARED renderer/d3d12/native_d3d12.cpp)
 target_compile_definitions(ironman_native_backend PRIVATE IRONMAN_BACKEND_BUILD)
