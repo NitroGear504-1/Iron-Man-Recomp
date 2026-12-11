@@ -25,8 +25,8 @@ outside the build and player-data folders. Do not install into Program Files.
 
 ## First-time preparation
 
-1. Extract the private ALPHA-03B-R1 test archive. It expands into the
-   `IronManRecomp-v0.1.0-alpha.1-ALPHA-03B-R1-private-test` directory; use that
+1. Extract the private ALPHA-03B-R2 test archive. It expands into the
+   `IronManRecomp-v0.1.0-alpha.1-ALPHA-03B-R2-private-test` directory; use that
    directory as the source root. This is a maintainer test package, not a
    RecompLauncher release.
 2. Preparation uses the exact ReXGlue source checkout
@@ -73,7 +73,15 @@ outside the build and player-data folders. Do not install into Program Files.
    guest source and builds and stages the native runtime. It reports completion
    only after recording the staged runtime's hashes. The second command
    verifies that runtime and starts the PC profile without compiling or
-   requiring the SDK. To launch later, run only the second command.
+   requiring the SDK. To launch later, run only the second command. Normal
+   play lets the title open its own menu and use the selected profile's
+   campaign progress. Use the same data root for each launch.
+
+For testing a specific level, list the supported developer selectors with
+`./scripts/Launch.ps1 -ListDeveloperMissions`, then pass an identifier to
+`./scripts/Launch.ps1 -GameRoot $game -ControlProfile PC -DeveloperMission Escape -Wait`.
+This bypasses the title menu intentionally and uses a separate, disposable
+profile. Do not use it to validate campaign save restoration.
 
 WASD moves, the mouse controls the camera, Space maps to A, Escape maps to B,
 and F2 toggles mouse capture. See the controls printed at launch. Existing

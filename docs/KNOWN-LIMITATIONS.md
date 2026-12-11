@@ -10,6 +10,11 @@
 | INPUT-02 | A full physical left-trigger press can intermittently leave the suit in partial hover. Repeated presses may be needed. The existing right-stick deadzone asymmetry also remains. |
 | Graphics and performance | Mission 2 radar remains a known issue. Rendering accuracy is experimental; lighting, shadows, video and effects may differ. First-use shader compilation can stall, and no locked frame rate or active-gameplay performance parity is claimed. |
 
+The first ALPHA-03B-R1 play session also showed cutscene first-frame flickering
+and orange/yellow discoloration. The cause and whether this is a regression
+are unconfirmed. Mission 2 loading-screen corruption was also reported.
+These graphical issues were not addressed by the ALPHA-03B-R2 startup fix.
+
 The gameplay observations describe the accepted development build, not a
 fresh public install or RecompLauncher test. The alpha uses a manual local
 build; see the [setup guide](BUILD.md). No builds are currently supplied to

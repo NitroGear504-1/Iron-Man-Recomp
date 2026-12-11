@@ -78,7 +78,7 @@
     },
     {
       "path": "config/IronMan-native.json",
-      "sourceBlob": "231a02b41a1c4c32188553d289cba2ac425eada9",
+      "sourceBlob": "d15f88a184d6cf8470dec52844992067a13c7e01",
       "upstreamBlob": "231a02b41a1c4c32188553d289cba2ac425eada9",
       "class": "project addition"
     },
@@ -121,7 +121,7 @@
     },
     {
       "path": "docs/BUILD.md",
-      "sourceBlob": "816fe3c77c001fe8399cc3050c1d7f2b5de7b778",
+      "sourceBlob": "b0b88356d33f51070daab002c18d20d85876bfb7",
       "upstreamBlob": "ef97480bcc624f794f94131a258c52a5e26b36e4",
       "class": "project addition"
     },
@@ -132,7 +132,7 @@
     },
     {
       "path": "docs/KNOWN-LIMITATIONS.md",
-      "sourceBlob": "927799333b094ae3a3df24526b54dfd68fd47544",
+      "sourceBlob": "5e7d0d01b1df9595b05a07fe3f97f42b6f8df7df",
       "class": "public documentation and notices"
     },
     {
@@ -148,7 +148,7 @@
     },
     {
       "path": "docs/PROVENANCE.md",
-      "sourceBlob": "b56cae3171344be91f2214229e97c1a891076980",
+      "sourceBlob": "fdbc6309958b6368b33939ce7c770d99277aa937",
       "upstreamBlob": "94f875e2f3979357a2e5505dc31d038fb3916597",
       "class": "project addition"
     },
@@ -329,7 +329,7 @@
     },
     {
       "path": "scripts/Launch.ps1",
-      "sourceBlob": "d723f953066aa6f7daccddfdfd5ed4074ae1a754",
+      "sourceBlob": "8bed80c4dd5a0002d1ffc1a382b8d70affa456e9",
       "upstreamBlob": "16f0d09d21e9f35bc2878e89c2aeaa046d359568",
       "class": "project addition"
     },
@@ -552,6 +552,11 @@
       "class": "project addition"
     },
     {
+      "path": "tests/launch_startup.ps1",
+      "sourceBlob": "d08eb593c1143dcb0e221e34f8270f57c95c1773",
+      "class": "project addition"
+    },
+    {
       "path": "tests/partial_hover_input.cpp",
       "sourceBlob": "af9bacbc57da750f3ec8bd4e1dd0f50bb178bf93",
       "upstreamBlob": "5d6ccfdd28ac195b8ab0a5628744ba803da8d603",
@@ -609,13 +614,13 @@
     {
       "path": "docs/BUILD.md",
       "upstreamBlob": "ef97480bcc624f794f94131a258c52a5e26b36e4",
-      "publishedBlob": "816fe3c77c001fe8399cc3050c1d7f2b5de7b778",
+      "publishedBlob": "b0b88356d33f51070daab002c18d20d85876bfb7",
       "change": "Public attribution, notice, documentation or release workflow overlay"
     },
     {
       "path": "docs/PROVENANCE.md",
       "upstreamBlob": "94f875e2f3979357a2e5505dc31d038fb3916597",
-      "publishedBlob": "b56cae3171344be91f2214229e97c1a891076980",
+      "publishedBlob": "fdbc6309958b6368b33939ce7c770d99277aa937",
       "change": "Public attribution, notice, documentation or release workflow overlay"
     },
     {
@@ -741,7 +746,7 @@
     {
       "path": "scripts/Launch.ps1",
       "upstreamBlob": "16f0d09d21e9f35bc2878e89c2aeaa046d359568",
-      "publishedBlob": "d723f953066aa6f7daccddfdfd5ed4074ae1a754",
+      "publishedBlob": "8bed80c4dd5a0002d1ffc1a382b8d70affa456e9",
       "change": "Public attribution, notice, documentation or release workflow overlay"
     },
     {
@@ -1035,6 +1040,7 @@
     "proposedTag": "v0.1.0-alpha.1",
     "publicParent": "de26eb7950805b0af408493d3f1e0c0c02c34064",
     "payload": "Allowlisted project source, documentation, licence and text vector banner; no precompiled or generated payload.",
-    "preparation": "ALPHA-03B-R1: Windows x64 preparation via CMD or PowerShell; exact SDK and 18 recursive pins, reused from the managed data/sdk directory when present."
+    "preparation": "ALPHA-03B-R1: Windows x64 preparation via CMD or PowerShell; exact SDK and 18 recursive pins, reused from the managed data/sdk directory when present.",
+    "startup": "ALPHA-03B-R2: normal play uses the original title menu and persistent profile; direct mission boots are explicit developer choices."
   }
 }
