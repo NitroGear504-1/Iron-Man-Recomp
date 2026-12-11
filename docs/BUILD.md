@@ -25,7 +25,11 @@ outside the build and player-data folders. Do not install into Program Files.
 
 ## First-time preparation
 
-1. Obtain the exact ReXGlue source checkout
+1. Extract the private ALPHA-03 test archive. It expands into the
+   `IronManRecomp-v0.1.0-alpha.1-ALPHA-03-private-test` directory; use that
+   directory as the source root. This is a maintainer test package, not a
+   RecompLauncher release.
+2. Obtain the exact ReXGlue source checkout
    `7051949553c2437e0962ad9d88482cb3fec97740`
    (`0.13.0.6-dev.g70519495`) and initialize its 18 recursive submodules
    with `git submodule update --init --recursive` in that checkout.
@@ -41,7 +45,7 @@ outside the build and player-data folders. Do not install into Program Files.
    If checkout reports an unknown commit, stop: the pin is not reachable yet.
    An existing, clean checkout of that exact pin also works. The older public
    fork pin and vanilla upstream v0.13.0 are not substitutes.
-2. Select the directory containing your extracted `Default.xex` **and** all
+3. Select the directory containing your extracted `Default.xex` **and** all
    original packages, movies and audio. Do not pass an ISO, a single file, a
    DLC tree or a patched executable. It stays in place and is opened read-only.
    Only Title ID `534507F2`, Media ID `3A8D6F4B`, version `0.0.0.1`, with the
@@ -53,12 +57,20 @@ outside the build and player-data folders. Do not install into Program Files.
 
    The script also checks for nonempty startup packages. This does not certify
    every asset; use the complete extraction of your own supported disc.
-3. From the unpacked source folder in PowerShell 7, run:
+4. From the unpacked source folder in PowerShell 7, run either the portable
+   entry point or the equivalent PowerShell commands:
 
    ```powershell
    $game = Read-Host 'Path to your extracted game folder'
    .\scripts\Play.ps1 -Prepare -GameRoot $game
    .\scripts\Play.ps1 -GameRoot $game
+   ```
+
+   The launcher-compatible form is:
+
+   ```powershell
+   .\IronManRecomp.cmd --prepare --game "$game"
+   .\IronManRecomp.cmd --play --game "$game"
    ```
 
    With an external SDK, add `-SdkSource 'D:\ReXGlue SDK'` to the first command.
