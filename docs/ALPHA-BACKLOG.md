@@ -16,3 +16,13 @@ original captures unchanged and use separate captures for comparisons.
 
 Visual-flicker warning for playtests: if flashing or flickering images are a
 concern for you, skip the affected cutscene or avoid this alpha until it is fixed.
+
+## DEV-01 diagnostic follow-up
+
+**INPUT-DIAG-01 (unconfirmed, diagnostic only):** An Escape run with the
+synthetic pointer probe reached gameplay, injected 750 events and logged both
+title termination notifications, then exited with `0xC0000005`. The failure
+did not recur in the matched-duration run without the probe. The cause is
+unknown; this is not a confirmed normal-play regression. Preserve the original
+DEV-01 logs and captures under the ignored `.local/DEV-01/` evidence tree.
+RL-01 did not change input or renderer code.

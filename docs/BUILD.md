@@ -207,3 +207,10 @@ source-only allowlist check. No asset, generated guest source, binary,
 personal configuration or capture is part of the export. Private
 optimization sources remain excluded; they would need a separate rights
 review before any redistribution.
+
+## RecompLauncher preparation (RL-01)
+
+For the launcher entry point, persistent data layout, and the prebuilt SDK
+option for a local developer test, see [Launcher preparation](LAUNCHER.md).
+The development commands above remain supported and do not use the launcher
+profile or its prepared builds.
