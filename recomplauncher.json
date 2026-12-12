@@ -8,33 +8,69 @@
       "role": "game",
       "label": "Your complete extracted Iron Man (2008) Xbox 360 game folder",
       "help": "Choose the folder containing Default.xex, all original packages, movies and audio. The setup step validates the supported revision.",
-      "formats": [{ "type": "folder" }]
+      "formats": [
+        {
+          "type": "folder"
+        }
+      ]
     }
   ],
   "start": {
-    "program": ["IronManRecomp.cmd"],
-    "args": ["--play", "--game={input:game}", "--data={data}"]
+    "program": [
+      "IronManRecomp.cmd"
+    ],
+    "args": [
+      "--play",
+      "--data={data}"
+    ]
   },
   "prepare": {
-    "program": ["IronManRecomp.cmd"],
-    "args": ["--prepare", "--game={input:game}", "--data={data}"],
+    "program": [
+      "IronManRecomp.cmd"
+    ],
+    "args": [
+      "--prepare",
+      "--game={input:game}",
+      "--data={data}"
+    ],
     "label": "Generate and build the local runtime",
-    "done": ["{install}/.local/alpha-runtime.json"],
+    "done": [
+      "{data}/builds/prepared.json"
+    ],
     "keeps_copy": false
   },
   "config": [
     {
       "id": "main",
       "format": "toml",
-      "file": [{ "path": "{data}/user/IronMan.toml" }]
+      "file": [
+        {
+          "path": "{data}/user/IronMan.toml"
+        }
+      ]
     }
   ],
   "folders": {
-    "game": [{ "path": "{install}/out" }],
-    "logs": [{ "path": "{data}/logs" }]
+    "game": [
+      {
+        "path": "{data}/builds"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}/logs"
+      }
+    ]
   },
-  "saves": ["{data}/user"],
+  "saves": [
+    "{data}/user"
+  ],
   "system": {
-    "windows": { "version": "10", "graphics": { "d3d12": "12_0" } }
+    "windows": {
+      "version": "10",
+      "graphics": {
+        "d3d12": "12_0"
+      }
+    }
   }
 }

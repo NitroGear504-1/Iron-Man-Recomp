@@ -1,30 +1,29 @@
-# Third-party terms and licence scope
+# Third-party terms for the alpha.2 preparation package
 
-The eligible original project contributions in this repository are licensed
-under GPL-3.0-only, to the extent rights subsist, as recorded in the
-authorization record and applied per file through SPDX headers, sidecars and the
-repository licence mapping. The election is qualified: it covers the project's
-own contributions only, it does not override existing terms, and it grants no
-rights in original game executables, assets or generated game code, or in the
-SDK.
-
-This repository distributes project source code, documentation and project
-branding assets. It contains no proprietary game files, extracted assets,
-generated guest code, SDK payloads or precompiled executable binaries.
-Distribution of locally built executables requires separate consideration of
-applicable GPL obligations, third-party dependencies and proprietary game
-content. This project's licence grants no additional rights over third-party or
-proprietary material.
+See [the project notices](../THIRD-PARTY-NOTICES.md) and
+[LICENSE](../LICENSE) for the applicable source terms. These do not
+license the original game, generated guest code or third-party tools.
+The package ships no prebuilt SDK or guest-linked executable.
 
 - ReXGlue SDK runtime: BSD-3-Clause at the exact
-  fork pin `64cf64ec7db94f1c0aa8b42944bd7565a4756c26`,
-  with the same Xenia and BSD notices in its LICENSE as the previous pin. The fork is based on upstream v0.13.0 plus six project-specific commits. Obtain it separately; recursively use
-  the gitlinks at that pin. Preserve upstream notices and BSD non-endorsement.
+  [current pin 64cf64ec](https://github.com/NitroGear504-1/rexglue-sdk/tree/64cf64ec7db94f1c0aa8b42944bd7565a4756c26),
+  with Xenia notices in its LICENSE. The candidate is upstream v0.13.0 plus the
+  Iron Man fork's five ported units; the upstream LICENSE is byte-identical to
+  the previous pin's. Obtain it separately; recursively use the gitlinks at
+  that pin. Preserve upstream notices and BSD non-endorsement.
+- The pin adds two recursive dependencies to the fifteen the previous pin
+  carried: `thirdparty/Vulkan-Headers` (`9fbc2a78`), Apache-2.0, copyright
+  The Khronos Group Inc., and `thirdparty/VulkanMemoryAllocator`
+  (`0f1a757d`), MIT, copyright Advanced Micro Devices, Inc. Both are used by
+  the SDK's Vulkan backend. Retain their notices for any redistribution.
 - ReXGlue code generation uses the GNU PowerPC disassembler; the upstream
-  tool's GPL-2.0-or-later terms are distinct from the BSD runtime. Its local install includes `rexglue-COPYING.txt` and `rexglue-NOTICE.txt`. See the
+  tool's GPL terms are distinct from the BSD runtime. The candidate install
+  states this itself: the `rexglue` tool is distributed under GPL 2.0 or later
+  and ships `rexglue-COPYING.txt` and `rexglue-NOTICE.txt`, while the SDK
+  libraries and the runtime stay under the SDK license. The tool is a build
+  input only and is not redistributed here. See the
   [SDK dependency inventory](https://docs.rexglue.com/appendix/third-party/)
   and check the actual pinned sources before redistributing any tool.
-- New pinned dependencies are Vulkan-Headers (Apache-2.0) and VulkanMemoryAllocator (MIT); neither is bundled here.
 - The SDK includes LGPL libmspack and FFmpeg components and other dependencies
   under MIT, BSD, zlib, Boost and component-specific terms. Retain original
   notices; source availability and relinkability for any later binary
@@ -43,5 +42,5 @@ and DXBC translation files are emitted only in local build output. Preserve
 the pinned BSD-3-Clause and Xenia notices and applicable embedded DXBC/RSA
 notices; nothing here relicenses those files. No original game shader blobs
 or controller mapping database are tracked. Supply any controller mapping
-dataset independently under its applicable terms. The private replacement sources
-are not part of this repository and are not required by the standard build.
+dataset independently under its applicable terms. The replacement sources
+identified in PROVENANCE.md remain outside this export and are not required by the standard build.

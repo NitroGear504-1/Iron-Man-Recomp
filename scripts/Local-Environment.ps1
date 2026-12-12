@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 NitroGear504
 # Shared paths for the PowerShell entry points. Dot-source from scripts/.
+param([switch]$IgnoreLocalSettings)
 $workspace = Split-Path -Parent $PSScriptRoot
 $localSettingsPath = Join-Path $workspace '.local/development.psd1'
-$localSettings = if (Test-Path -LiteralPath $localSettingsPath) {
+$localSettings = if (!$IgnoreLocalSettings -and (Test-Path -LiteralPath $localSettingsPath)) {
     Import-PowerShellDataFile -LiteralPath $localSettingsPath
 } else { @{} }
 
@@ -14,7 +15,8 @@ function Get-LocalPath([string]$Name, [string]$Override, [string]$Default) {
     [IO.Path]::GetFullPath($path, $workspace)
 }
 
-# Upstream v0.13.0 plus the Iron Man fork's five ported units.
+# The modernized SDK candidate. Upstream v0.13.0 plus the Iron Man fork's five
+# ported units; see .local/SDK-01C/ for the commit mapping and the validation.
 $guestSdkPin = '64cf64ec7db94f1c0aa8b42944bd7565a4756c26'
 
 # Every recursive submodule the pinned SDK must carry, at its exact commit.

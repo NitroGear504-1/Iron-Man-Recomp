@@ -128,3 +128,8 @@ SPDX-License-Identifier = "GPL-3.0-only"
 path = "docs/KNOWN-LIMITATIONS.md"
 SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
 SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = ["RELEASE-NOTES.md", "docs/LAUNCHER.md", "config/extracted-game-files.json"]
+SPDX-FileCopyrightText = "Copyright (C) 2026 NitroGear504"
+SPDX-License-Identifier = "GPL-3.0-only"

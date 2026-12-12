@@ -2,14 +2,15 @@
 # (https://github.com/NitroGear504-1/rexglue-sdk), BSD-3-Clause.
 # See THIRD-PARTY-NOTICES.md for the applicable upstream notice,
 # the credited components and the modification description.
-param([Parameter(Mandatory)][string]$SdkSource, [string]$GameRoot)
+param([Parameter(Mandatory)][string]$SdkSource, [string]$GameRoot, [string]$WorkRoot)
 $ErrorActionPreference='Stop'
-. "$PSScriptRoot/Local-Environment.ps1"
+. "$PSScriptRoot/Local-Environment.ps1" -IgnoreLocalSettings:([bool]$WorkRoot)
 $taskRoot=$workspace
+if (!$WorkRoot) { $WorkRoot = $workspace }
 $SdkSource = (Resolve-Path -LiteralPath $SdkSource).Path
 Assert-PinnedSdk $SdkSource
 $GameRoot = Get-LocalPath GameRoot $GameRoot 'extracted_game'
-$guestOutput = Join-Path $taskRoot 'generated/default'
+$guestOutput = Join-Path $WorkRoot 'generated/default'
 Assert-GuestOutputIdentity $guestOutput $GameRoot $SdkSource
 . "$PSScriptRoot/Guest-Selectors.ps1"
 # Unit numbering is a codegen partitioning detail, not an ABI. Discover
@@ -31,7 +32,7 @@ function Read-GeneratedUnit([string]$symbol) {
 $taskLoader = Convert-GuestLoader (Read-GeneratedUnit sub_8210AF40)
 $taskStrings = Convert-GuestStrings (Read-GeneratedUnit sub_8210A2F8)
 $taskGpuWait = Convert-GuestGpuWait (Read-GeneratedUnit sub_823206D8)
-$taskBuild=Join-Path $taskRoot 'out/native-release'
+$taskBuild=Join-Path $WorkRoot 'out/native-release'
 New-Item -ItemType Directory -Force $taskBuild | Out-Null
 $taskGeneratedBefore=@{}
 foreach($taskFile in Get-ChildItem -LiteralPath $taskBuild -Filter '*.cpp' -File){

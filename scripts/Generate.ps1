@@ -3,10 +3,13 @@
 param(
     [string]$GameRoot,
     [string]$SdkInstall,
-    [string]$SdkSource
+    [string]$SdkSource,
+    [string]$WorkRoot
 )
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot/Local-Environment.ps1"
+. "$PSScriptRoot/Local-Environment.ps1" -IgnoreLocalSettings:([bool]$WorkRoot)
+$managed = [bool]$WorkRoot
+if (!$WorkRoot) { $WorkRoot = $workspace }
 $GameRoot = Get-LocalPath GameRoot $GameRoot 'extracted_game'
 $gameHash = Get-SupportedGuestHash $GameRoot
 $SdkSource = Get-LocalPath SdkSource $SdkSource '.local/sdk'
@@ -25,6 +28,16 @@ $toolHash = (Get-FileHash -LiteralPath $tool).Hash
 if ($toolHash -ne (Get-FileHash -LiteralPath (Join-Path $pinnedInstall 'bin/rexglue.exe')).Hash) {
     throw 'The selected code generator does not match the pinned SDK install.'
 }
+if ($managed) {
+    # The generator writes beside its executable. Run a disposable copy so
+    # installed SDK files and logs are never touched by title generation.
+    $codegen = Join-Path $WorkRoot '.local/codegen'
+    [void][IO.Directory]::CreateDirectory($codegen)
+    Get-ChildItem -LiteralPath (Split-Path -Parent $tool) -File | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $codegen
+    }
+    $tool = Join-Path $codegen 'rexglue.exe'
+}
 # The modernized SDK prints its licence notice under the version line, so the
 # revision is the first line only.
 $toolVersion = @(& $tool --version)
@@ -32,15 +45,16 @@ $toolVersion = if ($toolVersion.Count) { $toolVersion[0] } else { '' }
 if ($LASTEXITCODE -or $toolVersion -notmatch "\.g$($guestSdkPin.Substring(0,8))$") {
     throw 'The installed code generator does not report the pinned SDK revision.'
 }
-$manifest = Join-Path $workspace '.local/IronMan_manifest.toml'
-$output = Join-Path $workspace 'generated/default'
+$manifest = Join-Path $WorkRoot '.local/IronMan_manifest.toml'
+$output = Join-Path $WorkRoot 'generated/default'
 if (Test-Path -LiteralPath $output) { throw 'Move generated/default aside before regenerating to avoid stale guest units.' }
 $root = (Resolve-Path -LiteralPath $GameRoot).Path.Replace('\','/')
 if ($root -match '["\r\n]') { throw 'Unsupported game path characters.' }
 $templatePath = Join-Path $workspace 'config/IronMan_manifest.toml'
 $templateHash = (Get-FileHash -LiteralPath $templatePath).Hash
 $template = Get-Content -LiteralPath $templatePath -Raw
-$template = $template.Replace('../extracted_game', $root).Replace('["src"]', '["../src"]').Replace('"generated/default"', '"../generated/default"')
+$hookSources = if ($WorkRoot -eq $workspace) { '../src' } else { "$($workspace.Replace('\','/'))/src" }
+$template = $template.Replace('../extracted_game', $root).Replace('["src"]', ('["' + $hookSources + '"]')).Replace('"generated/default"', '"../generated/default"')
 New-Item -ItemType Directory -Path (Split-Path -Parent $manifest) -Force | Out-Null
 Set-Content -LiteralPath $manifest -Value $template -Encoding utf8
 & $tool codegen $manifest

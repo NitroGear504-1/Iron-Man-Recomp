@@ -1,22 +1,36 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 NitroGear504
 
-function Get-PreparationPath([string]$Path, [int]$LinkDepth = 0) {
-    if ($LinkDepth -ge 40) { throw "Too many linked directories in '$Path'." }
+# SUBST paths can alias another local drive without a filesystem reparse point.
+$preparationSubstDrives = @(& "$env:SystemRoot/System32/subst.exe" | ForEach-Object { $_.Substring(0,2) })
+
+function Get-PreparationPath([string]$Path, [switch]$File) {
+    # Reject traversal before normalization; reject Win32 device paths, ADS,
+    # drive-relative paths, short-name aliases and ambiguous trailing dots/spaces.
+    if (!$Path -or $Path -match '[\x00-\x1f"*?<>|;~]' -or
+        $Path -match '(?:^|[\\/])(?:\.{1,2}|[^\\/]*[. ])(?:[\\/]|$)' -or
+        $Path -match '(?:^|[\\/])(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|[\\/]|$)') {
+        throw "Unsupported path: '$Path'."
+    }
+    if ($Path -notmatch '^[A-Za-z]:[\\/]' -or $Path.Substring(2).Contains(':')) {
+        throw "Use an absolute local drive path: '$Path'."
+    }
     $full = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path))
     $root = [IO.Path]::GetPathRoot($full)
-    $resolved = $root
+    if ($full -eq $root) { throw "Choose a directory below the drive root: '$Path'." }
+    $current = $root
+    $drive = Get-PSDrive -Name $root.Substring(0,1) -PSProvider FileSystem -ErrorAction Stop
+    if ($drive.Root -ne $root -or $drive.DisplayRoot -or $root.Substring(0,2) -in $preparationSubstDrives) { throw "Use a local filesystem drive: '$Path'." }
     foreach ($part in ($full.Substring($root.Length) -split '\\')) {
-        if (!$part) { continue }
-        $resolved = Join-Path $resolved $part
-        $item = Get-Item -LiteralPath $resolved -Force -ErrorAction Ignore
-        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            $target = $item.ResolveLinkTarget($false)
-            if (!$target) { throw "Cannot resolve linked directory '$resolved'." }
-            $resolved = Get-PreparationPath $target.FullName ($LinkDepth + 1)
+        $current = Join-Path $current $part
+        try { $attributes = [IO.File]::GetAttributes($current) }
+        catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { continue }
+        if ($attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Redirected path is not allowed: '$current'." }
+        if (!($attributes -band [IO.FileAttributes]::Directory) -and (!$File -or $current -ne $full)) {
+            throw "Expected a directory: '$current'."
         }
     }
-    $resolved
+    $full
 }
 
 function Test-PreparationOverlap([string]$First, [string]$Second) {
@@ -27,58 +41,33 @@ function Test-PreparationOverlap([string]$First, [string]$Second) {
 }
 
 function Assert-PreparationLayout([string]$Install, [string]$Game, [string]$Data, [string]$Sdk) {
-    $Install = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Install))
-    $Game = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Game))
-    $Data = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Data))
-    if ($Sdk) { $Sdk = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Sdk)) }
+    if ((Test-PreparationOverlap $Install $Data) -and $Data -ne (Join-Path $Install 'recompdata')) {
+        throw 'Use the exact install/recompdata directory or a separate player data directory.'
+    }
+    if ($Game -and ((Test-PreparationOverlap $Game $Data) -or (Test-PreparationOverlap $Game $Install))) {
+        throw 'Keep the original extraction separate from the installation and player data.'
+    }
+    if ($Sdk -and ((Test-PreparationOverlap $Sdk $Data) -or
+        ($Game -and (Test-PreparationOverlap $Sdk $Game)) -or
+        ((Test-PreparationOverlap $Sdk $Install) -and $Sdk -ne (Join-Path $Install '.local/sdk')))) {
+        throw 'Use a separate read-only SDK checkout or the development installation .local/sdk.'
+    }
+}
 
-    # Check both the named locations and their targets so a junction cannot
-    # hide an overlap or turn the managed SDK exception into a different path.
-    foreach ($resolveLinks in $false, $true) {
-        $installPath = $Install
-        $gamePath = $Game
-        $dataPath = $Data
-        $sdkPath = $Sdk
-        $installDirs = @('.local', 'generated', 'out' | ForEach-Object { Join-Path $Install $_ })
-        $dataDirs = @('user', 'cache', 'logs' | ForEach-Object { Join-Path $Data $_ })
-        if ($resolveLinks) {
-            $installPath = Get-PreparationPath $Install
-            $gamePath = Get-PreparationPath $Game
-            $dataPath = Get-PreparationPath $Data
-            if ($Sdk) { $sdkPath = Get-PreparationPath $Sdk }
-            $installDirs = @($installDirs | ForEach-Object { Get-PreparationPath $_ })
-            $dataDirs = @($dataDirs | ForEach-Object { Get-PreparationPath $_ })
-        }
-        if (Test-PreparationOverlap $installPath $dataPath) {
-            throw 'Choose a player data directory separate from the installation.'
-        }
-        foreach ($directory in @($installPath, $dataPath) + $installDirs + $dataDirs) {
-            if (Test-PreparationOverlap $gamePath $directory) {
-                throw 'Keep the game extraction separate from the installation and player data.'
+function Get-PreparationFiles([string]$Directory, [string[]]$Skip = @(), [switch]$RejectHardLinks) {
+    $pending = [Collections.Generic.Stack[string]]::new()
+    $pending.Push($Directory)
+    while ($pending.Count) {
+        foreach ($item in Get-ChildItem -LiteralPath $pending.Pop() -Force) {
+            $relative = [IO.Path]::GetRelativePath($Directory, $item.FullName).Replace('\','/')
+            if ($relative -in $Skip) { continue }
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Redirected item is not allowed: '$($item.FullName)'."
             }
-        }
-        foreach ($directory in $installDirs) {
-            if (Test-PreparationOverlap $dataPath $directory) {
-                throw 'Keep installation output separate from player data.'
+            if ($RejectHardLinks -and $item.LinkType -eq 'HardLink') {
+                throw "Hard-linked player data is not allowed: '$($item.FullName)'."
             }
-        }
-        if (!$Sdk) { continue }
-
-        $sdkInData = $sdkPath -eq (Join-Path $dataPath 'sdk')
-        $sdkInInstall = $sdkPath -eq (Join-Path $installPath '.local/sdk')
-        if ((Test-PreparationOverlap $sdkPath $gamePath) -or
-            (!$sdkInData -and (Test-PreparationOverlap $sdkPath $dataPath)) -or
-            (!$sdkInInstall -and (Test-PreparationOverlap $sdkPath $installPath))) {
-            throw 'Use a separate SDK checkout, the player data sdk folder, or the installation .local/sdk folder.'
-        }
-        # These are never SDK destinations, even when redirected by a junction.
-        foreach ($directory in $dataDirs + $installDirs[1..2]) {
-            if (Test-PreparationOverlap $sdkPath $directory) {
-                throw 'Keep the SDK separate from saves, settings, caches, logs and installation output.'
-            }
-        }
-        if (!$sdkInInstall -and (Test-PreparationOverlap $sdkPath $installDirs[0])) {
-            throw 'Keep the SDK separate from installation state.'
+            if ($item.PSIsContainer) { $pending.Push($item.FullName) } else { $item }
         }
     }
 }

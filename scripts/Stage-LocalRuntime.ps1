@@ -2,14 +2,16 @@
 # Copyright (C) 2026 NitroGear504
 param(
   [Parameter(Mandatory)][string]$SdkSource,
-  [string]$ControllerMappings
+  [string]$ControllerMappings,
+  [string]$WorkRoot
 )
 $ErrorActionPreference='Stop'
-. "$PSScriptRoot/Local-Environment.ps1"
+. "$PSScriptRoot/Local-Environment.ps1" -IgnoreLocalSettings:([bool]$WorkRoot)
 $sdk=(Resolve-Path -LiteralPath $SdkSource).Path
 Assert-PinnedSdk $sdk
 $bin=Join-Path $sdk 'out/install/win-amd64/bin'
-$runtime=Join-Path $PSScriptRoot '../out/native-release/runtime'
+if (!$WorkRoot) { $WorkRoot = $workspace }
+$runtime=Join-Path $WorkRoot 'out/native-release/runtime'
 if (!(Test-Path -LiteralPath (Join-Path $runtime 'IronMan.exe') -PathType Leaf)) {
   throw 'Build the Iron Man executable first.'
 }

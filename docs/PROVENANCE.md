@@ -129,3 +129,15 @@ with its published blob identity and its provenance class, and records the
 milestone state this snapshot was taken at. The internal engineering records
 behind that state are not part of the published tree;
 [docs/KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md) is the public summary.
+
+## Alpha.2 distribution preparation
+
+This candidate carries the unchanged public host renderer and control
+sources with the accepted transactional launcher preparation port. The
+new extraction inventory contains file names and sizes for validating
+a player's own input, not content. It is not an ownership claim over
+the title or its metadata. The runtime and generated wrappers are built
+on the player's machine. The archive excludes vendor tools, proprietary
+content, test receipts and captures, private source history, and all
+locally built payloads. Existing file notices and the mixed-provenance
+licence treatment remain in place.

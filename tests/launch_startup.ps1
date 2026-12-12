@@ -12,6 +12,7 @@ try {
     $runtime = New-Item -ItemType Directory -Path (Join-Path $root 'out/native-release/runtime') -Force
     $user = Join-Path $root 'player/user'
     $logs = Join-Path $root 'player/logs'
+    New-Item -ItemType Directory -Path $user, $logs -Force | Out-Null
     New-Item -ItemType File -Path (Join-Path $runtime.FullName 'IronMan.exe') | Out-Null
     foreach ($name in 'Default.xex', 'CoreGameCode.pkg', 'DVD_FirstFlight.pkg', 'CIS_FirstFlight.pkg') {
         New-Item -ItemType File -Path (Join-Path $game.FullName $name) | Out-Null

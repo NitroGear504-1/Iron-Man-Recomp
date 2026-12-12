@@ -23,6 +23,14 @@ The project is a work in progress, aiming to develop a maintainable native rende
 > [!IMPORTANT]
 > This is an early alpha source candidate, not a finished PC port. No game files or precompiled executables are included. A lawfully obtained compatible copy of the game and the pinned SDK are required. See [Known limitations](#known-limitations) before building.
 
+## Experimental alpha.2
+
+The Windows x64 ZIP prepares the game locally, using your complete
+supported Xbox 360 extraction and a separately installed development
+toolchain. Read the [release notes](RELEASE-NOTES.md), including the
+visual-flicker warning, and [setup instructions](docs/BUILD.md).
+RecompLauncher local-build validation does not imply a public listing.
+
 ## Overview
 
 Iron Man Recomp combines a recompilation-based runtime with a custom D3D12 host renderer, native mouse camera support and local build tooling. The project began as a maintainer-directed, AI-assisted development effort and evolved through renderer, input and guest-integration work.

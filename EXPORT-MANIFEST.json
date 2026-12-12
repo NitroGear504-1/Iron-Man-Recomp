@@ -1,13 +1,12 @@
 {
   "schema": "ironman-export-manifest/2",
-  "sourceSnapshot": "0ae44ba53fda1e5be0153fc5895bb7dc633133b5",
-  "sourceSnapshotNote": "Accepted development source used for ALPHA-01. The candidate is an incremental update of the public branch; it does not bring over development history.",
-  "sourceBlobSemantics": "sourceBlob is the published blob identity verified by scripts/Test-SourceCandidate.ps1. upstreamBlob, when present, is the same path in the accepted development source. The export manifest itself is the only unhashed file in this inventory because it cannot include its own Git blob ID.",
+  "sourceSnapshot": "a2546fc10cf54e92a2e84cc3613e42dd1b9131ee",
+  "sourceSnapshotNote": "Public Alpha 1 parent; only its public ancestry is retained. The proposed Alpha 2 source tree is inventoried below.",
+  "sourceBlobSemantics": "Git blob identity of the inspected archive member; EXPORT-MANIFEST.json is the only self-reference exception.",
   "files": [
     {
       "path": ".gitattributes",
       "sourceBlob": "6313b56c57848efce05faa7aa7e901ccfc2886ea",
-      "upstreamBlob": "6313b56c57848efce05faa7aa7e901ccfc2886ea",
       "class": "project addition"
     },
     {
@@ -18,7 +17,6 @@
     {
       "path": ".gitignore",
       "sourceBlob": "614293e358d41f8363861b59e57073742a34610a",
-      "upstreamBlob": "614293e358d41f8363861b59e57073742a34610a",
       "class": "project addition"
     },
     {
@@ -28,14 +26,12 @@
     },
     {
       "path": "CMakeLists.txt",
-      "sourceBlob": "785b679bccbd63f98fb07a88c45990e445bbd774",
-      "upstreamBlob": "7c91344dfc179f982804ff87cfff928af96b2326",
+      "sourceBlob": "609248ddf3376c0b4190a73ddd8aa47518f17f5e",
       "class": "project addition"
     },
     {
       "path": "CMakePresets.json",
       "sourceBlob": "f82a2200ff2e60b2d159cde1b7fc9889d5bc36e5",
-      "upstreamBlob": "f82a2200ff2e60b2d159cde1b7fc9889d5bc36e5",
       "class": "project addition"
     },
     {
@@ -46,7 +42,6 @@
     {
       "path": "config/developer-missions.psd1",
       "sourceBlob": "465779ff8f5af7bbef07db25349ae4ddbcab9d7f",
-      "upstreamBlob": "465779ff8f5af7bbef07db25349ae4ddbcab9d7f",
       "class": "snapshot: host implementation or configuration"
     },
     {
@@ -55,9 +50,13 @@
       "class": "public licence or attribution"
     },
     {
+      "path": "config/extracted-game-files.json",
+      "sourceBlob": "72a4226495b2550fbba7d610e4ca4cc1d093363a",
+      "class": "Compatibility inventory: file names and byte counts only"
+    },
+    {
       "path": "config/hook_catalog.json",
       "sourceBlob": "b5d25512c19ec9f7cdadc59e86caa259e71acbb1",
-      "upstreamBlob": "b5d25512c19ec9f7cdadc59e86caa259e71acbb1",
       "class": "project addition"
     },
     {
@@ -68,7 +67,6 @@
     {
       "path": "config/IronMan_manifest.toml",
       "sourceBlob": "71fff4f0b8a4bc3f4a4720c77053f505836992e3",
-      "upstreamBlob": "af7496ff2cae857488f099f191bf9b2ccf40cc76",
       "class": "snapshot: local codegen metadata (mixed provenance)"
     },
     {
@@ -79,7 +77,6 @@
     {
       "path": "config/IronMan-native.json",
       "sourceBlob": "d15f88a184d6cf8470dec52844992067a13c7e01",
-      "upstreamBlob": "231a02b41a1c4c32188553d289cba2ac425eada9",
       "class": "project addition"
     },
     {
@@ -90,7 +87,6 @@
     {
       "path": "config/keyboard-mouse-profile.psd1",
       "sourceBlob": "addb941d917b2e6a5bf7f861afc0580ee382439f",
-      "upstreamBlob": "addb941d917b2e6a5bf7f861afc0580ee382439f",
       "class": "snapshot: build / input contract"
     },
     {
@@ -101,7 +97,6 @@
     {
       "path": "config/native-pc-profile.psd1",
       "sourceBlob": "7c2085ef9ffd6229e2f4b7e11a6d688c69e9a263",
-      "upstreamBlob": "7c2085ef9ffd6229e2f4b7e11a6d688c69e9a263",
       "class": "snapshot: build / input contract"
     },
     {
@@ -121,8 +116,7 @@
     },
     {
       "path": "docs/BUILD.md",
-      "sourceBlob": "e7810925adf77c2a23750f9cb79bdcdf94dc976b",
-      "upstreamBlob": "ef97480bcc624f794f94131a258c52a5e26b36e4",
+      "sourceBlob": "c5e805417901a5e11a968f1d1e729a48fa929c34",
       "class": "project addition"
     },
     {
@@ -132,13 +126,17 @@
     },
     {
       "path": "docs/KNOWN-LIMITATIONS.md",
-      "sourceBlob": "80f78698537400630113acb9a17d2467d3fc663f",
+      "sourceBlob": "c539b89e5566e4a35c47c834eac31663b91bb7bb",
       "class": "public documentation and notices"
+    },
+    {
+      "path": "docs/LAUNCHER.md",
+      "sourceBlob": "fee527b36316d3feabeab9347bf8bc463e5d5963",
+      "class": "Documentation, licence, or public release metadata"
     },
     {
       "path": "docs/PERFORMANCE.md",
       "sourceBlob": "552277eb431eae3f5aab3a1f5f072f0e78c9424a",
-      "upstreamBlob": "552277eb431eae3f5aab3a1f5f072f0e78c9424a",
       "class": "project addition"
     },
     {
@@ -148,8 +146,7 @@
     },
     {
       "path": "docs/PROVENANCE.md",
-      "sourceBlob": "fdbc6309958b6368b33939ce7c770d99277aa937",
-      "upstreamBlob": "94f875e2f3979357a2e5505dc31d038fb3916597",
+      "sourceBlob": "fa00251e653ecd8f00c77ba87a3129cf21cb4e4e",
       "class": "project addition"
     },
     {
@@ -159,8 +156,7 @@
     },
     {
       "path": "docs/THIRD-PARTY.md",
-      "sourceBlob": "fa48df83321db55dff7e4ad65efced699a08eef6",
-      "upstreamBlob": "7d4e49fce0f3bf1693be01dbbc44d100e0ce5658",
+      "sourceBlob": "b52ba83245008f799f7f850d127ded5b603a7832",
       "class": "project addition"
     },
     {
@@ -172,6 +168,16 @@
       "path": "EXPORT-MANIFEST.json.license",
       "sourceBlob": "543872c0b9106f9e337449c06b806a646234a9a1",
       "class": "public licence or attribution"
+    },
+    {
+      "path": "IronManRecomp.cmd",
+      "sourceBlob": "776a25346c241afcf1c8529e058833b87ee8fe08",
+      "class": "Documentation, licence, or public release metadata"
+    },
+    {
+      "path": "IronManRecomp.cmd.license",
+      "sourceBlob": "543872c0b9106f9e337449c06b806a646234a9a1",
+      "class": "Documentation, licence, or public release metadata"
     },
     {
       "path": "LICENSE",
@@ -190,8 +196,7 @@
     },
     {
       "path": "README.md",
-      "sourceBlob": "569b2c6a0fe5287a9b51d7328ad4ad388af1d685",
-      "upstreamBlob": "c70479a8e1a376c01c9cdd01b0da4c50acfe6cec",
+      "sourceBlob": "ee067a27654490610b350bbab2a3f503641996b7",
       "class": "project addition"
     },
     {
@@ -200,27 +205,38 @@
       "class": "public licence or attribution"
     },
     {
+      "path": "recomplauncher.json",
+      "sourceBlob": "12c6e9f2b4a2a310a30f037b507766230d672ff6",
+      "class": "Documentation, licence, or public release metadata"
+    },
+    {
+      "path": "recomplauncher.json.license",
+      "sourceBlob": "543872c0b9106f9e337449c06b806a646234a9a1",
+      "class": "Documentation, licence, or public release metadata"
+    },
+    {
+      "path": "RELEASE-NOTES.md",
+      "sourceBlob": "37a9b503c6f184ea2fab64700d66309b223ea390",
+      "class": "Documentation, licence, or public release metadata"
+    },
+    {
       "path": "renderer/capture_contract.cpp",
       "sourceBlob": "02702356c33c183f08ec3a05ddc7a40633aeaff4",
-      "upstreamBlob": "7bbb286119f12c5c0434800900c6d5b83781909d",
       "class": "snapshot: host integration / source"
     },
     {
       "path": "renderer/d3d12/bridge.h",
       "sourceBlob": "46ef7f3bd85e5d137987362337804b5a3b82445a",
-      "upstreamBlob": "f2ac9cc0e2912881e56b3d87ee4a6c4612ea0c39",
       "class": "project addition"
     },
     {
       "path": "renderer/d3d12/gpu_draw.h",
       "sourceBlob": "6075ef8ce857884ff56c248ea808f59042a7ac4c",
-      "upstreamBlob": "aedf9c8b7a4bf832c4d0444d4d9d6193f468d1df",
       "class": "project addition"
     },
     {
       "path": "renderer/d3d12/gpu_texture_upload.h",
       "sourceBlob": "f4cbeea90642deff6df5369a15ff8ac5d3b21550",
-      "upstreamBlob": "d24f73ac9a7891b6d0b93a6755bcb879622d2dd1",
       "class": "project addition (mixed provenance)"
     },
     {
@@ -231,7 +247,6 @@
     {
       "path": "renderer/d3d12/guest_driver.cpp",
       "sourceBlob": "06b3a2fd8416fbee5d7e8908cfb32d97e0e7a607",
-      "upstreamBlob": "4df9f4c2971c7d2e7c71dd0935513ba7605eb05e",
       "class": "project addition (mixed provenance)"
     },
     {
@@ -242,117 +257,111 @@
     {
       "path": "renderer/d3d12/native_d3d12.cpp",
       "sourceBlob": "40155bf0e35a35cd006f2c0039df0d44b3fda040",
-      "upstreamBlob": "fa3d7d34e0dbb8c61042b63cf69375a84207f13b",
       "class": "project addition"
     },
     {
       "path": "renderer/d3d12/pipeline_cache.h",
       "sourceBlob": "5817c42820ed2242d0470c3ccf50f09488446ce9",
-      "upstreamBlob": "7302fc8cebce3ebfa30adb84193c72e17e02e724",
       "class": "snapshot: host implementation or configuration"
     },
     {
       "path": "renderer/d3d12/pipeline_contract.h",
       "sourceBlob": "cef7231f9059751258bbc70d171f6cd80a3be72e",
-      "upstreamBlob": "2bbde9f8b74b4ec82f8ce7dad4b1dee462128d88",
       "class": "project addition"
     },
     {
       "path": "renderer/d3d12/pso_workers.h",
       "sourceBlob": "e22919314794d58b469aa1f1efc16e72a4972e97",
-      "upstreamBlob": "a83dc42c6d7516a5f30b584163e467169b59c887",
       "class": "snapshot: host implementation or configuration"
     },
     {
       "path": "renderer/d3d12/shader_constants.h",
       "sourceBlob": "fd5ffb28efa4de155df228de0e0f295354dd9253",
-      "upstreamBlob": "00ad378e584b3c2e2465a522af97cd10d9c2a3bd",
       "class": "project addition"
     },
     {
       "path": "renderer/d3d12/texture_heaps.h",
       "sourceBlob": "6abb625b2bdafc061b6f6fb65730baa3e1a0c722",
-      "upstreamBlob": "acfb0fada904535583412af0bde6ae1466745fe9",
       "class": "snapshot: host implementation or configuration"
     },
     {
       "path": "renderer/d3d12/video_memory.h",
       "sourceBlob": "f6b9944f871c906ad22035296d4d7f5b4e08031f",
-      "upstreamBlob": "e187b3f9f35c8c369f695748dbc36b7b2260c2d3",
       "class": "snapshot: host implementation or configuration"
     },
     {
       "path": "renderer/include/ironman_renderer/capture_contract.h",
       "sourceBlob": "751894459eb28f934c8891153a05785baa28a738",
-      "upstreamBlob": "f216f8ee7a6fc90837cc2241db6529154917ccfd",
       "class": "snapshot: build / input contract"
     },
     {
       "path": "REUSE.toml",
-      "sourceBlob": "677b88122d2da01a8d021faeeb35ec439c86b591",
+      "sourceBlob": "37994e8cc06e11d440de4346689e040ce66f590e",
       "class": "public licence or attribution"
     },
     {
       "path": "scripts/Build.ps1",
-      "sourceBlob": "369d3cac1580c5755d18ea481887f7e6104f1960",
-      "upstreamBlob": "79077b4e4fd6840e9a061db040c7a52b78c8a414",
+      "sourceBlob": "2f64296d9bcb7b98de5d9ab374c39551e87b06b7",
       "class": "project addition"
     },
     {
       "path": "scripts/Compare-FrameWindows.ps1",
       "sourceBlob": "47de7defeb028ee821fd3cb4e559eb4dcb4a6f18",
-      "upstreamBlob": "70029b8f75b029e87eb3b30c6c3114e209d4b8ae",
       "class": "project addition"
     },
     {
       "path": "scripts/Enter-Environment.ps1",
-      "sourceBlob": "b7f97efa52b30a2a0a691592b6654c9723dcb946",
-      "upstreamBlob": "49a7e403d9e3a8b29bf7f54793f6da0216c28c63",
+      "sourceBlob": "677d1d38507a65524d1e10efbb3124314fb36988",
       "class": "project addition"
     },
     {
       "path": "scripts/Generate.ps1",
-      "sourceBlob": "0ef19a4eb5fd3b7d427bdb471c046af063d5b957",
-      "upstreamBlob": "0ee59f7a3e6d33c8fbcfb3556419ea3730a6c9fb",
+      "sourceBlob": "7b9cf3ef553b3f68c7f9292f373873248301eed5",
       "class": "project addition"
     },
     {
       "path": "scripts/Get-Sdk.ps1",
-      "sourceBlob": "064587a87093e1cf13a054dc403c1413e3585d82",
+      "sourceBlob": "344a4a7d17d8a015ac8114dce0132c893fc7257f",
       "class": "project addition"
     },
     {
       "path": "scripts/Guest-Selectors.ps1",
       "sourceBlob": "4b68a445af4cdd85ba8ad7b69084142e77083495",
-      "upstreamBlob": "091693a91b7bd77ae34eb076dde59777c0d4ab13",
       "class": "project addition"
     },
     {
       "path": "scripts/Launch.ps1",
-      "sourceBlob": "8bed80c4dd5a0002d1ffc1a382b8d70affa456e9",
-      "upstreamBlob": "16f0d09d21e9f35bc2878e89c2aeaa046d359568",
+      "sourceBlob": "0bcbb4ef77ad5ef21dfb7e704d74d11fc6efe5fc",
       "class": "project addition"
     },
     {
       "path": "scripts/Local-Environment.ps1",
-      "sourceBlob": "ee768f289137e85138793225064896e09839c802",
-      "upstreamBlob": "3a1475bfc08f94f132b832ed1b74ecf662aad4ba",
+      "sourceBlob": "fc49676a84f5f579268ca8cc7fba906090fa8ccf",
       "class": "project addition"
     },
     {
       "path": "scripts/Play.ps1",
-      "sourceBlob": "77a573a3637ea6e437b5ec0da1fb344e8329ab42",
+      "sourceBlob": "6c7a973115efa6094ea455b7eb6017c728329a60",
       "class": "manual local preparation and launch"
     },
     {
+      "path": "scripts/Preparation-Identity.ps1",
+      "sourceBlob": "6ba3ba7fb8a149ac7c4abe3c9b7fb23fc758d13f",
+      "class": "Host launcher or synthetic verification source"
+    },
+    {
       "path": "scripts/Preparation-Paths.ps1",
-      "sourceBlob": "0f39dfde1a67c5a7f861bfdbd8dcc1b130affd7e",
+      "sourceBlob": "bcc2eb032c26042638f10665fb428dd55dd57e6d",
       "class": "project addition"
     },
     {
+      "path": "scripts/Preparation-Sdk.ps1",
+      "sourceBlob": "531e4e5487810f617e4ecafcd6a6e567b8308902",
+      "class": "Host launcher or synthetic verification source"
+    },
+    {
       "path": "scripts/Prepare-Runtime.ps1",
-      "sourceBlob": "a04c5dced65669d5f2b583c41e9acb78afa032ab",
-      "upstreamBlob": "56ca1af368887e6e21699b20e156aa98b3ba0039",
+      "sourceBlob": "e74fd1e3c4f8c7b77817224b0a830996e3832c8e",
       "class": "project addition (mixed provenance)"
     },
     {
@@ -362,62 +371,52 @@
     },
     {
       "path": "scripts/Setup.ps1",
-      "sourceBlob": "dc42d9af71e5bd7553e080ef63ed894aa4a6cef1",
-      "upstreamBlob": "6b864d8d0565cc49a65475f983f53427014dbe4f",
+      "sourceBlob": "82a48bce9a3f2a31f539c2ad8de905e307804a08",
       "class": "project addition"
     },
     {
       "path": "scripts/Stage-LocalRuntime.ps1",
-      "sourceBlob": "c484707780ba247deb14cfc720a348e530ca8021",
-      "upstreamBlob": "e6e72cdb6b189982671803cf4d5f83c053a20f54",
+      "sourceBlob": "bf3b6fa74a41e63c622a69f7a63117b03b485560",
       "class": "project addition"
     },
     {
       "path": "scripts/Test-CameraPlayerIdentity.ps1",
       "sourceBlob": "661793322694f436fa24a37884253eba1be9216c",
-      "class": "host camera identity / test",
-      "upstreamBlob": "0001ff64bcceff1e9d3b18c82205f2b9fb6ad177"
+      "class": "host camera identity / test"
     },
     {
       "path": "scripts/Test-PartialHoverInput.ps1",
       "sourceBlob": "7b6698087bc56c01ebe6798b8c60d2f6235fd8bd",
-      "upstreamBlob": "61c6d029df7871f152054a285d78f1ea9ea5b61c",
       "class": "project addition"
     },
     {
       "path": "scripts/Test-SourceCandidate.ps1",
       "sourceBlob": "7fab9420eb2e9eafbcd8cf3f0b099642510506b3",
-      "upstreamBlob": "55bd3fac6beb5e5af1e2d34a300cd4000e35cfca",
       "class": "project addition"
     },
     {
       "path": "scripts/Watch-Telemetry.ps1",
       "sourceBlob": "4e7af91ef9ad795e0896721fbfe7d615e440f059",
-      "upstreamBlob": "c9b82cd9b958f03e2d678558bc83bccdafa6dff0",
       "class": "project addition"
     },
     {
       "path": "src/camera_player_identity.h",
       "sourceBlob": "fb8109fa9e722c385ecaf64590fff7856f4f4b72",
-      "class": "host camera identity / test",
-      "upstreamBlob": "0fe4900d2335c2bc0ab947c092ab7f777cc55bb7"
+      "class": "host camera identity / test"
     },
     {
       "path": "src/IronMan_hooks.cpp",
       "sourceBlob": "84a7acd956edf91de0b914baf883ccf5a8de80ed",
-      "upstreamBlob": "9c75753fd8ca199f351017b7d34cb84c9eb37b58",
       "class": "snapshot: host integration / source"
     },
     {
       "path": "src/keyboard_mouse_input.h",
       "sourceBlob": "dbb4e10f1197bd6b91e6d2e9078ada2f8c47007f",
-      "upstreamBlob": "1ff4340d1a6c4867a4a50d3bae9bffb566eaf0a9",
       "class": "snapshot: host integration / source"
     },
     {
       "path": "src/main.cpp",
       "sourceBlob": "c0c163719b70f9551a2b3f8a256fe9c53de9ad0e",
-      "upstreamBlob": "41124011a34964f360829e57198c8b192d32927a",
       "class": "snapshot: host integration / source (mixed provenance)"
     },
     {
@@ -428,149 +427,126 @@
     {
       "path": "src/mouse_input_probe.cpp",
       "sourceBlob": "a1a1926f8f900330ace2a308518ed7f00a7985b9",
-      "upstreamBlob": "61ab04e51ed8139375f0b00a60260ddf284e5042",
       "class": "snapshot: host integration / source"
     },
     {
       "path": "src/mouse_input_probe.h",
       "sourceBlob": "fb9695e60f95cc0cb32bfb10f7d5f6ce575641d5",
-      "upstreamBlob": "205c1ae445b3780ed9f8b8886185953af8c438d6",
       "class": "snapshot: host integration / source"
     },
     {
       "path": "src/native_camera_control.cpp",
       "sourceBlob": "53e67d07152c87a72e3c9a1e593fb7ae769fae52",
-      "upstreamBlob": "c4c5e3a0721de8b231e4cf26a2cf3a84093f4ddf",
       "class": "snapshot: host integration / source"
     },
     {
       "path": "src/native_camera_control.h",
       "sourceBlob": "21cc95deea94ba2d13d22bdac18b2f067100c467",
-      "upstreamBlob": "4b14fcfb724d659e281c1761071e4ee8df408e14",
       "class": "snapshot: host integration / source"
     },
     {
       "path": "src/native_camera_probe.cpp",
       "sourceBlob": "70930e16a896e7422605405a3ffacf0a1b1e705e",
-      "upstreamBlob": "5f14c1892ec09ee945e8096af2f3675020483a96",
       "class": "snapshot: host integration / source"
     },
     {
       "path": "src/native_camera_probe.h",
       "sourceBlob": "7a3b3815f93c5f06d4f48173d5f0abe29c018c5a",
-      "upstreamBlob": "ca936f02ab93c3678e546900b0c13438da3147b5",
       "class": "snapshot: host integration / source"
     },
     {
       "path": "src/native_mouse_camera.cpp",
       "sourceBlob": "18e539bed117ae74cfc083397c5b6f1710613c4f",
-      "upstreamBlob": "ee2dba30a065d036134ba80b3d0c4b85f00c3636",
       "class": "snapshot: host integration / source"
     },
     {
       "path": "src/native_mouse_camera.h",
       "sourceBlob": "50e95a4d67de58ebaada58e9f0b87293923f23c2",
-      "upstreamBlob": "cef4e9942822c5398a975b8ca9d6122154c33ce0",
       "class": "snapshot: host integration / source"
     },
     {
       "path": "src/runtime/async_trace.h",
       "sourceBlob": "4a8e376bb72f01a2aaf03c873670045151d7dacf",
-      "upstreamBlob": "16291941d2fb422c17014325c9cf394b06fff18d",
       "class": "snapshot: host implementation or configuration"
     },
     {
       "path": "src/runtime/gpu_wait.h",
       "sourceBlob": "559b98664c1015ec21621a41e59dfb88caff7303",
-      "upstreamBlob": "65d7325ac402b962e8c245302ef2c2a83e9b5dc2",
       "class": "snapshot: host implementation or configuration"
     },
     {
       "path": "src/runtime/guest_gpu_wait.cpp",
       "sourceBlob": "68cf62a9616bc33dd81fabde5068e1aba1b747ea",
-      "upstreamBlob": "8ae86f3b5944583e414e7d3a4b383892c8916fa5",
       "class": "project addition"
     },
     {
       "path": "src/runtime/guest_probe.h",
       "sourceBlob": "1c0da107d943313d10d91e89650b4516141392d6",
-      "upstreamBlob": "4bfa023b63708aa2281c8835b738f1108741f474",
       "class": "project addition"
     },
     {
       "path": "src/runtime/guest_profile_redirects.cpp",
       "sourceBlob": "db0256fab935efa956618cf2e8fcbd89e30d209a",
-      "upstreamBlob": "8decd4402cf44bd7c753d6ed9bb8f2048bc74c74",
       "class": "project addition"
     },
     {
       "path": "src/runtime/guest_registration_probe.cpp",
       "sourceBlob": "c056383c531fe3ddfbcb2afb7ab04cb1fb27e6bb",
-      "upstreamBlob": "a85d12a4399f8fb22373982886bb58d785353304",
       "class": "snapshot: host implementation or configuration"
     },
     {
       "path": "src/runtime/loading_pacer.h",
       "sourceBlob": "38ea6be2f3e72170054dd14926bc477bed4e2143",
-      "upstreamBlob": "8f00e2410099b031afab16d92ae34bf25eb6de53",
       "class": "snapshot: host implementation or configuration"
     },
     {
       "path": "src/runtime/manual_telemetry.h",
       "sourceBlob": "b6fcc23e1f160e875e79a16fe7e384cf87f48958",
-      "upstreamBlob": "e8c5b81b7c0987bf15e9e95b4eec66918f088d1a",
       "class": "snapshot: host implementation or configuration"
     },
     {
       "path": "src/runtime/simulation_trace.h",
       "sourceBlob": "a7c0371aa7355e9bf2a52d0b77f5439ed04e7b06",
-      "upstreamBlob": "70b8b74d11d3b409ce7690c4ac246417d2c3eebe",
       "class": "project addition"
     },
     {
       "path": "src/runtime/tick_clock.h",
       "sourceBlob": "73c8275b6e3c4174add652ac65104f54e38cb623",
-      "upstreamBlob": "120804694fa8d48189696eb8fb4ceb841a0c3cb6",
       "class": "project addition"
     },
     {
       "path": "src/runtime/validation_input.cpp",
       "sourceBlob": "a937668e6bcb2d6eefb335a175d75c1b7d710684",
-      "upstreamBlob": "db99f2a0577847b6c8f26a3a4fc9bbe10e439957",
       "class": "project addition"
     },
     {
       "path": "tests/camera_player_identity_test.cpp",
       "sourceBlob": "b8bee157caaed8ad89b27e080089b02c3095bd5e",
-      "class": "host camera identity / test",
-      "upstreamBlob": "e3e6220f0f4332180c97abcec01be17dd0ea5963"
+      "class": "host camera identity / test"
     },
     {
       "path": "tests/guest_selectors.ps1",
       "sourceBlob": "e614996d8342da64f9654057884c0b69d5266bcb",
-      "upstreamBlob": "c77c9427c355e2eede7334c9fa3bb381efb9dae1",
       "class": "project addition"
     },
     {
       "path": "tests/launch_startup.ps1",
-      "sourceBlob": "d08eb593c1143dcb0e221e34f8270f57c95c1773",
+      "sourceBlob": "247cc8646f7b62cbbda8d836db7e6febb6af4503",
       "class": "project addition"
+    },
+    {
+      "path": "tests/launcher_preparation.ps1",
+      "sourceBlob": "650c419f80f88716f4d7b00b015c4f17b1797919",
+      "class": "Host launcher or synthetic verification source"
     },
     {
       "path": "tests/partial_hover_input.cpp",
       "sourceBlob": "af9bacbc57da750f3ec8bd4e1dd0f50bb178bf93",
-      "upstreamBlob": "5d6ccfdd28ac195b8ab0a5628744ba803da8d603",
       "class": "snapshot: build / input contract"
-    },
-    {
-      "path": "tests/preparation_paths.ps1",
-      "sourceBlob": "6c5fbf257ea6e9d7ee0393f742624b1b6854d17f",
-      "class": "project addition"
     },
     {
       "path": "tests/shader_constants.cpp",
       "sourceBlob": "ed960303e9b6f2c44b5997fbe2a9ef6fd5d37f52",
-      "upstreamBlob": "43b7410881a4633268c7d18dd2b1aa62b65e5f8c",
       "class": "project addition"
     },
     {
@@ -580,471 +556,29 @@
     }
   ],
   "newFiles": [
-    "EXPORT-MANIFEST.json",
-    "IronManRecomp.cmd",
-    "IronManRecomp.cmd.license",
-    "recomplauncher.json",
-    "recomplauncher.json.license"
+    "EXPORT-MANIFEST.json"
   ],
   "binaryAssets": [],
   "excluded": [
-    "game files, extracted assets and the private optimisation checkout",
-    "generated guest code and translated guest bodies",
-    "captures, diagnostic traces and screenshots",
-    "build outputs, executables, DLLs, object files, shader dumps and PSO caches",
-    "the SDK checkout and SDK binaries",
-    "controller mapping database and local configuration, credentials and personal paths",
-    "the eight withheld guest replacements and their source-level provenance",
-    "pre-remediation renderer and preparer blobs and all development history",
-    "every binary, raster and archive file; no binary asset exception is in force, and the AI-generated cinematic raster banner considered for the earlier candidate is not published"
-  ],
-  "adaptedFiles": [
-    {
-      "path": "CMakeLists.txt",
-      "upstreamBlob": "7c91344dfc179f982804ff87cfff928af96b2326",
-      "publishedBlob": "785b679bccbd63f98fb07a88c45990e445bbd774",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "config/IronMan_manifest.toml",
-      "upstreamBlob": "af7496ff2cae857488f099f191bf9b2ccf40cc76",
-      "publishedBlob": "71fff4f0b8a4bc3f4a4720c77053f505836992e3",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "docs/BUILD.md",
-      "upstreamBlob": "ef97480bcc624f794f94131a258c52a5e26b36e4",
-      "publishedBlob": "e7810925adf77c2a23750f9cb79bdcdf94dc976b",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "docs/PROVENANCE.md",
-      "upstreamBlob": "94f875e2f3979357a2e5505dc31d038fb3916597",
-      "publishedBlob": "fdbc6309958b6368b33939ce7c770d99277aa937",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "docs/THIRD-PARTY.md",
-      "upstreamBlob": "7d4e49fce0f3bf1693be01dbbc44d100e0ce5658",
-      "publishedBlob": "fa48df83321db55dff7e4ad65efced699a08eef6",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "README.md",
-      "upstreamBlob": "c70479a8e1a376c01c9cdd01b0da4c50acfe6cec",
-      "publishedBlob": "569b2c6a0fe5287a9b51d7328ad4ad388af1d685",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/capture_contract.cpp",
-      "upstreamBlob": "7bbb286119f12c5c0434800900c6d5b83781909d",
-      "publishedBlob": "02702356c33c183f08ec3a05ddc7a40633aeaff4",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/d3d12/bridge.h",
-      "upstreamBlob": "f2ac9cc0e2912881e56b3d87ee4a6c4612ea0c39",
-      "publishedBlob": "46ef7f3bd85e5d137987362337804b5a3b82445a",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/d3d12/gpu_draw.h",
-      "upstreamBlob": "aedf9c8b7a4bf832c4d0444d4d9d6193f468d1df",
-      "publishedBlob": "6075ef8ce857884ff56c248ea808f59042a7ac4c",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/d3d12/gpu_texture_upload.h",
-      "upstreamBlob": "d24f73ac9a7891b6d0b93a6755bcb879622d2dd1",
-      "publishedBlob": "f4cbeea90642deff6df5369a15ff8ac5d3b21550",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/d3d12/guest_driver.cpp",
-      "upstreamBlob": "4df9f4c2971c7d2e7c71dd0935513ba7605eb05e",
-      "publishedBlob": "06b3a2fd8416fbee5d7e8908cfb32d97e0e7a607",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/d3d12/native_d3d12.cpp",
-      "upstreamBlob": "fa3d7d34e0dbb8c61042b63cf69375a84207f13b",
-      "publishedBlob": "40155bf0e35a35cd006f2c0039df0d44b3fda040",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/d3d12/pipeline_cache.h",
-      "upstreamBlob": "7302fc8cebce3ebfa30adb84193c72e17e02e724",
-      "publishedBlob": "5817c42820ed2242d0470c3ccf50f09488446ce9",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/d3d12/pipeline_contract.h",
-      "upstreamBlob": "2bbde9f8b74b4ec82f8ce7dad4b1dee462128d88",
-      "publishedBlob": "cef7231f9059751258bbc70d171f6cd80a3be72e",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/d3d12/pso_workers.h",
-      "upstreamBlob": "a83dc42c6d7516a5f30b584163e467169b59c887",
-      "publishedBlob": "e22919314794d58b469aa1f1efc16e72a4972e97",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/d3d12/shader_constants.h",
-      "upstreamBlob": "00ad378e584b3c2e2465a522af97cd10d9c2a3bd",
-      "publishedBlob": "fd5ffb28efa4de155df228de0e0f295354dd9253",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/d3d12/texture_heaps.h",
-      "upstreamBlob": "acfb0fada904535583412af0bde6ae1466745fe9",
-      "publishedBlob": "6abb625b2bdafc061b6f6fb65730baa3e1a0c722",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/d3d12/video_memory.h",
-      "upstreamBlob": "e187b3f9f35c8c369f695748dbc36b7b2260c2d3",
-      "publishedBlob": "f6b9944f871c906ad22035296d4d7f5b4e08031f",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "renderer/include/ironman_renderer/capture_contract.h",
-      "upstreamBlob": "f216f8ee7a6fc90837cc2241db6529154917ccfd",
-      "publishedBlob": "751894459eb28f934c8891153a05785baa28a738",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Build.ps1",
-      "upstreamBlob": "79077b4e4fd6840e9a061db040c7a52b78c8a414",
-      "publishedBlob": "369d3cac1580c5755d18ea481887f7e6104f1960",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Compare-FrameWindows.ps1",
-      "upstreamBlob": "70029b8f75b029e87eb3b30c6c3114e209d4b8ae",
-      "publishedBlob": "47de7defeb028ee821fd3cb4e559eb4dcb4a6f18",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Enter-Environment.ps1",
-      "upstreamBlob": "49a7e403d9e3a8b29bf7f54793f6da0216c28c63",
-      "publishedBlob": "b7f97efa52b30a2a0a691592b6654c9723dcb946",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Generate.ps1",
-      "upstreamBlob": "0ee59f7a3e6d33c8fbcfb3556419ea3730a6c9fb",
-      "publishedBlob": "0ef19a4eb5fd3b7d427bdb471c046af063d5b957",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Guest-Selectors.ps1",
-      "upstreamBlob": "091693a91b7bd77ae34eb076dde59777c0d4ab13",
-      "publishedBlob": "4b68a445af4cdd85ba8ad7b69084142e77083495",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Launch.ps1",
-      "upstreamBlob": "16f0d09d21e9f35bc2878e89c2aeaa046d359568",
-      "publishedBlob": "8bed80c4dd5a0002d1ffc1a382b8d70affa456e9",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Local-Environment.ps1",
-      "upstreamBlob": "3a1475bfc08f94f132b832ed1b74ecf662aad4ba",
-      "publishedBlob": "ee768f289137e85138793225064896e09839c802",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Prepare-Runtime.ps1",
-      "upstreamBlob": "56ca1af368887e6e21699b20e156aa98b3ba0039",
-      "publishedBlob": "a04c5dced65669d5f2b583c41e9acb78afa032ab",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Setup.ps1",
-      "upstreamBlob": "6b864d8d0565cc49a65475f983f53427014dbe4f",
-      "publishedBlob": "dc42d9af71e5bd7553e080ef63ed894aa4a6cef1",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Stage-LocalRuntime.ps1",
-      "upstreamBlob": "e6e72cdb6b189982671803cf4d5f83c053a20f54",
-      "publishedBlob": "c484707780ba247deb14cfc720a348e530ca8021",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Test-CameraPlayerIdentity.ps1",
-      "upstreamBlob": "0001ff64bcceff1e9d3b18c82205f2b9fb6ad177",
-      "publishedBlob": "661793322694f436fa24a37884253eba1be9216c",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Test-PartialHoverInput.ps1",
-      "upstreamBlob": "61c6d029df7871f152054a285d78f1ea9ea5b61c",
-      "publishedBlob": "7b6698087bc56c01ebe6798b8c60d2f6235fd8bd",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Test-SourceCandidate.ps1",
-      "upstreamBlob": "55bd3fac6beb5e5af1e2d34a300cd4000e35cfca",
-      "publishedBlob": "7fab9420eb2e9eafbcd8cf3f0b099642510506b3",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "scripts/Watch-Telemetry.ps1",
-      "upstreamBlob": "c9b82cd9b958f03e2d678558bc83bccdafa6dff0",
-      "publishedBlob": "4e7af91ef9ad795e0896721fbfe7d615e440f059",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/camera_player_identity.h",
-      "upstreamBlob": "0fe4900d2335c2bc0ab947c092ab7f777cc55bb7",
-      "publishedBlob": "fb8109fa9e722c385ecaf64590fff7856f4f4b72",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/IronMan_hooks.cpp",
-      "upstreamBlob": "9c75753fd8ca199f351017b7d34cb84c9eb37b58",
-      "publishedBlob": "84a7acd956edf91de0b914baf883ccf5a8de80ed",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/keyboard_mouse_input.h",
-      "upstreamBlob": "1ff4340d1a6c4867a4a50d3bae9bffb566eaf0a9",
-      "publishedBlob": "dbb4e10f1197bd6b91e6d2e9078ada2f8c47007f",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/main.cpp",
-      "upstreamBlob": "41124011a34964f360829e57198c8b192d32927a",
-      "publishedBlob": "c0c163719b70f9551a2b3f8a256fe9c53de9ad0e",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/mouse_input_probe.cpp",
-      "upstreamBlob": "61ab04e51ed8139375f0b00a60260ddf284e5042",
-      "publishedBlob": "a1a1926f8f900330ace2a308518ed7f00a7985b9",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/mouse_input_probe.h",
-      "upstreamBlob": "205c1ae445b3780ed9f8b8886185953af8c438d6",
-      "publishedBlob": "fb9695e60f95cc0cb32bfb10f7d5f6ce575641d5",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/native_camera_control.cpp",
-      "upstreamBlob": "c4c5e3a0721de8b231e4cf26a2cf3a84093f4ddf",
-      "publishedBlob": "53e67d07152c87a72e3c9a1e593fb7ae769fae52",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/native_camera_control.h",
-      "upstreamBlob": "4b14fcfb724d659e281c1761071e4ee8df408e14",
-      "publishedBlob": "21cc95deea94ba2d13d22bdac18b2f067100c467",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/native_camera_probe.cpp",
-      "upstreamBlob": "5f14c1892ec09ee945e8096af2f3675020483a96",
-      "publishedBlob": "70930e16a896e7422605405a3ffacf0a1b1e705e",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/native_camera_probe.h",
-      "upstreamBlob": "ca936f02ab93c3678e546900b0c13438da3147b5",
-      "publishedBlob": "7a3b3815f93c5f06d4f48173d5f0abe29c018c5a",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/native_mouse_camera.cpp",
-      "upstreamBlob": "ee2dba30a065d036134ba80b3d0c4b85f00c3636",
-      "publishedBlob": "18e539bed117ae74cfc083397c5b6f1710613c4f",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/native_mouse_camera.h",
-      "upstreamBlob": "cef4e9942822c5398a975b8ca9d6122154c33ce0",
-      "publishedBlob": "50e95a4d67de58ebaada58e9f0b87293923f23c2",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/runtime/async_trace.h",
-      "upstreamBlob": "16291941d2fb422c17014325c9cf394b06fff18d",
-      "publishedBlob": "4a8e376bb72f01a2aaf03c873670045151d7dacf",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/runtime/gpu_wait.h",
-      "upstreamBlob": "65d7325ac402b962e8c245302ef2c2a83e9b5dc2",
-      "publishedBlob": "559b98664c1015ec21621a41e59dfb88caff7303",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/runtime/guest_gpu_wait.cpp",
-      "upstreamBlob": "8ae86f3b5944583e414e7d3a4b383892c8916fa5",
-      "publishedBlob": "68cf62a9616bc33dd81fabde5068e1aba1b747ea",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/runtime/guest_probe.h",
-      "upstreamBlob": "4bfa023b63708aa2281c8835b738f1108741f474",
-      "publishedBlob": "1c0da107d943313d10d91e89650b4516141392d6",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/runtime/guest_profile_redirects.cpp",
-      "upstreamBlob": "8decd4402cf44bd7c753d6ed9bb8f2048bc74c74",
-      "publishedBlob": "db0256fab935efa956618cf2e8fcbd89e30d209a",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/runtime/guest_registration_probe.cpp",
-      "upstreamBlob": "a85d12a4399f8fb22373982886bb58d785353304",
-      "publishedBlob": "c056383c531fe3ddfbcb2afb7ab04cb1fb27e6bb",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/runtime/loading_pacer.h",
-      "upstreamBlob": "8f00e2410099b031afab16d92ae34bf25eb6de53",
-      "publishedBlob": "38ea6be2f3e72170054dd14926bc477bed4e2143",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/runtime/manual_telemetry.h",
-      "upstreamBlob": "e8c5b81b7c0987bf15e9e95b4eec66918f088d1a",
-      "publishedBlob": "b6fcc23e1f160e875e79a16fe7e384cf87f48958",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/runtime/simulation_trace.h",
-      "upstreamBlob": "70b8b74d11d3b409ce7690c4ac246417d2c3eebe",
-      "publishedBlob": "a7c0371aa7355e9bf2a52d0b77f5439ed04e7b06",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/runtime/tick_clock.h",
-      "upstreamBlob": "120804694fa8d48189696eb8fb4ceb841a0c3cb6",
-      "publishedBlob": "73c8275b6e3c4174add652ac65104f54e38cb623",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "src/runtime/validation_input.cpp",
-      "upstreamBlob": "db99f2a0577847b6c8f26a3a4fc9bbe10e439957",
-      "publishedBlob": "a937668e6bcb2d6eefb335a175d75c1b7d710684",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "tests/camera_player_identity_test.cpp",
-      "upstreamBlob": "e3e6220f0f4332180c97abcec01be17dd0ea5963",
-      "publishedBlob": "b8bee157caaed8ad89b27e080089b02c3095bd5e",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "tests/guest_selectors.ps1",
-      "upstreamBlob": "c77c9427c355e2eede7334c9fa3bb381efb9dae1",
-      "publishedBlob": "e614996d8342da64f9654057884c0b69d5266bcb",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "tests/partial_hover_input.cpp",
-      "upstreamBlob": "5d6ccfdd28ac195b8ab0a5628744ba803da8d603",
-      "publishedBlob": "af9bacbc57da750f3ec8bd4e1dd0f50bb178bf93",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    },
-    {
-      "path": "tests/shader_constants.cpp",
-      "upstreamBlob": "43b7410881a4633268c7d18dd2b1aa62b65e5f8c",
-      "publishedBlob": "ed960303e9b6f2c44b5997fbe2a9ef6fd5d37f52",
-      "change": "Public attribution, notice, documentation or release workflow overlay"
-    }
+    "Original game content and private assets",
+    "Generated guest source, SDK payloads, and guest-linked binaries",
+    "Player data, caches, test receipts, captures, and private Git metadata"
   ],
   "publication": {
-    "kind": "source and documentation work in progress with one approved project branding asset, published as text vector artwork",
     "licenceTreatment": "GPL-3.0-only for the eligible original project contributions, to the extent rights subsist in them, with LicenseRef-ReXGlue-Partial for the five mixed-provenance files, whose licence text states the applicable GPL-3.0-only and BSD-3-Clause terms and reproduces the standard BSD-3-Clause licence text. The election and the maintainer's approvals A1-A6 are recorded in the authorization record.",
     "binaryDistribution": "This repository distributes source code, documentation and project branding assets; the branding asset is the abstract vector banner at docs/assets/iron-man-recomp-banner.svg, which is a text file. No binary file is published and no binary asset exception is in force. No precompiled executables are provided. Distribution of locally built executables requires separate consideration of applicable GPL obligations, third-party dependencies and proprietary game content. This project's licence grants no additional rights over third-party or proprietary material.",
-    "gameContent": "No game content is included. Title compatibility metadata is carried as observed constraints with no ownership claim; the recipient supplies their own lawful copy.",
-    "visualIdentity": "The branding under docs/assets/ is a single abstract SVG banner, 1280 by 360, published as text vector artwork with an in-file SPDX header. It is the same file, byte for byte, that the earlier candidate published; the four SVG badges remain unpublished, and no other asset is published. No official logo, game artwork, extracted texture or other promotional image is included, and it embeds no game content. The AI-generated cinematic raster artwork considered for the earlier candidate is not published, so no C2PA container and no binary asset exception are carried into this candidate.",
-    "brandingAssetException": "No approved exception. No binary, raster or archive asset is published, .png stays forbidden everywhere, and the shipped policy script asserts that the published tree contains no binary file. The withdrawn cinematic raster artwork is retained privately in the publication tooling and is not part of the published tree.",
-    "publishing": "ALPHA-01 candidate. The preceding source snapshot and public documentation remain in public history. No release publication is recorded here."
-  },
-  "brandingIntegration": {
-    "id": "PUBLIC-01D.3",
-    "title": "Final artwork clearance preparation",
-    "readme": "the maintainer's manually edited README is published with one affected reference updated: the banner image now points at the restored abstract SVG. Every other word of the README, including the licensing, disclaimer, attribution and privacy corrections and the distribution statement edited by the maintainer in PUBLIC-01D.2, is preserved unchanged",
-    "banner": "docs/assets/iron-man-recomp-banner.svg, 1280 by 360, 4056 bytes, SHA-256 f3a1f7a7840d8f6a7d1ee21b5b99468dd57c1d348b3ebc7c7994c57946b9d546, text vector with an in-file SPDX header",
-    "withdrawn": "the AI-generated cinematic raster banner at docs/assets/iron-man-recomp-banner.png and its generated .license sidecar are no longer published; the PNG is retained privately in the publication tooling and is not part of the published tree",
-    "superseded": "the four SVG badges remain unpublished",
-    "scope": "no implementation, configuration, licence, notice or third-party text changed; no renderer, guest, gameplay or SDK change"
-  },
-  "developmentMilestone": {
-    "id": "PUBLIC-01B.10C",
-    "candidateBase": "506510869e74e59df0cd982b78581f1c2e5607c6",
-    "sdkPin": "ab174322e988a4f461b5adf0ae8ded366b7a1af9",
-    "recursiveSdkPins": 16,
-    "status": "Technically complete. Physical gameplay acceptance and matched performance validation are deferred and are not recorded as passed.",
-    "workspaceValidation": {
-      "build": "scripts/Build.ps1 completed successfully",
-      "verifiedSdkRuntimeModules": 18,
-      "inputAssertions": 5816,
-      "guestSelectorFixtures": "deterministic LF/CRLF fixtures and 12 rejection fixtures passed",
-      "allowlistedTextFiles": 67,
-      "redactionMatches": 0,
-      "syntheticRendererFixtures": [
-        "rectangle geometry",
-        "point-sprite geometry",
-        "presentation",
-        "resolve",
-        "texture upload",
-        "shader constants"
-      ]
-    },
-    "liveEvidence": {
-      "capture": "20261208-092724-593",
-      "untileComparisons": 339,
-      "untilePassed": 339,
-      "untileFailed": 0,
-      "untileMismatchedRows": 0,
-      "untileComparedBytes": 199250176,
-      "guestFormatCoverage": [
-        2,
-        6,
-        15,
-        18,
-        19,
-        20,
-        49
-      ],
-      "recordedPointListPrimitives": 255432,
-      "recordedRectangleListPrimitives": 162235,
-      "interpretation": "Recorded primitive activity and byte agreement; not comprehensive visual correctness. The capture ran with full_game_renderer=false, tone_mapping=false and the stage-5 passthrough colour pipeline."
-    },
-    "deferredAcceptance": [
-      "physical PC and Legacy control acceptance",
-      "Mark I to Mark II campaign transition",
-      "full campaign compatibility",
-      "visual regression investigation",
-      "matched performance comparisons"
-    ]
+    "gameContent": "No game content is included. Title compatibility metadata is carried as observed constraints with no ownership claim; the recipient supplies their own lawful copy."
   },
   "currentSdk": {
-    "sdkCommit": "64cf64ec7db94f1c0aa8b42944bd7565a4756c26",
-    "sdkVersion": "0.13.0.6-dev.g64cf64ec",
-    "recursiveSdkPins": 18,
-    "acceptedDevelopmentSource": "0ae44ba53fda1e5be0153fc5895bb7dc633133b5",
-    "sourceAvailability": "Release prerequisite: the exact pin and its recursive dependencies must be reachable from a clean checkout.",
-    "verification": "Historical development build and Escape to Mission 2 verified; controller acceptance conditional. Rewritten SDK not compiled for this record.",
-    "equivalentHistoricalSdkCommit": "c87f6d8194c0fad114da0501dfa5ffe4404b1e2c",
-    "historicalValidation": "Existing validation and build receipts apply to the original SDK metadata, not to binaries built from the rewritten commit. The SDK source tree and recursive pins are unchanged."
+    "commit": "64cf64ec7db94f1c0aa8b42944bd7565a4756c26",
+    "version": "0.13.0.6-dev.g64cf64ec",
+    "recursivePins": 18
   },
   "releaseCandidate": {
-    "proposedTag": "v0.1.0-alpha.1",
-    "publicParent": "8aaf19cd6a831183d4ce34fed14b7db977476744",
-    "payload": "Allowlisted project source, documentation, licence and text vector banner; no precompiled or generated payload.",
-    "preparation": "ALPHA-03B-R1: Windows x64 preparation via CMD or PowerShell; exact SDK and 18 recursive pins, reused from the managed data/sdk directory when present.",
-    "startup": "ALPHA-03B-R2: normal play uses the original title menu and persistent profile; direct mission boots are explicit developer choices.",
-    "acceptance": "ALPHA-03B-R2 maintainer acceptance on Windows x64: original menu, campaign selection, save restoration, Escape and FirstFlight, normal exit and repeat launch. R1 and R2 staged runtimes match. Not a clean-machine or RecompLauncher acceptance.",
-    "distribution": "Manual Windows x64 source prerelease only. The included RecompLauncher manifest is a prototype; the launcher-managed data layout is not supported."
+    "proposedTag": "v0.1.0-alpha.2",
+    "platform": "Windows x64",
+    "publicParent": "a2546fc10cf54e92a2e84cc3613e42dd1b9131ee",
+    "asset": "IronManRecomp-v0.1.0-alpha.2-Windows-x64.zip",
+    "preparation": "Explicit local build after separately preinstalled prerequisites. No launcher settings controls."
   }
 }
