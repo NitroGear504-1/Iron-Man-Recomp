@@ -26,3 +26,10 @@ did not recur in the matched-duration run without the probe. The cause is
 unknown; this is not a confirmed normal-play regression. Preserve the original
 DEV-01 logs and captures under the ignored `.local/DEV-01/` evidence tree.
 RL-01 did not change input or renderer code.
+
+## GFX-00 audit
+
+See [the renderer baseline and correction order](GFX-00.md). First Flight
+radar corruption was reproduced with a pitch-200 resolve-matching rejection;
+that finding does not establish a common cause for Escape, cutscene flicker,
+loading residuals or menu composition.

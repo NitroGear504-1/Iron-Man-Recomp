@@ -169,3 +169,9 @@ unverified. The host preflight reported the missing Python dependency for the
 cold path; title preparation with the supplied pinned SDK did not need Python
 or Vulkan SDK tools in its environment. DEV-01 native startup evidence was
 reused rather than repeating the SDK modernization matrix.
+
+## RL-01B.2 follow-up
+
+The maintainer subsequently passed the actual local-build workflow on
+RecompLauncher 0.95.0-beta.1. See [the accepted run and exact-Prepare
+repeat](RL-01B.2.md) for evidence and remaining limitations.
