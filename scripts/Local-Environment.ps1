@@ -1,7 +1,8 @@
 # Shared paths for the PowerShell entry points. Dot-source from scripts/.
+param([switch]$IgnoreLocalSettings)
 $workspace = Split-Path -Parent $PSScriptRoot
 $localSettingsPath = Join-Path $workspace '.local/development.psd1'
-$localSettings = if (Test-Path -LiteralPath $localSettingsPath) {
+$localSettings = if (!$IgnoreLocalSettings -and (Test-Path -LiteralPath $localSettingsPath)) {
     Import-PowerShellDataFile -LiteralPath $localSettingsPath
 } else { @{} }
 
