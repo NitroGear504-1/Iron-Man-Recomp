@@ -123,7 +123,7 @@ texture match byte-for-byte, and both contain the expected 8,100 red pixels.
 This separates the missing alias transition from a readback encoding or
 broad HUD-alpha-blending defect.
 
-### Exact pixel acceptance criteria
+### Pre-correction pixel hypothesis
 
 The current resolve 314 has 8,100 non-zero pixels and 43 distinct RGBA
 colors: 6,297 retained red plus 1,803 grayscale pixels. Clearing only those
@@ -148,7 +148,7 @@ Resolve 284 must remain byte-for-byte unchanged at SHA-256
 A post-correction replay must also retain cursor `16073`, five markers and
 zero renderer rejects.
 
-### Proposed correction and regression criteria
+### Original handover proposal (superseded below)
 
 The correction should add a new, separately gated alias-clear kind for the
 pitch-160/4x depth-to-pitch-320/1x color transition. It should require the
@@ -171,3 +171,82 @@ and a bounded marker-5 replay. The replay must show an unchanged resolve
 renderer rejects, and no regression in the existing pitch-80 or pitch-200
 alias paths. Until those checks pass, this handover records attribution only
 and the marker-5 defect remains open.
+
+## Resumed implementation
+
+The handover checkpoint is `6debc03`, on top of `12c77d2`.
+It adds readback and geometry evidence, not a renderer fix. The four
+unstaged host flight-setting files were reviewed and retained. There
+was no running game or compiler at takeover. The original recording
+and the 23-file GRD-02R1 stage still match their saved hashes.
+
+The fix recognizes a conservative position pass-through *instruction
+shape*, not a shader hash. It also requires a depth-only D24 draw
+with full depth/stencil writes, a validated axis-aligned rectangle,
+pixel and whole-physical-tile coverage, and a compatible 1x RGBA8
+producer. The frame planner must find consecutive writes through
+that exact native color target, a copy covering the projected tiles,
+and a subsequent consumer of the same resolved generation. Different
+layouts, partial tiles, unrelated writers, and a rewrite of the
+resolved backing before consumption do not qualify. The packed
+depth/stencil value is mirrored only over the projected RTV
+rectangle, at the depth draw's position in the command stream.
+It does not change the other established HUD rules or introduce
+a general arbitrary-format EDRAM transfer.
+
+At marker 5, the two depth draws now clear the top 32 rows only.
+Rows 32–319 are byte-identical before and after each draw. Both
+resolves match their source crop exactly; the first resolve retains
+its original hash. The second resolve contains 2,206 nonzero pixels
+and no retained opaque-red pixels. Its actual hash is
+`FF37609B40C873AA555D1E3B441DD660C729054F8B3CA07D0A86B60B64952A6A`.
+The handover's 1,803-pixel prediction removed red from the *already
+blended* bad output. Reblending onto transparent contents instead
+also changes glyph edge color and alpha, so that prediction is
+not a correct golden hash. The Settings shot has separate, readable
+submenu labels and no pile of retained labels in the left column.
+
+For normal local launches, the host now accepts its own TOML
+setting, separate from the guest save:
+
+```toml
+[ironman]
+flight_down_ascends = true
+```
+
+Omission/default is Guest. This is a host restart setting. An
+explicit replay choice still wins over it so an old recording can
+keep Guest steering. It does not modify the guest inversion flag
+or introduce any second inversion at the steering boundary.
+
+An isolated startup loaded the host TOML and logged
+`host flight pitch DownAscends`. The campaign replay's explicit
+Guest mode remained Guest. A fresh final-stage marker-5 diagnostic
+again stopped at cursor 16073 with five accepted markers and zero
+renderer rejects; both captured resolve hashes matched the
+validated values above. The strengthened qualifier also checks
+for distinct rectangle corners and confirms the raster mapping
+before projecting any physical tiles.
+
+With probes off, the final-stage marker captures show:
+
+| Marker | Visual comparison |
+| --- | --- |
+| 5, Settings submenu | Previously overprinted left-column labels are gone; the submenu text and translucent row backgrounds are readable. Matches the targeted diagnostic result. |
+| 6, return to main menu | Previously overprinted right-column labels are gone; the left column is readable and the selected row stays highlighted. |
+| 7, First Flight briefing | The large cyan header overlap is reduced relative to the prior capture; other layered briefing elements remain. Not a general briefing/mission-selection fix. |
+| 10, First Flight | Circular radar and ordinary center reticle are retained. No active-lock or Escape-radar acceptance is implied. |
+
+The intro branding still shows overlapping logos at marker 2 on
+the UI candidate, and the loading transition is not a proven fix.
+Separate effects in these screens still need their own producer
+evidence. No new UI defect was inferred from animation timing alone.
+
+The complete raw replay on the final stage consumed all 85,550
+events and all 19 markers, with zero renderer rejects and no
+renderer fatal. It reached frame 14239 in the native summary,
+past the previous stall range, before the recording's end in Escape.
+This does not establish the original freeze's cause or exercise
+the Escape radar checkpoint. All four CTest tests passed.
+The 23-file local verification stage is
+`.local/GFX-CORE-02/runtime-final`; the old stages were not replaced.

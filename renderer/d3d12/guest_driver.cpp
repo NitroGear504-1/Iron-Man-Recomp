@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -21,12 +22,19 @@
 #include "gpu/xenos/pipeline/shader/shader.h"
 #include "gpu_draw.h"
 #include "shader_constants.h"
+#include "uniform_depth_shader.h"
 
 namespace rex::gpu::null {
 namespace {
 struct CaptureShader final : DXBCShader {
   using DXBCShader::DXBCShader;
   const auto &Bindings() const { return vertex_bindings_; }
+  bool IsDepthPositionPassthrough() {
+    if (!depth_position_passthrough)
+      depth_position_passthrough = ironman::edram::IsPositionPassthrough(GetUcodeDisassembly());
+    return *depth_position_passthrough;
+  }
+  std::optional<bool> depth_position_passthrough;
 };
 class CaptureProcessor final : public CommandProcessor {
 public:
@@ -1121,6 +1129,57 @@ protected:
         draw.alias_clear_guest_rect[2] = probe.covered_rect[2];
         draw.alias_clear_guest_rect[3] = probe.covered_rect[3];
         draw.alias_clear = hud03_alias_clear;
+      }
+    }
+    if (draw.alias_clear_kind == NativeAliasClearKind::kNone && !ps &&
+        clear_state && clear_shape && !draw.color_targets_written &&
+        draw.streams.size() == 1 && draw.streams[0].data &&
+        surface.msaa_samples == xenos::MSAASamples::k4X &&
+        regs.Get<xenos::reg::PA_CL_CLIP_CNTL>().clip_disable &&
+        uint32_t(clear_info.depth_format) == 0 &&
+        vs->IsDepthPositionPassthrough()) {
+      std::array<std::array<float, 3>, 6> positions{};
+      float x0 = 0, y0 = 0, x1 = 0, y1 = 0, z = 0;
+      if (extract_clear_geometry(positions, x0, y0, x1, y1, z)) {
+        const auto &s = draw.scissor;
+        const auto &v = draw.viewport;
+        // The recognized shader exports W=1. Verify the raster translation,
+        // not just the apparent input rectangle, before treating it as tiles.
+        const auto matches_pixel = [&](unsigned axis, float input) {
+          const double ndc = double(input) * sys.ndc_scale[axis] + sys.ndc_offset[axis];
+          const double pixel = v.xy_offset[axis] + double(v.xy_extent[axis]) * .5 *
+              (1 + (axis == 0 ? ndc : -ndc));
+          return std::abs(pixel - (double(input) + .5)) <= 1.0 / 1024;
+        };
+        unsigned corners = 0;
+        for (size_t i = 0; i < draw.indices.size(); ++i)
+          corners |= 1u << ((positions[i][0] == x1 ? 1 : 0) |
+                            (positions[i][1] == y1 ? 2 : 0));
+        const std::array bounds{
+            std::max({x0 + .5f, float(s.offset[0]), float(v.xy_offset[0]), 0.f}),
+            std::max({y0 + .5f, float(s.offset[1]), float(v.xy_offset[1]), 0.f}),
+            std::min({x1 + .5f, float(int64_t(s.offset[0]) + s.extent[0]),
+                      float(int64_t(v.xy_offset[0]) + v.xy_extent[0])}),
+            std::min({y1 + .5f, float(int64_t(s.offset[1]) + s.extent[1]),
+                      float(int64_t(v.xy_offset[1]) + v.xy_extent[1])})};
+        const float depth = extract_clear_depth(z);
+        constexpr float tolerance = 1.f / 16777216.f;
+        if (std::popcount(corners) == (rect ? 3 : 4) &&
+            matches_pixel(0, x0) && matches_pixel(0, x1) &&
+            matches_pixel(1, y0) && matches_pixel(1, y1) &&
+            bounds[0] < bounds[2] && bounds[1] < bounds[3] &&
+            std::all_of(bounds.begin(), bounds.end(), [](float value) {
+              return value >= 0 && value <= 8192 && value == std::round(value);
+            }) &&
+            std::isfinite(depth) && depth >= -tolerance && depth <= 1 + tolerance &&
+            depth >= std::min(v.z_min, v.z_max) - tolerance &&
+            depth <= std::max(v.z_min, v.z_max) + tolerance) {
+          draw.alias_clear_kind = NativeAliasClearKind::kUniformDepth;
+          for (size_t i = 0; i < bounds.size(); ++i)
+            draw.alias_clear_guest_rect[i] = int32_t(bounds[i]);
+          draw.alias_clear_depth = std::clamp(depth, 0.f, 1.f);
+          draw.alias_clear_stencil = stencil.stencilref;
+        }
       }
     }
     profile.Next(5);

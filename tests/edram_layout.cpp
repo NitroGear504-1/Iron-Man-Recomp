@@ -1,6 +1,8 @@
 #include "renderer/d3d12/edram_layout.h"
+#include "renderer/d3d12/uniform_depth_shader.h"
 
 #include <array>
+#include <string>
 
 using namespace ironman::edram;
 
@@ -46,6 +48,14 @@ static_assert(!ProjectUniformClear(Depth(1442, 200), kDepthClear,
                                   Color(1440, 400), 400));
 static_assert(!Cover(Depth(2047, 200), {0, 0, 80, 8}));
 static_assert(Cover(Color(2047, 80), {0, 0, 80, 16})->Row(0).end == kTileCount);
+static_assert(ProjectUniformClear(Depth(1440, 160), {0, 0, 160, 16},
+                                Color(1440, 320), 320) == Rect{0, 0, 320, 32});
+static_assert(ProjectUniformClear(Depth(786, 160), {0, 0, 160, 16},
+                                Color(786, 320), 320) == Rect{0, 0, 320, 32});
+static_assert(!ProjectUniformClear(Depth(786, 160), {0, 0, 160, 15},
+                                 Color(786, 320), 320));
+static_assert(!ProjectUniformClear(Depth(786, 160), {0, 0, 160, 16},
+                                 Color(786, 400), 320));
 
 constexpr bool TilesPreserved() {
   const auto region = *Cover(Depth(1440, 200), kDepthClear);
@@ -128,4 +138,18 @@ constexpr bool ReusedColorTargetLayouts() {
 }
 static_assert(ReusedColorTargetLayouts());
 
-int main() {}
+int main() {
+  constexpr std::string_view program =
+      "exec\n"
+      "vfetch_full r1.xyz1, r0.x, vf12, DataFormat=FMT_32_32_32_FLOAT, Stride=7, Signed=true, NumFormat=integer, PrefetchCount=3\n"
+      "vfetch_mini r0, Offset=3, DataFormat=FMT_32_32_32_32_FLOAT, Signed=true, NumFormat=integer\n"
+      "alloc interpolators\nexec\nmax o0, r0, r0\nalloc position\nexec\n"
+      "max oPos, r1, r1\nexece\nmax r0._, c0, c0\n";
+  if (!IsPositionPassthrough(program) ||
+      IsPositionPassthrough(program.substr(0, program.find("max oPos"))))
+    return 1;
+  std::string transformed(program);
+  transformed.replace(transformed.find("max oPos"), 3, "add");
+  if (IsPositionPassthrough(transformed))
+    return 2;
+}

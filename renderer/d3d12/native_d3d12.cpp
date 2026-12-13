@@ -3434,7 +3434,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
         }
       }
     }
-    if (in.alias_clear_kind == NativeAliasClearKind::kHud1440Pitch200) {
+    if (in.alias_clear_kind == NativeAliasClearKind::kHud1440Pitch200 ||
+        in.alias_clear_kind == NativeAliasClearKind::kUniformDepth) {
       d.hud03_packed =
           pack_alias_clear(in.alias_clear_depth, in.alias_clear_stencil);
       const bool inside = d.depth_target && in.alias_clear_guest_rect[0] >= 0 &&
@@ -4978,6 +4979,79 @@ void main(uint3 thread : SV_DispatchThreadID) {
         std::rethrow_exception(submit_error);
     }
   }
+  void PlanUniformDepthAliases(std::vector<Draw> &draws,
+                               const std::vector<Command> &commands) {
+    if (!alias_clears || no_depth)
+      return;
+    constexpr size_t kWorkWindow = 128;
+    for (size_t i = 0; i < commands.size(); ++i) {
+      if (commands[i].draw == SIZE_MAX)
+        continue;
+      auto &clear = draws[commands[i].draw];
+      if (clear.alias_clear_kind != NativeAliasClearKind::kUniformDepth ||
+          !clear.alias_clear_surface || i + 1 >= commands.size() ||
+          commands[i + 1].draw == SIZE_MAX)
+        continue;
+      const auto &first = draws[commands[i + 1].draw];
+      const auto &target = first.colors[0];
+      if (!target || first.color_write_mask != 1 ||
+          first.guest_msaa != xenos::MSAASamples::k1X ||
+          target->guest_format != uint32_t(xenos::ColorRenderTargetFormat::k_8_8_8_8) ||
+          target->format != DXGI_FORMAT_R8G8B8A8_UNORM)
+        continue;
+      const auto color = ColorSurface(*target, first.guest_msaa);
+      const auto mapped = edram::ProjectUniformClear(*clear.alias_clear_surface,
+                                    clear.alias_clear_coverage, color, target->height);
+      if (!mapped)
+        continue;
+      size_t copy_index = i + 1;
+      for (; copy_index < std::min(commands.size(), i + kWorkWindow); ++copy_index) {
+        if (commands[copy_index].draw == SIZE_MAX)
+          break;
+        const auto &producer = draws[commands[copy_index].draw];
+        if (producer.alias_clear_kind != NativeAliasClearKind::kNone ||
+            producer.depth_write_surface || producer.color_write_mask != 1 ||
+            producer.colors[0] != target || producer.guest_msaa != first.guest_msaa)
+          break;
+      }
+      if (copy_index >= std::min(commands.size(), i + kWorkWindow))
+        continue;
+      const auto &copy = commands[copy_index];
+      if (copy.draw != SIZE_MAX || copy.color_target != target || !copy.resolve ||
+          copy.clear_color || copy.clear_depth || !copy.copy_source_surface ||
+          *copy.copy_source_surface != color || copy.exposure != 1 ||
+          copy.resolve->format != target->format ||
+          mapped->left < copy.sx || mapped->top < copy.sy ||
+          mapped->right > copy.sx + copy.width || mapped->bottom > copy.sy + copy.height)
+        continue;
+      bool consumed = false;
+      for (size_t j = copy_index + 1;
+           j < std::min(commands.size(), copy_index + kWorkWindow); ++j) {
+        const auto &next = commands[j];
+        if (next.resolve && next.resolve->backing == copy.resolve->backing)
+          break;
+        if (next.draw == SIZE_MAX)
+          continue;
+        for (const auto &binding : draws[next.draw].textures) {
+          if (binding &&
+              edram::Consumes({copy.resolve.get(), copy.resolve->resolve_generation},
+                              copy_index, {binding.get(), binding->resolve_generation}, j)) {
+            consumed = true;
+            break;
+          }
+        }
+        if (consumed)
+          break;
+      }
+      if (!consumed)
+        continue;
+      clear.alias_clear_target = target;
+      clear.alias_clear_rects.push_back({LONG(mapped->left), LONG(mapped->top),
+                                        LONG(mapped->right), LONG(mapped->bottom)});
+      for (unsigned channel = 0; channel < 4; ++channel)
+        clear.alias_clear_color[channel] = float((clear.hud03_packed >> (channel * 8)) & 255) / 255.f;
+    }
+  }
   void RecordFrame() {
     const auto worker_start = Clock::now();
     const double worker_cpu = ThreadCpuMs();
@@ -4985,6 +5059,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     render_frame = frame;
     auto &draws = job.draws;
     auto &commands = job.commands;
+    PlanUniformDepthAliases(draws, commands);
     const unsigned slot = swap->GetCurrentBackBufferIndex();
     auto &f = frames[slot];
     auto wait_start = Clock::now();
@@ -6201,6 +6276,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
             d.alias_clear_target->rtv->GetCPUDescriptorHandleForHeapStart(),
             d.alias_clear_color, UINT(d.alias_clear_rects.size()),
             d.alias_clear_rects.data());
+        if (d.alias_clear_kind == NativeAliasClearKind::kUniformDepth)
+          ++native_alias_clears;
       }
       if (ui_depth_draw)
         capture_ui_target(command_index, "after_depth_draw");

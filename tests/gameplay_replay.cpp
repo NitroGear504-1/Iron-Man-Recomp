@@ -5,6 +5,10 @@
 #include <sstream>
 
 using namespace ironman::replay;
+static_assert(ironman::ResolveFlightPitch("", false) == ironman::FlightPitch::Guest);
+static_assert(ironman::ResolveFlightPitch("", true) == ironman::FlightPitch::DownAscends);
+static_assert(ironman::ResolveFlightPitch("Guest", true) == ironman::FlightPitch::Guest);
+static_assert(ironman::ResolveFlightPitch("DownAscends", false) == ironman::FlightPitch::DownAscends);
 
 static_assert(CheckStop(true, false, 0, 0, 0, 0, false, false) ==
               StopReason::Cancelled);

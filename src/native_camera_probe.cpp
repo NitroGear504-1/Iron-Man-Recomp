@@ -77,10 +77,7 @@ bool FlightLookProbeEnabled() {
 }
 
 ironman::FlightPitch FlightPitchOption() {
-  static const auto mode = rex::platform::GetEnvironmentValue(
-      "IRONMAN_PC_FLIGHT_PITCH").value_or("") == "DownAscends"
-      ? ironman::FlightPitch::DownAscends : ironman::FlightPitch::Guest;
-  return mode;
+  return ironman::host_flight_pitch.load(std::memory_order_relaxed);
 }
 
 bool MovementProbeEnabled() {

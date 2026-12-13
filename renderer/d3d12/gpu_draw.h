@@ -15,7 +15,8 @@ enum class NativeAliasClearKind : uint8_t {
   kNone,
   kBase720,
   kHud1440,
-  kHud1440Pitch200
+  kHud1440Pitch200,
+  kUniformDepth
 };
 enum class NativeAliasClearReject : uint8_t {
   kNone,
