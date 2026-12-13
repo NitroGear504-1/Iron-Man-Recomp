@@ -15,6 +15,15 @@ struct Rect {
   constexpr bool operator==(const Rect &) const = default;
 };
 
+constexpr std::optional<Rect> ClipRect(Rect rect, uint32_t width,
+                                       uint32_t height) {
+  rect.right = std::min(rect.right, width);
+  rect.bottom = std::min(rect.bottom, height);
+  if (rect.left >= rect.right || rect.top >= rect.bottom)
+    return std::nullopt;
+  return rect;
+}
+
 struct TileRange {
   uint32_t begin, end;
   constexpr bool Overlaps(TileRange other) const {

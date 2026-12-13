@@ -26,6 +26,12 @@ static_assert(Surface{0, 400, 6, 2, Samples::k4X, Plane::kColor}.RowPitch() == 2
 
 constexpr Rect kDepthClear{0, 0, 160, 176};
 constexpr Rect kColorClear{0, 0, 320, 352};
+// Copy destination bounds may be narrower than the source EDRAM clear.
+constexpr Rect kResolveRegion{32, 16, 144, 80};
+static_assert(ClipRect(kResolveRegion, 128, 64) == Rect{32, 16, 128, 64});
+static_assert(ClipRect(kResolveRegion, 160, 80) == kResolveRegion);
+static_assert(!ClipRect({32, 16, 32, 64}, 160, 80));
+static_assert(!ClipRect({160, 16, 176, 64}, 160, 80));
 static_assert(ProjectUniformClear(Depth(1440, 200), kDepthClear,
                                  Color(1440, 400), 400) == kColorClear);
 static_assert(ProjectUniformClear(Depth(620, 200), kDepthClear,

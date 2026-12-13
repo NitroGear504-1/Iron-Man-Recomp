@@ -1010,6 +1010,7 @@ struct Renderer {
     std::shared_ptr<CachedResource> previous;
     std::shared_ptr<CachedResource> crop_source;
     uint32_t sx = 0, sy = 0, dx = 0, dy = 0, width = 0, height = 0;
+    edram::Rect clear_region{};
     float exposure = 1;
     bool clear_sparse = false;
   };
@@ -4347,9 +4348,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
   }
   bool Resolve(const NativeIronManResolve &input) {
-    // Native resolves change texture contents without a CPU page-write event.
-    // Retire descriptor fast paths at this producer/consumer boundary.
-    frame_textures.clear();
     const auto &request = input.request;
     const bool bp_resolve = texture_probe && !request.IsCopyingDepth() &&
                            request.color_original_base == 1440 && input.pitch == 160;
@@ -4400,6 +4398,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
     cmd.dy = input.source_y;
     cmd.width = request.coordinate_info.width_div_8 * 8;
     cmd.height = request.height_div_8 * 8;
+    // The post-copy clear writes EDRAM, not guest destination memory. Keep
+    // its source rectangle independent of any clipping of the copied image.
+    if (request.IsClearingColor() || request.IsClearingDepth())
+      cmd.clear_region = {cmd.sx, cmd.sy, cmd.sx + cmd.width, cmd.sy + cmd.height};
     cmd.guest_packet = guest_draws;
     cmd.copy_dest_base = input.dest_base;
     cmd.color_samples = request.color_edram_info.msaa_samples;
@@ -4567,6 +4569,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
                            request.color_edram_info.msaa_samples);
         r.resolve_generation = ++resolve_generation;
         resolved_images[input.dest_base] = cmd.resolve;
+        // Only publication changes sampled snapshots without a CPU write.
+        frame_textures.clear();
       }
     }
     cmd.clear_color = request.IsClearingColor();
@@ -4872,22 +4876,24 @@ void main(uint3 thread : SV_DispatchThreadID) {
       }
       image.State() = D3D12_RESOURCE_STATE_GENERIC_READ;
     }
-    if (cmd.clear_color) {
-      D3D12_RECT rect{LONG(cmd.sx), LONG(cmd.sy),
-                      LONG(std::min(cmd.color_target->width,
-                                    cmd.sx + std::max(cmd.width, 1u))),
-                      LONG(std::min(cmd.color_target->height,
-                                    cmd.sy + std::max(cmd.height, 1u)))};
+    if (const auto clipped = cmd.clear_color
+                                 ? edram::ClipRect(cmd.clear_region,
+                                                   cmd.color_target->width,
+                                                   cmd.color_target->height)
+                                 : std::nullopt) {
+      const D3D12_RECT rect{LONG(clipped->left), LONG(clipped->top),
+                            LONG(clipped->right), LONG(clipped->bottom)};
       list->ClearRenderTargetView(
           cmd.color_target->rtv->GetCPUDescriptorHandleForHeapStart(),
           cmd.color, 1, &rect);
     }
-    if (cmd.clear_depth) {
-      D3D12_RECT rect{LONG(cmd.sx), LONG(cmd.sy),
-                      LONG(std::min(cmd.depth_target->width,
-                                    cmd.sx + std::max(cmd.width, 1u))),
-                      LONG(std::min(cmd.depth_target->height,
-                                    cmd.sy + std::max(cmd.height, 1u)))};
+    if (const auto clipped = cmd.clear_depth
+                                 ? edram::ClipRect(cmd.clear_region,
+                                                   cmd.depth_target->width,
+                                                   cmd.depth_target->height)
+                                 : std::nullopt) {
+      const D3D12_RECT rect{LONG(clipped->left), LONG(clipped->top),
+                            LONG(clipped->right), LONG(clipped->bottom)};
       list->ClearDepthStencilView(
           cmd.depth_target->dsv->GetCPUDescriptorHandleForHeapStart(),
           D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, cmd.depth,
@@ -5339,15 +5345,18 @@ void main(uint3 thread : SV_DispatchThreadID) {
                            draw.colors[slot].get()},
                           draw.guest_scissor, (draw.color_write_mask & (1u << slot)) != 0);
                   } else {
-                    const edram::Rect rect{
-                        command.sx, command.sy, command.sx + std::max(command.width, 1u),
-                        command.sy + std::max(command.height, 1u)};
-                    conflict = command.depth_clear_surface &&
-                               touches(*command.depth_clear_surface, rect);
+                    if (command.depth_clear_surface)
+                      if (const auto rect = edram::ClipRect(command.clear_region,
+                                                            command.depth_target->width,
+                                                            command.depth_target->height))
+                        conflict = touches(*command.depth_clear_surface, *rect);
                     if (!conflict && command.clear_color)
-                      conflict = touches(ColorSurface(*command.color_target,
-                                                      command.color_samples),
-                                         rect);
+                      if (const auto rect = edram::ClipRect(command.clear_region,
+                                                            command.color_target->width,
+                                                            command.color_target->height))
+                        conflict = touches(ColorSurface(*command.color_target,
+                                                        command.color_samples),
+                                           *rect);
                   }
                   if (conflict) {
                     operation.rejection = "intervening_edram_write";
