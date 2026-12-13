@@ -16,6 +16,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -44,6 +45,7 @@
 #include "manual_telemetry.h"
 #include "pipeline_cache.h"
 #include "pso_workers.h"
+#include "texture_content.h"
 #include "texture_heaps.h"
 #include "video_memory.h"
 using Microsoft::WRL::ComPtr;
@@ -169,6 +171,7 @@ struct CachedResource {
   uint32_t logical_width = 0, logical_height = 0, tile_x = 0, tile_y = 0;
   uint64_t alias_version = 0;
   uint64_t resolve_generation = 0;
+  uint64_t texture_content_key = 0;
   D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COPY_DEST;
   D3D12_RESOURCE_STATES &State() { return backing ? backing->state : state; }
 };
@@ -1011,14 +1014,17 @@ struct Renderer {
     bool clear_sparse = false;
   };
   std::vector<Command> commands;
+  std::vector<size_t> uniform_depth_candidates;
   struct FrameJob {
     std::vector<Draw> draws;
     std::vector<Command> commands;
+    std::vector<size_t> uniform_depth_candidates;
     std::shared_ptr<CachedResource> front;
     std::shared_ptr<ColorTarget> main;
     uint64_t number = 0;
-    bool capture = false, audit = false, snapshot = false;
+    bool capture = false, audit = false, snapshot = false, capture_bindings = false;
     std::string csv_prefix, csv_suffix;
+    std::array<uint64_t, 5> geometry_stats{};
     std::array<std::array<float, 4>, 256> gamma{};
   } job;
   // One prepared frame may be in flight on the recording thread.
@@ -1081,6 +1087,7 @@ struct Renderer {
   bool skip_range_enabled = false;
   uint32_t skip_frame_start = 0, skip_packet_start = 0, skip_packet_end = 0;
   bool alias_clears = true;
+  bool texture_probe = false;
   bool hud_alias_clear = true;
   bool hud_alias_probe = false;
   bool hud03_probe = false;
@@ -1089,9 +1096,9 @@ struct Renderer {
   bool camera_probe = false;
   bool combat_capture = false;
   uint32_t capture_interval = 0;
+  uint32_t capture_first = 0, capture_count = 0;
   uint32_t capture_once = 0;
   bool metadata = false;
-  uint32_t native_alias_clears = 0;
   bool AuditFrame() const { return audit && frame >= 1200 && frame % 600 == 0; }
   uint32_t offscreen_draws = 0, native_depth_resolves = 0,
            native_color_conversions = 0;
@@ -1126,6 +1133,10 @@ struct Renderer {
       return true;
     return capture_interval && (frame == 1 || frame == 60 || frame == 300 ||
                                 frame % capture_interval == 0);
+  }
+  bool CaptureWindow() const {
+    return capture_count && frame >= capture_first &&
+           frame - capture_first < capture_count;
   }
   void Fail(const char *stage, const char *error, uint64_t failed_frame,
             uint32_t packet) noexcept {
@@ -1168,6 +1179,21 @@ struct Renderer {
     GetEnvironmentVariableA("IRONMAN_NATIVE_CAPTURE_FRAME", capture_option,
                             sizeof(capture_option));
     capture_once = uint32_t(std::strtoul(capture_option, nullptr, 10));
+    char window[32]{};
+    const auto window_length = GetEnvironmentVariableA(
+        "IRONMAN_NATIVE_CAPTURE_WINDOW", window, sizeof(window));
+    if (window_length && window_length < sizeof(window)) {
+      const char *end = window + window_length;
+      uint32_t first = 0, count = 0;
+      const auto start = std::from_chars(window, end, first);
+      if (start.ec == std::errc{} && first && start.ptr != end && *start.ptr == ':') {
+        const auto length = std::from_chars(start.ptr + 1, end, count);
+        if (length.ec == std::errc{} && length.ptr == end && count && count <= 32) {
+          capture_first = first;
+          capture_count = count;
+        }
+      }
+    }
     char pool_option[16]{};
     if (GetEnvironmentVariableA("IRONMAN_NATIVE_RESOLVE_POOL_MIB", pool_option,
                                 sizeof(pool_option)))
@@ -1222,6 +1248,7 @@ struct Renderer {
     suppress_reticle = option("IRONMAN_NATIVE_SUPPRESS_RETICLE");
     skip_range_enabled = option("IRONMAN_NATIVE_SKIP_RANGE");
     ptc_trace = option("IRONMAN_PTC_TRACE");
+    texture_probe = option("IRONMAN_NATIVE_TEXTURE_PROBE") || ptc_trace;
     f10_target_inputs = option("IRONMAN_F10_TARGET_INPUTS");
     suppress_bc1_producer = option("IRONMAN_NATIVE_SUPPRESS_BC1_PRODUCER");
     {
@@ -1934,6 +1961,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
   uint64_t PtcSeq() { return ++ptc_seq; }
   std::shared_ptr<CachedResource> GetTexture(const NativeTexture &t) {
     auto begin = Clock::now();
+    // Linear byte planes can be updated through physical mappings that do
+    // not raise the SDK's virtual write-watch callbacks. Neither a matching
+    // descriptor epoch nor a matching page version proves their bytes are
+    // current; validate the upload contents at the point of sampling.
+    const bool verify_live_content =
+        !t.info.is_tiled && t.info.format == xenos::TextureFormat::k_8;
     const uint64_t descriptor =
         Mix(Mix(Hash(&t.fetch, sizeof(t.fetch)), t.binding.is_signed),
             uint32_t(t.binding.dimension));
@@ -1943,20 +1976,21 @@ void main(uint3 thread : SV_DispatchThreadID) {
     // served from a render-target resolve (gt_resolve), and its green/keyed
     // counts (reticle_key_check). Gated to small textures to avoid spam.
     const bool diag_small =
-        t.binding.dimension == xenos::FetchOpDimension::k2D &&
+        texture_probe && t.binding.dimension == xenos::FetchOpDimension::k2D &&
         t.fetch.size_2d.width + 1 <= 128 && t.fetch.size_2d.height + 1 <= 128;
     const bool diag_tick = (frame % 60 == 0);
     const uint32_t ptc_addr = t.fetch.base_address << 12;
     const bool ptc_watch = PtcWatched(ptc_addr);
     if (auto it = frame_textures.find(descriptor);
-        it != frame_textures.end() && it->second.epoch == epoch) {
+        it != frame_textures.end() &&
+        ironman::TextureVersionMatches(verify_live_content, it->second.epoch, epoch)) {
       ++texture_hits;
       if (ptc_watch)
         target_log << "{\"event\":\"ptc_tex_frame_hit\",\"seq\":" << PtcSeq()
                    << ",\"frame\":" << frame << ",\"packet\":" << guest_draws
                    << ",\"addr\":" << ptc_addr << ",\"cached_null\":"
                    << (it->second.resource ? 0 : 1) << "}\n";
-      if (it->second.resource && it->second.resource->width == 58 &&
+      if (texture_probe && it->second.resource && it->second.resource->width == 58 &&
           it->second.resource->height == 58) {
         std::lock_guard<std::mutex> lock(texture_trace_mutex);
         texture_trace << "{\"event\":\"gt_frame\",\"dxgi\":"
@@ -2084,8 +2118,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
                        << ",\"phys_begin\":" << it->second->physical_begin
                        << ",\"phys_end\":" << it->second->physical_end
                        << "}\n";
-          if ((diag_small && diag_tick) ||
-              (view->width == 58 && view->height == 58)) {
+          if (texture_probe && ((diag_small && diag_tick) ||
+                                (view->width == 58 && view->height == 58))) {
             std::lock_guard<std::mutex> lock(texture_trace_mutex);
             texture_trace << "{\"event\":\"gt_resolve\",\"w\":"
                           << (t.fetch.size_2d.width + 1) << ",\"h\":"
@@ -2168,13 +2202,27 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     const uint64_t storage =
         Mix(Hash(&t.info, sizeof(t.info)), uint32_t(format));
+    const std::span<const uint8_t> source(t.data, t.size);
+    const bool capture_texture = CaptureWindow();
     ScopeGuard memory_lock;
     uint64_t version = 0;
     if (texture_watch.watch) {
       memory_lock =
           texture_watch.Lock(t.info.memory.base_address, t.size, version);
       auto found = texture_versions.find(storage);
-      if (found != texture_versions.end() && found->second.version == version) {
+      if (found != texture_versions.end() &&
+          ironman::TextureVersionMatches(verify_live_content, found->second.version, version)) {
+        if (capture_texture) {
+          const uint64_t live = Mix(Mix(storage, t.size), ironman::TextureContentHash(source));
+          std::lock_guard<std::mutex> lock(texture_trace_mutex);
+          texture_trace << "{\"frame\":" << frame
+                        << ",\"address\":" << t.info.memory.base_address
+                        << ",\"size\":" << t.size
+                        << ",\"format\":" << uint32_t(t.info.format)
+                        << ",\"version\":" << version << ",\"version_hit\":1"
+                        << ",\"content_key\":" << found->second.resource->texture_content_key
+                        << ",\"live_content_key\":" << live << "}\n";
+        }
         ++texture_hits;
         found->second.resource->last_frame = frame;
         frame_textures[descriptor] = {found->second.resource, epoch};
@@ -2183,30 +2231,40 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     auto after_watch = Clock::now();
     // Sampler state and SRV swizzles don't change texture storage identity.
+    // Keep the owner/version fast path above, but after a write do not revive
+    // an old upload just because the initial bytes are unchanged.
     hash_bytes += t.size;
-    const size_t hash_sample = std::min<size_t>(t.size, 65536);
-    uint64_t key = Mix(Mix(storage, t.size), Hash(t.data, hash_sample));
-    if (frame % 60 == 0) {
+    const uint64_t key = Mix(Mix(storage, t.size), ironman::TextureContentHash(source));
+    const auto cached = textures.find(key);
+    if ((texture_probe && diag_tick) || capture_texture) {
       std::lock_guard<std::mutex> lock(texture_trace_mutex);
       texture_trace << "{\"frame\":" << frame
                     << ",\"address\":" << t.info.memory.base_address
                     << ",\"size\":" << t.size
                     << ",\"format\":" << uint32_t(t.info.format)
+                    << ",\"verify_live_content\":" << verify_live_content
                     << ",\"storage\":" << storage << ",\"version\":" << version
-                    << ",\"content_key\":" << key << ",\"watch_ms\":"
+                    << ",\"content_key\":" << key
+                    << ",\"cache_hit\":" << (cached != textures.end())
+                    << ",\"watch_ms\":"
                     << std::chrono::duration<double, std::milli>(after_watch -
                                                                  begin)
                            .count()
                     << ",\"hash_ms\":"
                     << std::chrono::duration<double, std::milli>(Clock::now() -
                                                                  after_watch)
-                           .count()
-                    << "}\n";
+                           .count();
+      if (capture_texture)
+        texture_trace << ",\"legacy_prefix_key\":"
+                      << Mix(Mix(storage, t.size),
+                             ironman::TextureContentHash(
+                                 source.first(std::min(source.size(), size_t{65536}))));
+      texture_trace << "}\n";
     }
-    if (auto it = textures.find(key); it != textures.end()) {
+    if (auto it = cached; it != textures.end()) {
       ++texture_hits;
       it->second->last_frame = frame;
-      if (it->second->width == 58 && it->second->height == 58) {
+      if (texture_probe && it->second->width == 58 && it->second->height == 58) {
         std::lock_guard<std::mutex> lock(texture_trace_mutex);
         texture_trace << "{\"event\":\"gt_cache\",\"dxgi\":"
                       << int(it->second->format) << "}\n";
@@ -2266,7 +2324,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                            block_log2))
                      : (y + oy) * layout.base.row_pitch_bytes + (x + ox) * bpb);
             if (uint64_t(offset) + bpb > t.size) {
-              if (frame % 60 == 0)
+              if (texture_probe && diag_tick)
                 texture_trace
                     << "{\"layout_failure\":true,\"address\":"
                     << t.info.memory.base_address << ",\"width\":" << width
@@ -2312,7 +2370,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       // bytes (BC1-style). Nibble for pixel p (0..15) is byte p/2, high/low nibble
       // p%2. Expand 4-bit alpha to 8-bit via *17. Reports alpha histogram +
       // corner texels. No render change.
-      if (guest_format == 19 && width == 58 && height == 58 && layers == 1 &&
+      if (texture_probe && guest_format == 19 && width == 58 && height == 58 && layers == 1 &&
           !decode_gpu) {
         const uint32_t bpb2 = 16;
         const uint32_t nx2 = nx, ny2 = ny;
@@ -2490,7 +2548,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       // block, producing the black pentagon. Also exports the post-swap (GPU-
       // visible) decode as PGM (alpha) + PPM (RGB over black) for visual
       // inspection. No render change.
-      if (guest_format == 18 && width == 32 && height == 32 && layers == 1 &&
+      if (texture_probe && guest_format == 18 && width == 32 && height == 32 && layers == 1 &&
           !decode_gpu) {
         const uint32_t bpb1 = 8, nx1 = nx, ny1 = ny;
         // Block (5,2) covers texels x=20..23, y=8..11; texel (20,8) is px0 py0.
@@ -2712,7 +2770,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
             ++green_px;
         }
       }
-      {
+      if (texture_probe) {
         std::lock_guard<std::mutex> lock(texture_trace_mutex);
         texture_trace << "{\"event\":\"reticle_key_check\",\"w\":" << width
                       << ",\"h\":" << height << ",\"gf\":" << guest_format
@@ -2747,7 +2805,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
           reticle_colorkey_count++;
           // Captured diagnostic (texture-cache.jsonl), not stderr-only, so the
           // next F10 capture confirms the colorkey executed and shows counts.
-          {
+          if (texture_probe) {
             std::lock_guard<std::mutex> lock(texture_trace_mutex);
             texture_trace << "{\"event\":\"reticle_colorkey\",\"width\":" << width
                           << ",\"height\":" << height
@@ -2845,6 +2903,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
       texture_pool.push_back(r);
     r->upload = r->staging;
     r->gpu_untile = decode_gpu;
+    r->texture_content_key = key;
+    r->physical_begin = t.info.memory.base_address;
+    r->physical_end = r->physical_begin + t.size;
+    r->guest_format = guest_format;
     // Content guard (Phase 8): for CPU-decoded BC1, flag resources whose
     // entire base-level block array (nx*ny blocks, 8 bytes each) is zero
     // bytes. All-zero BC1 blocks decode to opaque black with no content, and
@@ -2853,7 +2915,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     // resources; nonzero content never sets it, so suppression can never
     // touch a texture carrying real data.
     r->blocks_zero = false;
-    if (!decode_gpu && guest_format == 18 && nx && ny &&
+    if (suppress_bc1_producer && !decode_gpu && guest_format == 18 && nx && ny &&
         linear.size() >= size_t(nx) * ny * bpb) {
       const size_t meaningful = size_t(nx) * ny * bpb;
       r->blocks_zero = true;
@@ -3330,7 +3392,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
           pack_alias_clear(in.alias_clear_depth, in.alias_clear_stencil);
       for (unsigned i = 0; i < 4; ++i)
         d.alias_clear_color[i] = float((packed >> (i * 8)) & 255) / 255.0f;
-      ++native_alias_clears;
       if (AuditFrame()) {
         const auto &rect = d.alias_clear_rects.front();
         audit_log << "{\"event\":\"native_alias_clear\",\"frame\":" << frame
@@ -3429,7 +3490,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
           for (unsigned i = 0; i < 4; ++i)
             d.alias_clear_color[i] =
                 float((packed >> (i * 8)) & 255) / 255.0f;
-          ++native_alias_clears;
           log_hud_alias_clear("hud_alias_clear", "matched", "none");
         }
       }
@@ -3682,7 +3742,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       // Narrow probe: the defective reticle draw (verified ps_key 8274906060710989791,
       // which is shared with other draws, so also require the bound texture to be
       // 58x58). Logs the resource actually bound to the reticle draw itself.
-      if (uint64_t(in.ps_key) == 8274906060710989791ull && image &&
+      if (texture_probe && uint64_t(in.ps_key) == 8274906060710989791ull && image &&
           image->width == 58 && image->height == 58) {
         std::lock_guard<std::mutex> lock(texture_trace_mutex);
         texture_trace << "{\"event\":\"reticle_draw_tex\",\"dxgi\":"
@@ -3695,7 +3755,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       // blend, scissor, viewport, vertex/index counts, and the first vertex's
       // position+UV so we can confirm UVs reference the intended reticle pixels
       // and whether hud_alpha/alpha-test fires. Read-only; no render change.
-      if (uint64_t(in.ps_key) == 8274906060710989791ull && image &&
+      if (texture_probe && uint64_t(in.ps_key) == 8274906060710989791ull && image &&
           image->width == 58 && image->height == 58) {
         std::lock_guard<std::mutex> lock(texture_trace_mutex);
         const auto blend = regs.Get<xenos::reg::RB_BLENDCONTROL>();
@@ -3750,7 +3810,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       // interpolated vertex alpha. Read-only; no render change. Gated to the two
       // candidate addresses so the cap is not exhausted by unrelated 32x32 BC1
       // textures (tan/blue) before the black polygon appears.
-      {
+      if (texture_probe) {
         const uint32_t taddr = t.info.memory.base_address;
         if (image && image->width == 32 && image->height == 32 &&
             (image->format == DXGI_FORMAT_BC1_UNORM ||
@@ -4037,6 +4097,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
     Command command;
     command.draw = draws.size();
     command.guest_packet = d.guest_packet;
+    if (alias_clears && !no_depth &&
+        d.alias_clear_kind == NativeAliasClearKind::kUniformDepth &&
+        d.alias_clear_surface)
+      uniform_depth_candidates.push_back(commands.size());
     commands.push_back(std::move(command));
     draws.push_back(std::move(d));
     cache_ms +=
@@ -4287,7 +4351,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     // Retire descriptor fast paths at this producer/consumer boundary.
     frame_textures.clear();
     const auto &request = input.request;
-    const bool bp_resolve = !request.IsCopyingDepth() &&
+    const bool bp_resolve = texture_probe && !request.IsCopyingDepth() &&
                            request.color_original_base == 1440 && input.pitch == 160;
     if (bp_resolve) {
       target_log << "{\"kind\":\"resolve_attempt\",\"frame\":" << frame
@@ -4980,18 +5044,13 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
   }
   void PlanUniformDepthAliases(std::vector<Draw> &draws,
-                               const std::vector<Command> &commands) {
-    if (!alias_clears || no_depth)
-      return;
+                               const std::vector<Command> &commands,
+                               const std::vector<size_t> &candidates) {
     constexpr size_t kWorkWindow = 128;
-    for (size_t i = 0; i < commands.size(); ++i) {
-      if (commands[i].draw == SIZE_MAX)
+    for (size_t i : candidates) {
+      if (i + 1 >= commands.size() || commands[i + 1].draw == SIZE_MAX)
         continue;
       auto &clear = draws[commands[i].draw];
-      if (clear.alias_clear_kind != NativeAliasClearKind::kUniformDepth ||
-          !clear.alias_clear_surface || i + 1 >= commands.size() ||
-          commands[i + 1].draw == SIZE_MAX)
-        continue;
       const auto &first = draws[commands[i + 1].draw];
       const auto &target = first.colors[0];
       if (!target || first.color_write_mask != 1 ||
@@ -5059,7 +5118,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     render_frame = frame;
     auto &draws = job.draws;
     auto &commands = job.commands;
-    PlanUniformDepthAliases(draws, commands);
+    uint32_t executed_alias_clears = 0;
+    PlanUniformDepthAliases(draws, commands, job.uniform_depth_candidates);
     const unsigned slot = swap->GetCurrentBackBufferIndex();
     auto &f = frames[slot];
     auto wait_start = Clock::now();
@@ -5546,8 +5606,19 @@ void main(uint3 thread : SV_DispatchThreadID) {
     ironman_trace::Stream hud03_images;
     const auto snapshot_folder =
         output / ("manual-frame-" + std::to_string(frame));
-    if (job.snapshot) {
-      std::ofstream bindings(snapshot_folder / "om-bindings.jsonl");
+    if (job.snapshot || job.capture_bindings) {
+      const auto binding_path = job.snapshot
+          ? snapshot_folder / "om-bindings.jsonl"
+          : output / ("frame_" + std::to_string(frame) + "-bindings.jsonl");
+      std::ofstream bindings(binding_path);
+      if (job.capture_bindings) {
+        bindings << "{\"kind\":\"presentation\",\"source\":\""
+                 << (job.front ? "resolve" : job.main ? "main" : "none")
+                 << "\",\"generation\":" << (job.front ? job.front->resolve_generation : 0)
+                 << ",\"gamma_red\":[" << job.gamma[0][0] << ',' << job.gamma[64][0]
+                 << ',' << job.gamma[128][0] << ',' << job.gamma[192][0]
+                 << ',' << job.gamma[255][0] << "]}\n";
+      }
       constexpr size_t kMaxSnapshotCommands = 4096;
       for (size_t i = 0; i < std::min(commands.size(), kMaxSnapshotCommands); ++i) {
         const auto &cmd = commands[i];
@@ -5581,10 +5652,16 @@ void main(uint3 thread : SV_DispatchThreadID) {
           if (!t) { bindings << "null"; continue; }
           bindings << "{\"address\":" << t->physical_begin << ",\"format\":" << t->guest_format
                    << ",\"generation\":" << t->resolve_generation << ",\"width\":" << t->width
-                   << ",\"height\":" << t->height << ",\"swizzle\":" << d.swizzles[j] << '}';
+                   << ",\"height\":" << t->height << ",\"swizzle\":" << d.swizzles[j];
+          if (job.capture_bindings)
+            bindings << ",\"native_resolve\":" << t->native_resolve
+                     << ",\"dxgi_format\":" << uint32_t(t->format);
+          bindings << '}';
         }
         bindings << "]}\n";
       }
+    }
+    if (job.snapshot) {
       snapshot_images.open(snapshot_folder / "gpu-inputs.csv");
       snapshot_images
           << "packet,texture,name,format,width,height,offset,row_pitch,bytes\n";
@@ -6248,7 +6325,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
               hud03_operation->target->rtv->GetCPUDescriptorHandleForHeapStart(),
               d.alias_clear_color, UINT(d.alias_clear_rects.size()),
               d.alias_clear_rects.data());
-          ++native_alias_clears;
+          ++executed_alias_clears;
           if (hud03_probe) {
             g_hud03_probe_log.RecordEvent(
                 frame, d.guest_packet, "executed",
@@ -6276,8 +6353,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
             d.alias_clear_target->rtv->GetCPUDescriptorHandleForHeapStart(),
             d.alias_clear_color, UINT(d.alias_clear_rects.size()),
             d.alias_clear_rects.data());
-        if (d.alias_clear_kind == NativeAliasClearKind::kUniformDepth)
-          ++native_alias_clears;
+        ++executed_alias_clears;
       }
       if (ui_depth_draw)
         capture_ui_target(command_index, "after_depth_draw");
@@ -6579,7 +6655,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
     manual_telemetry.GpuSample(last_gpu, last_gpu_frame);
     csv << job.csv_prefix << ',' << submit_ms << ',' << wait_ms << ','
         << present_ms << ',' << last_gpu << ',' << last_gpu_frame
-        << job.csv_suffix << '\n';
+        << job.csv_suffix << ',' << executed_alias_clears;
+    for (const auto metric : job.geometry_stats)
+      csv << ',' << metric;
+    csv << '\n';
     worker_profile << frame << ','
                    << std::chrono::duration<double, std::milli>(Clock::now() -
                                                                 worker_start)
@@ -6938,6 +7017,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     job.commands.clear();
     job.draws.swap(draws);
     job.commands.swap(commands);
+    job.uniform_depth_candidates.clear();
+    job.uniform_depth_candidates.swap(uniform_depth_candidates);
     job.number = frame;
     for (unsigned i = 0; i < 256; ++i) {
       const uint32_t entry =
@@ -6949,7 +7030,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     job.snapshot = frame == snapshot_frame;
     if (replay_active)
       replay_frame.store(frame, std::memory_order_relaxed);
-    job.capture = Capture() || job.snapshot || replay_requested;
+    job.capture_bindings = CaptureWindow();
+    job.capture = Capture() || job.snapshot || job.capture_bindings || replay_requested;
     job.audit = AuditFrame() || job.snapshot;
     if (job.snapshot) {
       snapshot_log << "{\"event\":\"end\",\"source_bytes\":" << snapshot_bytes
@@ -6986,13 +7068,13 @@ void main(uint3 thread : SV_DispatchThreadID) {
            << double(resolve_bytes) / (1024 * 1024) << ','
            << double(texture_bytes) / (1024 * 1024) << ','
            << resolved_images.size() << ',' << alias_invalidations << ','
-           << skipped[2] << ',' << native_alias_clears
-           << ',' << geometry_arena.LiveBytes() << ',' << geometry_arena.Cursor()
-           << ',' << geometry_arena.AllocatedTotal() << ',' << geometry_arena.ReusedTotal()
-           << ',' << geometry_arena.RetiredTotal();
+           << skipped[2];
 
     job.csv_prefix = prefix.str();
     job.csv_suffix = suffix.str();
+    job.geometry_stats = {geometry_arena.LiveBytes(), geometry_arena.Cursor(),
+                          geometry_arena.AllocatedTotal(), geometry_arena.ReusedTotal(),
+                          geometry_arena.RetiredTotal()};
     if (async_submit) {
       submit_state.store(1, std::memory_order_release);
       submit_state.notify_one();
@@ -7151,7 +7233,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
     texture_decode_ms = texture_allocate_ms = 0;
     offscreen_draws = native_depth_resolves = native_color_conversions =
         alias_invalidations = 0;
-    native_alias_clears = 0;
     previous_gc_ms =
         std::chrono::duration<double, std::milli>(Clock::now() - gc_start)
             .count();
@@ -7193,6 +7274,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     worker_profile.close();
     job.draws.clear();
     job.commands.clear();
+    job.uniform_depth_candidates.clear();
     job.front.reset();
     job.main.reset();
     manual_telemetry.Close();
@@ -7236,6 +7318,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     texture_pool.clear();
     texture_versions.clear();
     commands.clear();
+    uniform_depth_candidates.clear();
     resolved_images.clear();
     resolve_pool.clear();
     native_images.clear();

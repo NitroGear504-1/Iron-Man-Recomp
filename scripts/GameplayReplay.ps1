@@ -22,6 +22,8 @@ param(
     [ValidateSet('Guest','DownAscends')][string]$FlightPitch,
     [switch]$Diagnostic,
     [switch]$CaptureMarkers,
+    [ValidatePattern('^[1-9][0-9]{0,8}:([1-9]|[12][0-9]|3[0-2])$')]
+    [string]$CaptureWindow,
     [ValidateRange(1,255)][int]$ArenaMiB,
     [switch]$Fixture
 )
@@ -39,8 +41,8 @@ if(!$PSBoundParameters.ContainsKey('Seconds')){
     if($Action -eq 'Record' -and $Fixture){ $Seconds=75 }
 }
 if($Action -in 'Replay','Compare' -and !$Seconds){throw 'Replay requires a bounded duration.'}
-if(($CaptureMarkers -or $ArenaMiB) -and $Action -notin 'Replay','Compare'){
-    throw '-CaptureMarkers and -ArenaMiB apply only to replay or comparison.'
+if(($CaptureMarkers -or $CaptureWindow -or $ArenaMiB) -and $Action -notin 'Replay','Compare'){
+    throw 'Capture options and -ArenaMiB apply only to replay or comparison.'
 }
 $session=Join-Path $store "recordings/$Name"
 $manifestPath=Join-Path $session 'recording.json'
@@ -58,6 +60,9 @@ function Run-Title([string]$Runtime,[string]$Run,[string]$RunMode,[string]$Title
     }
     if(($CaptureMarkers -or $ArenaMiB) -and !$exports.Contains("IronManReplayFatal`0")){
         throw 'Marker capture and arena stress require a GRD-02 runtime.'
+    }
+    if($CaptureWindow -and !$exports.Contains("IRONMAN_NATIVE_CAPTURE_WINDOW`0")){
+        throw 'The selected runtime does not support consecutive capture windows.'
     }
     $runFlightPitch=if($FlightPitch){$FlightPitch}elseif($identity.flightPitch){$identity.flightPitch}else{'Guest'}
     if($runFlightPitch -ne 'Guest' -and
@@ -90,9 +95,11 @@ function Run-Title([string]$Runtime,[string]$Run,[string]$RunMode,[string]$Title
         $env:IRONMAN_GRD_CANCEL=$cancel
         $env:IRONMAN_PC_FLIGHT_PITCH=$runFlightPitch
         if($CaptureMarkers){ $env:IRONMAN_GRD_CAPTURE_MARKERS='1' }
+        if($CaptureWindow){ $env:IRONMAN_NATIVE_CAPTURE_WINDOW=$CaptureWindow }
         if($ArenaMiB){ $env:IRONMAN_GRD_ARENA_MIB=[string]$ArenaMiB }
         if($Fixture){ $env:IRONMAN_GRD_FIXTURE='1' }
         if($Diagnostic){
+            $env:IRONMAN_NATIVE_TEXTURE_PROBE='1'
             $env:IRONMAN_NATIVE_HUD03_PROBE='1'
             $env:IRONMAN_NATIVE_HUD_ALIAS_PROBE='1'
             $env:IRONMAN_NATIVE_HUD03_RADAR_READBACK='1'
@@ -119,6 +126,7 @@ function Run-Title([string]$Runtime,[string]$Run,[string]$RunMode,[string]$Title
         schema=1; mode=$RunMode; reason=$reason; native=$native; error=$gameFailure
         runtime=$Runtime; binaries=$bin; run=$Run; sourceProfile=$identity.profile
         arenaMiB=if($ArenaMiB){$ArenaMiB}else{256}; captureMarkers=[bool]$CaptureMarkers
+        captureWindow=$CaptureWindow
         flightPitch=$runFlightPitch
     }
     ConvertTo-Json -InputObject $summary -Depth 7 | Set-Content -LiteralPath (Join-Path $Run 'summary.json')
