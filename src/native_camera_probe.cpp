@@ -2,6 +2,8 @@
 
 #include "generated/default/IronMan_funcs.h"
 #include "native_camera_control.h"
+#include "runtime/flight_steering.h"
+#include "runtime/tick_clock.h"
 
 #include <rex/logging/log_category.h>
 #include <rex/ppc/call.h>
@@ -72,6 +74,13 @@ bool FlightLookProbeEnabled() {
   static const bool enabled = rex::platform::GetEnvironmentValue(
       "IRONMAN_FLIGHT_LOOK_PROBE").value_or("") == "1";
   return enabled;
+}
+
+ironman::FlightPitch FlightPitchOption() {
+  static const auto mode = rex::platform::GetEnvironmentValue(
+      "IRONMAN_PC_FLIGHT_PITCH").value_or("") == "DownAscends"
+      ? ironman::FlightPitch::DownAscends : ironman::FlightPitch::Guest;
+  return mode;
 }
 
 bool MovementProbeEnabled() {
@@ -453,7 +462,9 @@ void OpenFiles(Probe& probe) {
              "request_epoch,request_age_us,input_x,input_y,input_z,invert_x,invert_z,"
              "native_x,native_z,final_x,final_z,adapted,target_damp_calls,manual_damp_calls,"
              "relative_before_x,relative_before_z,relative_after_x,relative_after_z,"
-             "look2240,look2241,look2242,look2243,look2244,look2245,look2246,look2247,look2248\n";
+             "look2240,look2241,look2242,look2243,look2244,look2245,look2246,look2247,look2248,"
+             "steer_z,steer_invert_z,body_forward_y_before,body_forward_y_after,"
+             "guest_tick,steer_override,steer_damper_z\n";
       probe.flight.flush();
     }
   }
@@ -1296,10 +1307,18 @@ class FlightObservationScope {
     for (unsigned i = 0; i < 3; ++i) input[i] = LoadGuestFloat(base, actor + 48 + i * 4);
     invert_x = LoadGuestU32(base, character + 48);
     invert_z = LoadGuestU32(base, character + 52);
+    if (FlightLookProbeEnabled() || FlightPitchOption() != ironman::FlightPitch::Guest) {
+      // The guest's flight steering is independent of relative look (input
+      // +56 and character +52). Sample it without changing either path.
+      steer_z = LoadGuestFloat(base, actor + 40);
+      steer_invert_z = LoadGuestU32(base, character + 56);
+      body_forward_y = LoadGuestFloat(base, actor + 196);
+    }
     relative_x = LoadGuestFloat(base, actor + 80);
     relative_z = LoadGuestFloat(base, actor + 88);
     generation = ironman::camera_control::GetNativeYawIntent().generation;
     time_us = ironman::camera_probe::NowMicroseconds();
+    tick = ironman_tick::sequence.load(std::memory_order_relaxed) / 2;
     active = true;
     g_flight_observation = this;
   }
@@ -1324,7 +1343,9 @@ class FlightObservationScope {
         << ',' << LoadGuestFloat(base, actor + 88);
     for (unsigned i = 0; i < 9; ++i)
       probe.flight << ',' << LoadGuestFloat(base, actor + 224 + (i / 3) * 16 + (i % 3) * 4);
-    probe.flight << '\n';
+    probe.flight << ',' << steer_z << ',' << steer_invert_z << ','
+                 << body_forward_y << ',' << LoadGuestFloat(base, actor + 196)
+                 << ',' << tick << ',' << steer_override << ',' << steer_damper_z << '\n';
     if (++probe.flight_rows % 128 == 0) probe.flight.flush();
   }
   bool Boundary(const PPCContext& c) const {
@@ -1375,6 +1396,11 @@ class FlightObservationScope {
   uint64_t generation = 0, time_us = 0;
   double dt = 0, scale = 0;
   float input[3] = {}, relative_x = 0, relative_z = 0, final_x = 0, final_z = 0;
+  float steer_z = 0, body_forward_y = 0;
+  float steer_damper_z = 0;
+  uint64_t tick = 0;
+  bool steer_override = false;
+  uint32_t steer_invert_z = 0;
   bool active = false, seen = false, callee_preserved = false, abi_valid = false;
   bool request_seen = false, adapted = false;
   unsigned target_calls = 0, manual_calls = 0;
@@ -2711,7 +2737,8 @@ REX_HOOK_RAW(sub_825B7050) {
 extern "C" REX_FUNC(__imp__sub_822C0370);
 REX_HOOK_RAW(sub_822C0370) {
   std::optional<FlightObservationScope> flight;
-  if (FlightLookProbeEnabled() || ironman::camera_control::FlightLookEnabled())
+  if (FlightLookProbeEnabled() || ironman::camera_control::FlightLookEnabled() ||
+      FlightPitchOption() != ironman::FlightPitch::Guest)
     flight.emplace(ctx, base);
   if (ironman::camera_probe::CameraContextProbeEnabled() &&
       ironman::camera_probe::PlayerIdentityReady() &&
@@ -2723,6 +2750,28 @@ REX_HOOK_RAW(sub_822C0370) {
 
 extern "C" REX_FUNC(__imp__sub_8229D3F0);
 REX_HOOK_RAW(sub_8229D3F0) {
+  if (auto* o = g_flight_observation;
+      o && uint32_t(ctx.lr) == 0x822C04EC && ctx.r4.u32 == o->actor + 64 &&
+      ctx.r1.u32 == o->sp - 400 && ctx.r5.u32 == ctx.r1.u32 + 80) {
+    const uint32_t field = ctx.r5.u32 + 8;
+    const float original = LoadGuestFloat(base, field);
+    o->steer_damper_z = original;
+    if (auto steer = ironman::FlightSteeringOverride(
+            FlightPitchOption(), float(double(o->steer_z) * o->scale),
+            o->steer_invert_z != 0, original)) {
+      // Only the caller-owned scratch vector is changed, not an actor,
+      // character preference, input device, or relative-look vector.
+      auto* slot = const_cast<uint8_t*>(base) + field;
+      const uint32_t encoded = std::byteswap(std::bit_cast<uint32_t>(*steer));
+      const uint32_t saved = std::byteswap(std::bit_cast<uint32_t>(original));
+      std::memcpy(slot, &encoded, sizeof(encoded));
+      o->steer_damper_z = *steer;
+      o->steer_override = true;
+      __imp__sub_8229D3F0(ctx, base);
+      std::memcpy(slot, &saved, sizeof(saved));
+      return;
+    }
+  }
   if (auto* o = g_flight_observation; o && ctx.r4.u32 == o->actor + 80) {
     if (uint32_t(ctx.lr) == 0x822C09BC) ++o->target_calls;
     if (uint32_t(ctx.lr) == 0x822C0A0C) ++o->manual_calls;

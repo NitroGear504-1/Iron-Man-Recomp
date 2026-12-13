@@ -26,6 +26,7 @@
 #include "native_camera_probe.h"
 #include "native_camera_control.h"
 #include "native_mouse_camera.h"
+#include "runtime/gameplay_replay.h"
 
 namespace {
 
@@ -43,6 +44,7 @@ class IronmanApp : public rex::app::TitleApp {
 
  protected:
   void OnRun() override {
+    auto gameplay_replay = ironman::replay::Start();
     // Exercise the real graceful shutdown path in unattended diagnostics. Zero
     // (the default) leaves ordinary play unlimited; this never kills a process.
     const auto duration = rex::platform::GetEnvironmentValue("IRONMAN_TEST_SECONDS").value_or("");
@@ -527,11 +529,17 @@ class IronmanApp : public rex::app::TitleApp {
           std::this_thread::sleep_for(std::chrono::milliseconds(50));
         if (!stop.stop_requested()) {
           std::fprintf(stderr, "IronMan: diagnostic timer requesting graceful shutdown.\n");
+          ironman::replay::Timeout();
           rex::app::RequestShutdown(0);
         }
       });
     }
     TitleApp::OnRun();
+    if (gameplay_replay.joinable()) {
+      gameplay_replay.request_stop();
+      gameplay_replay.join();
+      ironman::replay::Finish();
+    }
     frame_monitor.request_stop();
     shutdown_timer.request_stop();
     keyboard_mouse.request_stop();

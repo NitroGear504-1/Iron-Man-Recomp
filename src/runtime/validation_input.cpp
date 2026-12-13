@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "gameplay_replay.h"
 #include "tick_clock.h"
 #include <chrono>
 #include <cstdio>
@@ -24,6 +25,23 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
     return;
   }
   original(ctx, base);
+  const bool replay_active = ironman::replay::Active();
+  auto* guest_state = output ? reinterpret_cast<rex::xam::X_INPUT_STATE*>(base + output) : nullptr;
+  if (replay_active && ironman::replay::Playback()) {
+    ctx.r3.u64 = ironman::replay::Poll(user, ctx.r3.u32, guest_state);
+    return;
+  }
+  // Record the state the caller actually receives, including test fixtures.
+  struct RecordOnExit {
+    bool active;
+    uint32_t user;
+    PPCContext& ctx;
+    rex::xam::X_INPUT_STATE* state;
+    ~RecordOnExit() {
+      if (active)
+        ironman::replay::Poll(user, ctx.r3.u32, state);
+    }
+  } record{replay_active, user, ctx, guest_state};
   static const bool mouse_probe =
       rex::platform::GetEnvironmentValue("IRONMAN_KEYBOARD_MOUSE_PROBE")
           .value_or("0") == "1";

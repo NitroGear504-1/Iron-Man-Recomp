@@ -902,13 +902,11 @@ protected:
     const bool hud03_alias_clear = IronManHud03AliasClearEnabled();
     const bool hud03_tracking = hud03_probe || hud03_alias_clear ||
                                 IronManHud03RadarReadbackEnabled();
-    const bool hud03_relevant = !ps && clear_info.depth_base == 1440 &&
-                                surface.surface_pitch == 200;
+    const bool hud03_relevant = !ps && surface.surface_pitch == 200;
     const bool hud03_candidate =
         vs->GetUcodeDataHash() == 751289524084006695ull && !ps &&
         draw.streams.size() == 1 && surface.surface_pitch == 200 &&
         surface.msaa_samples == xenos::MSAASamples::k4X &&
-        clear_info.depth_base == 1440 &&
         uint32_t(clear_info.depth_format) == 0;
     if (hud03_relevant && hud03_tracking) {
       NativeHud03ClearProbe probe{};
@@ -940,12 +938,12 @@ protected:
       probe.cond_depth_format = uint32_t(clear_info.depth_format) == 0;
       probe.depth_pitch_tiles = 5;
       probe.depth_tile_rows = 25;
-      probe.depth_first_tile = 1440;
-      probe.depth_last_tile = 1564;
+      probe.depth_first_tile = clear_info.depth_base;
+      probe.depth_last_tile = clear_info.depth_base + 124;
       probe.color_pitch_tiles = 5;
       probe.color_tile_rows = 25;
-      probe.color_first_tile = 1440;
-      probe.color_last_tile = 1564;
+      probe.color_first_tile = probe.depth_first_tile;
+      probe.color_last_tile = probe.depth_last_tile;
       if (clear_shape && draw.streams.size() == 1 && draw.streams[0].data &&
           draw.streams[0].size >= 12 &&
           (draw.indices.size() == 3 || draw.indices.size() == 6)) {
@@ -1031,9 +1029,9 @@ protected:
               probe.depth_covered_tile_rows =
                   uint32_t(depth_last_row - depth_first_row + 1);
               probe.depth_covered_first_tile =
-                  1440 + uint32_t(depth_first_row * 5 + depth_first_column);
+                  probe.depth_first_tile + uint32_t(depth_first_row * 5 + depth_first_column);
               probe.depth_covered_last_tile =
-                  1440 + uint32_t(depth_last_row * 5 + depth_last_column);
+                  probe.depth_first_tile + uint32_t(depth_last_row * 5 + depth_last_column);
               const int32_t color_first_column = guest_left * 2 / 80;
               const int32_t color_last_column = (guest_right * 2 - 1) / 80;
               const int32_t color_first_row = guest_top * 2 / 16;
@@ -1043,9 +1041,9 @@ protected:
               probe.color_covered_tile_rows =
                   uint32_t(color_last_row - color_first_row + 1);
               probe.color_covered_first_tile =
-                  1440 + uint32_t(color_first_row * 5 + color_first_column);
+                  probe.color_first_tile + uint32_t(color_first_row * 5 + color_first_column);
               probe.color_covered_last_tile =
-                  1440 + uint32_t(color_last_row * 5 + color_last_column);
+                  probe.color_first_tile + uint32_t(color_last_row * 5 + color_last_column);
             }
             const float clear_depth = extract_clear_depth(z);
             constexpr float kHud03DepthTolerance = 1.0f / 16777216.0f;
@@ -1100,9 +1098,6 @@ protected:
         draw.alias_clear_guest_rect[1] = probe.covered_rect[1];
         draw.alias_clear_guest_rect[2] = probe.covered_rect[2];
         draw.alias_clear_guest_rect[3] = probe.covered_rect[3];
-        draw.alias_clear_mapped_rects.push_back(
-            {probe.mapped_rect[0], probe.mapped_rect[1], probe.mapped_rect[2],
-             probe.mapped_rect[3]});
         draw.alias_clear = hud03_alias_clear;
       }
     }

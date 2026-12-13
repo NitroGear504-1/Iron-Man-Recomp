@@ -63,6 +63,8 @@ if($DeveloperMission){
 $taskInfo=[Diagnostics.ProcessStartInfo]::new()
 $taskInfo.FileName=Join-Path $taskRuntime 'IronMan.exe';$taskInfo.WorkingDirectory=$taskRuntime
 $taskInfo.UseShellExecute=$false;$taskInfo.CreateNoWindow=$true
+$taskRecordStatus = $Wait -and $env:IRONMAN_GRD_MODE -eq 'record'
+$taskInfo.RedirectStandardError = $taskRecordStatus
 if ($RuntimeRoot) {
   $taskInfo.WorkingDirectory = $taskOutput
   $taskInfo.ArgumentList.Add("--app.config_file=$(Join-Path $taskUserRoot 'IronMan.toml')")
@@ -103,7 +105,9 @@ $taskInfo.Environment['IRONMAN_NATIVE_METADATA']=$(if($Metadata){'1'}else{'0'})
 $taskInfo.Environment['IRONMAN_NATIVE_AUDIT']='0'
 $taskInfo.Environment['IRONMAN_TEST_CAMERA_SWEEP']='0'
 $taskInfo.Environment['IRONMAN_TEST_COMBAT']='0'
-$taskInfo.Environment['IRONMAN_TEST_MOVEMENT_ONLY']='0'
+$taskInfo.Environment['IRONMAN_TEST_MOVEMENT_ONLY']=if (
+    $env:IRONMAN_GRD_MODE -eq 'record' -and $env:IRONMAN_GRD_FIXTURE -eq '1'
+) { '1' } else { '0' }
 $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE']=$(if($KeyboardMouse){'1'}else{'0'})
 $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE_PROBE']=$(if($KeyboardMouse -and ($MouseProbe -or $MouseProbeInject -or $InputProbe -or $ContinuousMouse)){'1'}else{'0'})
 $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE_PROBE_INJECT']=$(if($KeyboardMouse -and $MouseProbeInject){'1'}else{'0'})
@@ -184,7 +188,40 @@ if($KeyboardMouse){Write-Output "Keyboard and mouse profile on: WASD move, mouse
 if($RawMouse){Write-Output "Native mouse camera on: the mouse distance drives the camera at a fixed rate, the guest stick deadzone no longer discards small moves, and the mouse never reaches the title stick, so the camera never turns twice."}
 try {
   if ($Wait) {
-    $taskGame.WaitForExit()
+    if ($taskRecordStatus) {
+      # A windowed title may have no console stderr. Drain its explicit
+      # pipe while waiting so recording progress is visible in PowerShell.
+      $taskRunClock = [Diagnostics.Stopwatch]::StartNew()
+      $taskHardLimit = if ($TestSeconds) { ($TestSeconds + 20) * 1000 } else { -1 }
+      $taskRead = $taskGame.StandardError.ReadLineAsync()
+      while ($true) {
+        if ($taskRead.Wait(200)) {
+          $taskLine = $taskRead.GetAwaiter().GetResult()
+          if ($null -eq $taskLine) { break }
+          Write-Host $taskLine
+          $taskRead = $taskGame.StandardError.ReadLineAsync()
+        }
+        if ($taskHardLimit -ge 0 -and $taskRunClock.ElapsedMilliseconds -ge $taskHardLimit -and !$taskGame.HasExited) {
+          $taskGame.Kill()
+          $taskGame.WaitForExit()
+          throw "GRD watchdog stopped the unresponsive test process; check $taskOutput."
+        }
+      }
+      $taskRemaining = if ($taskHardLimit -lt 0) { -1 } else { [Math]::Max(0, $taskHardLimit - $taskRunClock.ElapsedMilliseconds) }
+      if (!$taskGame.WaitForExit([int]$taskRemaining)) {
+        $taskGame.Kill()
+        $taskGame.WaitForExit()
+        throw "GRD watchdog stopped the unresponsive test process; check $taskOutput."
+      }
+    } elseif ($env:IRONMAN_GRD_MODE -in 'guest','raw' -and $TestSeconds) {
+      if (!$taskGame.WaitForExit(($TestSeconds + 20) * 1000)) {
+        $taskGame.Kill()
+        $taskGame.WaitForExit()
+        throw "GRD watchdog stopped the unresponsive test process; check $taskOutput."
+      }
+    } else {
+      $taskGame.WaitForExit()
+    }
     if ($taskGame.ExitCode -ne 0) {
       throw "IronMan.exe exited with code $($taskGame.ExitCode); check $taskOutput."
     }

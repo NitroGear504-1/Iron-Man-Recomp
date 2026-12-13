@@ -1,5 +1,6 @@
 #include "native_mouse_camera.h"
 
+#include "runtime/gameplay_replay.h"
 #include "generated/default/IronMan_funcs.h"
 #include "native_camera_probe.h"
 
@@ -92,7 +93,7 @@ void OpenSample(State& state, const uint8_t* base) {
   float dx = 0.0f;
   float dy = 0.0f;
   if (state.input) {
-    const auto motion = state.input->TakeMotion();
+    const auto motion = ironman::replay::Motion(state.input, 11);
     dx = motion.dx;
     dy = motion.dy;
   }
@@ -235,7 +236,7 @@ void Disable() {
   std::lock_guard lock(state.mutex);
   if (state.input) {
     // Drop the pointer motion that arrived so far.
-    const auto motion = state.input->TakeMotion();
+    const auto motion = ironman::replay::Motion(state.input, 12);
     (void)motion;
   }
   state.input = nullptr;
@@ -251,7 +252,7 @@ void Reset() {
   if (state.input) {
     // Drop the pointer motion that arrived so far, so a capture change or a
     // focus loss never hands the camera a jump.
-    const auto motion = state.input->TakeMotion();
+    const auto motion = ironman::replay::Motion(state.input, 13);
     (void)motion;
   }
   state.sample = Sample{};
@@ -266,7 +267,7 @@ void DrainPendingMotion() {
   if (!state.input) {
     return;
   }
-  const auto motion = state.input->TakeMotion();
+  const auto motion = ironman::replay::Motion(state.input, 14);
   (void)motion;
 }
 

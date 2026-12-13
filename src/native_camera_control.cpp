@@ -1,5 +1,7 @@
 #include "native_camera_control.h"
 
+#include "runtime/gameplay_replay.h"
+#include "runtime/stick_freshness.h"
 #include "camera_player_identity.h"
 #include "generated/default/IronMan_funcs.h"
 #include "native_camera_probe.h"
@@ -58,7 +60,6 @@ constexpr float kOwnershipActivationRadial = 0.20f;
 constexpr float kOwnershipReleaseRadial = 0.12f;
 // Maximum age of a right-stick snapshot, in milliseconds. Snapshots older than
 // this are treated as stale and do not drive ownership changes.
-constexpr uint64_t kOwnershipSnapshotMaxAgeMillis = 250;
 
 // Reports whether a right-stick snapshot is fresh enough to trust.
 //
@@ -75,7 +76,7 @@ bool IsSnapshotFresh(const rex::hid::RightStickSnapshot& snap) {
     return false;
   }
   const uint64_t age = now - snap.timestamp;
-  return age <= kOwnershipSnapshotMaxAgeMillis;
+  return ironman::FreshStickAge(age);
 }
 
 struct Vec3 {
@@ -442,7 +443,7 @@ void WriteControllerFrame(const uint8_t* base, uint32_t controller, uint32_t fra
 
 bool UpdateOwnership(State& state, float dx, float dy) {
   state.ownership = EvaluateOwnership(state.ownership,
-      OwnershipExperimentEnabled() ? state.input->GetRightStickSnapshot(0)
+      OwnershipExperimentEnabled() ? ironman::replay::Stick(state.input)
                                    : rex::hid::RightStickSnapshot{}, dx, dy);
   const bool changed = state.ownership != state.ownership_previous;
   if (changed) {
@@ -720,7 +721,7 @@ class AuthorityCameraUpdate {
     if (!state.input) return;
     sampled = true;
     entity = ResolveCameraEntityInternal(base, main);
-    const auto motion = state.input->TakeMotion();
+    const auto motion = ironman::replay::Motion(state.input, 1);
     dx = motion.dx; dy = motion.dy;
     changed = UpdateOwnership(state, dx, dy);
     state.last_motion_x = dx; state.last_motion_y = dy;
@@ -1098,7 +1099,7 @@ void Disable() {
   std::lock_guard lock(state.mutex);
   ObserveReferenceLifecycle(state, "disable", "before");
   if (state.input) {
-    const auto motion = state.input->TakeMotion();
+    const auto motion = ironman::replay::Motion(state.input, 2);
     (void)motion;
   }
   state.input = nullptr;
@@ -1129,7 +1130,7 @@ void Reset(const char* reason) {
   std::lock_guard lock(state.mutex);
   ObserveReferenceLifecycle(state, reason, "before");
   if (state.input) {
-    const auto motion = state.input->TakeMotion();
+    const auto motion = ironman::replay::Motion(state.input, 3);
     (void)motion;
   }
   state.offset_yaw = 0.0f;
@@ -1179,7 +1180,7 @@ void DrainPendingMotion() {
   if (!state.input) {
     return;
   }
-  const auto motion = state.input->TakeMotion();
+  const auto motion = ironman::replay::Motion(state.input, 4);
   (void)motion;
 }
 
@@ -1207,7 +1208,7 @@ void ApplyToEntity(const uint8_t* base, uint32_t entity, uint32_t transform_offs
   }
   float dx = 0.0f;
   float dy = 0.0f;
-  const auto motion = state.input->TakeMotion();
+  const auto motion = ironman::replay::Motion(state.input, 5);
   dx = motion.dx;
   dy = motion.dy;
   const float scale = state.radians_per_pixel * state.sensitivity;
@@ -1362,7 +1363,7 @@ float ApplyToControllerFrame(const uint8_t* base, uint32_t controller, uint32_t 
     if (!authority_return && fresh_sink) { dx = authority->dx; dy = authority->dy; }
     ownership_changed = authority->changed;
   } else {
-    const auto motion = state.input->TakeMotion();
+    const auto motion = ironman::replay::Motion(state.input, 6);
     dx = motion.dx; dy = motion.dy;
     ownership_changed = UpdateOwnership(state, dx, dy);
   }
