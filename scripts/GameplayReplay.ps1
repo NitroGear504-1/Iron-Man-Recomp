@@ -96,6 +96,7 @@ function Run-Title([string]$Runtime,[string]$Run,[string]$RunMode,[string]$Title
             $env:IRONMAN_NATIVE_HUD03_PROBE='1'
             $env:IRONMAN_NATIVE_HUD_ALIAS_PROBE='1'
             $env:IRONMAN_NATIVE_HUD03_RADAR_READBACK='1'
+            $env:IRONMAN_NATIVE_UI_READBACK='1'
         }
         $opts=@{
             RuntimeRoot=$Runtime; GameRoot=$GameRoot; UserRoot=$profile; CacheRoot=$cache.FullName

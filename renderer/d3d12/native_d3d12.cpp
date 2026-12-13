@@ -5494,6 +5494,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
                  << ",\"written\":" << d.color_write_mask << ",\"color_control\":" << d.dump_color_control_value
                  << ",\"base0\":" << d.colors[0]->base << ",\"pitch0\":" << d.colors[0]->pitch
                  << ",\"format0\":" << d.colors[0]->guest_format
+                 << ",\"samples\":" << uint32_t(d.guest_msaa)
+                 << ",\"depth_base\":" << d.dump_depth_base
+                 << ",\"depth_control\":" << d.dump_depth_control_value
+                 << ",\"stencil_ref\":" << d.stencil_ref
                  << ",\"scissor\":[" << d.scissor.left << ',' << d.scissor.top << ','
                  << d.scissor.right << ',' << d.scissor.bottom << "],\"textures\":[";
         for (size_t j = 0; j < std::min(d.textures.size(), size_t{16}); ++j) {
@@ -5585,6 +5589,43 @@ void main(uint3 thread : SV_DispatchThreadID) {
                    << capture.footprint.Footprint.RowPitch << ',' << capture.bytes
                    << ',' << point << ",CAPTURED,\n";
       focused_readbacks.push_back(std::move(capture));
+    };
+    // Private one-frame UI probe: track the first shared text surface's
+    // copy pair and the depth writers immediately preceding its producers.
+    const bool ui_capture = job.snapshot && hud03_radar_readback &&
+        GetEnvironmentVariableA("IRONMAN_NATIVE_UI_READBACK", nullptr, 0) != 0;
+    std::array<size_t, 2> ui_copies{SIZE_MAX, SIZE_MAX};
+    std::array<size_t, 2> ui_depth{SIZE_MAX, SIZE_MAX};
+    ColorTarget *ui_target = nullptr;
+    if (ui_capture) {
+      size_t found = 0;
+      for (size_t i = 0; i < commands.size() && found < ui_copies.size(); ++i) {
+        const auto &copy = commands[i];
+        if (!copy.resolve || !copy.color_target || copy.width != 320 || copy.height != 32 ||
+            (ui_target && copy.color_target.get() != ui_target))
+          continue;
+        ui_target = copy.color_target.get();
+        ui_copies[found] = i;
+        for (size_t previous = i; previous-- > 0;) {
+          const auto &packet = commands[previous];
+          if (packet.draw == SIZE_MAX)
+            break;
+          const auto &draw = draws[packet.draw];
+          if (!draw.color_write_mask && draw.depth_write_surface &&
+              draw.depth_write_surface->base == ui_target->base) {
+            ui_depth[found] = previous;
+            break;
+          }
+        }
+        ++found;
+      }
+    }
+    const auto capture_ui_target = [&](size_t index, const char *phase) {
+      if (!ui_target || !ui_target->initialized_frame)
+        return;
+      capture_hud03(ui_target->image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+                    ui_target->state, "ui_" + std::string(phase) + "_" + std::to_string(index),
+                    commands[index].guest_packet, "ui", phase);
     };
     ComPtr<ID3D12QueryHeap> draw_queries, sample_queries;
     ComPtr<ID3D12Resource> draw_statistics;
@@ -5684,7 +5725,14 @@ void main(uint3 thread : SV_DispatchThreadID) {
       auto &command = commands[command_index];
       if (command.draw == SIZE_MAX) {
         const auto resolve_start = Clock::now();
+        const bool ui_copy = command_index == ui_copies[0] || command_index == ui_copies[1];
+        if (ui_copy)
+          capture_ui_target(command_index, "before_copy");
         ExecuteResolve(command, f, view_index);
+        if (ui_copy)
+          capture_hud03(command.resolve->gpu.Get(), D3D12_RESOURCE_STATE_GENERIC_READ,
+                        command.resolve->State(), "ui_resolved_" + std::to_string(command_index),
+                        command.guest_packet, "ui", "resolved");
         ++snapshot_resolve_serial;
         bound_constants.fill(0);
         bound_vertices = 0;
@@ -5703,6 +5751,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
         continue;
       }
       auto &d = draws[command.draw];
+      const bool ui_depth_draw = command_index == ui_depth[0] || command_index == ui_depth[1];
+      if (ui_depth_draw)
+        capture_ui_target(command_index, "before_depth_draw");
       if (hud03_radar_readback && job.snapshot) {
         const bool intermediate_consumer =
             d.vs_key == 16791397917053478853ull &&
@@ -6151,6 +6202,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
             d.alias_clear_color, UINT(d.alias_clear_rects.size()),
             d.alias_clear_rects.data());
       }
+      if (ui_depth_draw)
+        capture_ui_target(command_index, "after_depth_draw");
       if (audit_frame) {
         list->EndQuery(draw_queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS,
                        UINT(command.draw));

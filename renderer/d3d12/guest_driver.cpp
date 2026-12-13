@@ -699,6 +699,28 @@ protected:
                  (draw.viewport.z_max - draw.viewport.z_min) +
              draw.viewport.z_min;
     };
+    // Opt-in evidence for which depth-only packets the guest actually
+    // intended as rectangular uniform writes. No effect on rendering.
+    static const bool ui_depth_evidence =
+        platform::GetEnvironmentValue("IRONMAN_NATIVE_UI_READBACK").value_or("") == "1";
+    if (ui_depth_evidence && !ps && clear_shape && draw.streams.size() == 1 &&
+        surface.surface_pitch == 160) {
+      std::array<std::array<float, 3>, 6> positions{};
+      float x0 = 0, y0 = 0, x1 = 0, y1 = 0, z = 0;
+      if (extract_clear_geometry(positions, x0, y0, x1, y1, z)) {
+        const auto key = HashXXH3(std::span<const uint8_t>(
+            reinterpret_cast<const uint8_t *>(positions.data()), sizeof(positions)));
+        static std::unordered_map<uint64_t, bool> seen;
+        if (seen.size() < 8 && seen.emplace(key, true).second) {
+          REXGPU_INFO("UI depth evidence: base={} format={} samples={} clear_state={} "
+                      "bounds=[{},{},{},{}] normalized_depth={} stencil={} shader:\n{}",
+                      uint32_t(clear_info.depth_base), uint32_t(clear_info.depth_format),
+                      uint32_t(surface.msaa_samples), clear_state, x0, y0, x1, y1,
+                      extract_clear_depth(z), uint32_t(stencil.stencilref),
+                      vs->GetUcodeDisassembly());
+        }
+      }
+    }
     if (vs->GetUcodeDataHash() == 751289524084006695ull && !ps &&
         draw.streams.size() == 1 && surface.surface_pitch == 640 &&
         surface.msaa_samples == xenos::MSAASamples::k4X &&
