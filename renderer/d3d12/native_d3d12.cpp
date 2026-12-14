@@ -1101,6 +1101,7 @@ struct Renderer {
   bool combat_capture = false;
   uint32_t capture_interval = 0;
   uint32_t capture_first = 0, capture_count = 0;
+  uint32_t ui_readback_width = 320, ui_readback_height = 32;
   uint32_t capture_once = 0;
   bool metadata = false;
   bool AuditFrame() const { return audit && frame >= 1200 && frame % 600 == 0; }
@@ -1247,6 +1248,23 @@ struct Renderer {
     // measured without touching camera state.
     camera_probe = option("IRONMAN_CAMERA_PROBE");
     snapshot_enabled = option("IRONMAN_VISUAL_SNAPSHOT");
+    if (snapshot_enabled) {
+      char size[16]{};
+      const auto length = GetEnvironmentVariableA("IRONMAN_NATIVE_UI_COPY_SIZE", size,
+                                                  sizeof(size));
+      if (length && length < sizeof(size)) {
+        const auto end = size + length;
+        uint32_t width{}, height{};
+        const auto first = std::from_chars(size, end, width);
+        if (first.ec == std::errc{} && first.ptr != end && *first.ptr == 'x') {
+          const auto second = std::from_chars(first.ptr + 1, end, height);
+          if (second.ec == std::errc{} && second.ptr == end && width && height) {
+            ui_readback_width = width;
+            ui_readback_height = height;
+          }
+        }
+      }
+    }
     no_depth = option("IRONMAN_NATIVE_NO_DEPTH");
     no_cull = option("IRONMAN_NATIVE_NO_CULL");
     suppress_reticle = option("IRONMAN_NATIVE_SUPPRESS_RETICLE");
@@ -5711,7 +5729,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
       size_t found = 0;
       for (size_t i = 0; i < commands.size() && found < ui_copies.size(); ++i) {
         const auto &copy = commands[i];
-        if (!copy.resolve || !copy.color_target || copy.width != 320 || copy.height != 32 ||
+        if (!copy.resolve || !copy.color_target ||
+            copy.width != ui_readback_width || copy.height != ui_readback_height ||
             (ui_target && copy.color_target.get() != ui_target))
           continue;
         ui_target = copy.color_target.get();
