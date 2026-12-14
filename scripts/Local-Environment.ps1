@@ -43,11 +43,11 @@ $guestSdkSubmodules = [ordered]@{
 
 function Assert-PinnedSdk([string]$Source) {
     $pin = $guestSdkPin
-    $head = git -C $Source rev-parse HEAD
+    $head = git -c core.longpaths=true -C $Source rev-parse HEAD
     if ($LASTEXITCODE -or $head -ne $pin) {
         throw "Expected SDK commit $pin at '$Source'."
     }
-    $dependencies = @(git -C $Source submodule status --recursive)
+    $dependencies = @(git -c core.longpaths=true -C $Source submodule status --recursive)
     if ($LASTEXITCODE -or $dependencies.Count -ne $guestSdkSubmodules.Count -or ($dependencies -match '^[-+U]')) {
         throw "Initialize and verify all $($guestSdkSubmodules.Count) recursive SDK pins first."
     }
@@ -55,7 +55,7 @@ function Assert-PinnedSdk([string]$Source) {
     # merely present and in sync with an arbitrary tree.
     $seen = @{}
     foreach ($entry in $dependencies) {
-        if ($entry -notmatch '^\s(?<sha>[0-9a-f]{40}) (?<path>\S+) \(.+\)$') {
+        if ($entry -notmatch '^ (?<sha>[0-9a-f]{40}) (?<path>\S+)(?: \([^\r\n]*\))?$') {
             throw "Unreadable SDK submodule status: $entry"
         }
         $path = $Matches['path']

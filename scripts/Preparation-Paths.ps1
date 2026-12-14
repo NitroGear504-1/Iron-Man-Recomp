@@ -71,3 +71,45 @@ function Get-PreparationFiles([string]$Directory, [string[]]$Skip = @(), [switch
         }
     }
 }
+
+function Remove-AbandonedStage([string]$Directory, [string]$Only) {
+    $Directory = Get-PreparationPath $Directory
+
+    foreach ($entry in Get-ChildItem -LiteralPath $Directory -Directory -Force) {
+        if ($entry.Name -cnotmatch '^[0-9a-f]{12}$' -or
+            ($Only -and $entry.FullName -ne $Only)) {
+            continue
+        }
+
+        try {
+            $checked = Get-PreparationPath $entry.FullName
+
+            if ([IO.Path]::GetDirectoryName($checked) -ne $Directory) {
+                throw 'Invalid staging location.'
+            }
+
+            # Validate the complete tree before changing any attributes.
+            # Reject redirected items and hard-linked files.
+            $files = @(Get-PreparationFiles $checked -RejectHardLinks)
+
+            foreach ($file in $files) {
+                $attributes = [IO.File]::GetAttributes($file.FullName)
+
+                if ($attributes -band [IO.FileAttributes]::ReadOnly) {
+                    [IO.File]::SetAttributes(
+                        $file.FullName,
+                        ($attributes -band (-bnot [IO.FileAttributes]::ReadOnly))
+                    )
+                }
+            }
+
+            [IO.Directory]::Delete($checked, $true)
+        } catch {
+            Write-Warning (
+                "Could not safely remove staging slot " +
+                "'$($entry.FullName)': $($_.Exception.Message). " +
+                "Leaving it for a later retry."
+            )
+        }
+    }
+}

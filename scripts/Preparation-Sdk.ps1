@@ -43,9 +43,9 @@ function Get-VerifiedSdkIdentity([string]$Source) {
         $null = Get-PreparationFiles (Get-PreparationPath (Join-Path $Source $path))
     }
     Assert-PinnedSdk $Source
-    $changes = @(git -C $Source status --porcelain --untracked-files=all --ignore-submodules=none)
+    $changes = @(git -c core.longpaths=true -C $Source status --porcelain --untracked-files=all --ignore-submodules=none)
     if ($LASTEXITCODE -or $changes.Count) { throw 'The SDK or a dependency is dirty. Use a clean checkout of the exact SDK pin.' }
-    $tag = git -C $Source rev-parse refs/tags/v0.13.0
+    $tag = git -c core.longpaths=true -C $Source rev-parse refs/tags/v0.13.0
     if ($LASTEXITCODE -or $tag -cne 'c6a2915b67f2d62103a896cb5f8ff17c50dd185e') {
         throw 'The SDK needs the exact upstream v0.13.0 tag. See the first-time setup in docs/BUILD.md.'
     }
@@ -66,5 +66,156 @@ function Get-VerifiedSdkIdentity([string]$Source) {
         install = Get-IdentityHash @(Get-FileInventory $install @('bin/logs'))
         headers = Get-IdentityHash @(Get-FileInventory (Get-PreparationPath (Join-Path $Source 'out/build/win-amd64/include')))
         companionLibraries = @($companions)
+    }
+}
+
+function Get-IronManLlvmCandidate([string]$Directory) {
+    if (!$Directory) { throw 'Missing LLVM directory.' }
+
+    $Directory = (Resolve-Path -LiteralPath $Directory).ProviderPath
+    $versions = @{}
+
+    foreach ($name in 'clang.exe', 'clang++.exe', 'lld-link.exe') {
+        $path = Join-Path $Directory $name
+
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "Missing $name in $Directory"
+        }
+
+        $output = (& $path --version 2>&1 | Out-String)
+
+        if ($LASTEXITCODE) {
+            throw "Cannot execute $path"
+        }
+
+        $pattern = if ($name -eq 'lld-link.exe') {
+            '(?im)\bLLD\s+(\d+\.\d+(?:\.\d+)?)'
+        } else {
+            '(?im)\bclang version\s+(\d+\.\d+(?:\.\d+)?)'
+        }
+
+        if ($output -notmatch $pattern) {
+            throw "Cannot identify the version of $path"
+        }
+
+        $versions[$name] = [version]$Matches[1]
+
+        if ($versions[$name].Major -lt 20) {
+            throw "$name is too old: $($versions[$name])"
+        }
+    }
+
+    if ($versions['clang.exe'] -ne $versions['clang++.exe'] -or
+        $versions['clang.exe'].Major -ne $versions['lld-link.exe'].Major) {
+        throw "Mixed LLVM toolchain versions in $Directory"
+    }
+
+    [pscustomobject]@{
+        Directory = $Directory
+        Version   = $versions['clang++.exe']
+        C         = Join-Path $Directory 'clang.exe'
+        Cxx       = Join-Path $Directory 'clang++.exe'
+        Linker    = Join-Path $Directory 'lld-link.exe'
+    }
+}
+
+function Select-IronManLlvm {
+    param(
+        [string]$Bundled,
+        [string[]]$PathCandidates,
+        [string]$Override
+    )
+
+    if ($Override) {
+        return Get-IronManLlvmCandidate $Override
+    }
+
+    $candidates = @(
+        $Bundled
+        (Join-Path $env:ProgramFiles 'LLVM/bin')
+    ) + @($PathCandidates)
+
+    $failures = @()
+
+    foreach ($directory in ($candidates |
+        Where-Object { $_ } | Select-Object -Unique)) {
+
+        try {
+            return Get-IronManLlvmCandidate $directory
+        } catch {
+            $failures += "$directory : $($_.Exception.Message)"
+        }
+    }
+
+    throw (
+        "No compatible LLVM installation found. " +
+        "Install Clang 20 or newer with LLD, or set " +
+        "IRONMAN_LLVM_BIN to its bin directory.`n" +
+        ($failures -join "`n")
+    )
+}
+
+function Get-IronManCompilerArgs {
+    $compiler = Get-Command clang++.exe `
+        -CommandType Application -ErrorAction Stop |
+        Select-Object -First 1
+
+    $llvm = Get-IronManLlvmCandidate (
+        Split-Path -Parent $compiler.Source
+    )
+
+    foreach ($name in 'clang.exe', 'lld-link.exe') {
+        $tool = Get-Command $name `
+            -CommandType Application -ErrorAction Stop |
+            Select-Object -First 1
+
+        if ((Split-Path -Parent $tool.Source) -ne $llvm.Directory) {
+            throw "Inconsistent LLVM environment: $name"
+        }
+    }
+
+    "-DCMAKE_C_COMPILER:FILEPATH=$($llvm.C)"
+    "-DCMAKE_CXX_COMPILER:FILEPATH=$($llvm.Cxx)"
+    "-DCMAKE_LINKER:FILEPATH=$($llvm.Linker)"
+}
+
+function Assert-IronManCompilerCache {
+    param(
+        [string]$BuildDirectory,
+        [string[]]$CompilerArgs
+    )
+
+    $cache = Join-Path $BuildDirectory 'CMakeCache.txt'
+
+    if (!(Test-Path -LiteralPath $cache -PathType Leaf)) {
+        return
+    }
+
+    $expected = @{}
+
+    foreach ($argument in $CompilerArgs) {
+        if ($argument -match '^-D(CMAKE_(?:C_COMPILER|CXX_COMPILER|LINKER)):FILEPATH=(.+)$') {
+            $expected[$Matches[1]] = [IO.Path]::GetFullPath($Matches[2])
+        }
+    }
+
+    foreach ($line in Get-Content -LiteralPath $cache) {
+        if ($line -match '^(CMAKE_(?:C_COMPILER|CXX_COMPILER|LINKER)):[^=]+=(.+)$') {
+            $name = $Matches[1]
+            $value = $Matches[2]
+
+            if (!$expected.ContainsKey($name)) { continue }
+
+            if (![IO.Path]::IsPathFullyQualified($value) -or
+                [IO.Path]::GetFullPath($value) -ine $expected[$name]) {
+
+                throw (
+                    "Stale CMake toolchain in '$BuildDirectory'. " +
+                    "$name cached='$value', selected='$($expected[$name])'. " +
+                    "Use a fresh build directory, or Build.ps1 -Clean " +
+                    "for a title rebuild. Do not delete player saves."
+                )
+            }
+        }
     }
 }
