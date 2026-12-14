@@ -40,6 +40,34 @@ static_assert(CanSkipDuplicateStick(kStick, kSameFreshness, kFollowingPoll));
 static_assert(!CanSkipDuplicateStick(kStick, kStale, kFollowingPoll));
 
 int main() {
+  {
+    const auto mark = Mark(1, 20, 100, 60, true);
+    const Event expected{100, Kind::ActorCheckpoint, 1,
+                         {0, 0, 0, 4, std::bit_cast<uint32_t>(3.13f)}};
+    auto actual = expected;
+    actual.data[4] = std::bit_cast<uint32_t>(-3.13f);
+    if (!BelongsToMarker(mark, actual) || !MatchesActorCheckpoint(expected, actual))
+      return 1; // Equivalent yaw across the wrap.
+    actual.data[0] = std::bit_cast<uint32_t>(3.0f);
+    if (MatchesActorCheckpoint(expected, actual))
+      return 1; // Same tick/readiness, wrong position.
+    actual = expected;
+    ++actual.data[3];
+    if (MatchesActorCheckpoint(expected, actual))
+      return 1;
+    actual = expected;
+    actual.data[4] = std::bit_cast<uint32_t>(0.0f);
+    if (MatchesActorCheckpoint(expected, actual))
+      return 1;
+    ++actual.channel;
+    if (BelongsToMarker(mark, actual) || !Valid(expected))
+      return 1;
+    std::stringstream recording;
+    std::vector<Event> observed;
+    if (!Write(recording, {mark, expected}) || !Read(recording, observed) ||
+        observed != std::vector<Event>{mark, expected})
+      return 1;
+  }
   // Includes repeated guest polls at one tick, an opaque guest packet with
   // analog extremes, finite signed pointer motion and high tick bits.
   const std::vector<Event> source{

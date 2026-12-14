@@ -13,7 +13,7 @@
 
 namespace ironman::replay {
 
-enum class Kind : uint32_t { Poll = 1, Motion, Stick, Marker };
+enum class Kind : uint32_t { Poll = 1, Motion, Stick, Marker, ActorCheckpoint };
 struct Event {
   uint64_t tick = 0;
   Kind kind{};
@@ -35,6 +35,13 @@ inline bool Valid(const Event& event) {
       return event.channel == 0 && event.data[2] <= 3 &&
              event.data[3] <= UINT16_MAX && event.data[4] <= UINT16_MAX;
     case Kind::Marker: return event.channel == 0 && event.data[2] <= 1;
+    case Kind::ActorCheckpoint:
+      return event.channel != 0 &&
+             std::isfinite(std::bit_cast<float>(event.data[0])) &&
+             std::isfinite(std::bit_cast<float>(event.data[1])) &&
+             std::isfinite(std::bit_cast<float>(event.data[2])) &&
+             std::isfinite(std::bit_cast<float>(event.data[4])) &&
+             std::abs(std::bit_cast<float>(event.data[4])) <= 3.142f;
   }
   return false;
 }
@@ -150,6 +157,30 @@ inline Event Mark(uint64_t index, uint64_t ms, uint64_t tick, uint32_t frame, bo
           {frame, uint32_t(index), uint32_t(ready), uint32_t(ms), uint32_t(ms >> 32)}};
 }
 
+inline bool BelongsToMarker(const Event& marker, const Event& state) {
+  return marker.kind == Kind::Marker && marker.data[2] == 1 &&
+         state.kind == Kind::ActorCheckpoint && state.tick == marker.tick &&
+         state.channel == marker.data[1];
+}
+
+inline bool MatchesActorCheckpoint(const Event& expected, const Event& actual) {
+  if (expected.kind != Kind::ActorCheckpoint || actual.kind != expected.kind ||
+      !Valid(expected) || !Valid(actual) || expected.data[3] != actual.data[3])
+    return false;
+  // Quantify the acceptance margins rather than treating a matched input
+  // tick or an exactly equal transform as proof of state equivalence.
+  double distance_squared = 0;
+  for (size_t axis = 0; axis < 3; ++axis) {
+    const double delta = double(std::bit_cast<float>(actual.data[axis])) -
+                         std::bit_cast<float>(expected.data[axis]);
+    distance_squared += delta * delta;
+  }
+  const double yaw_delta = double(std::bit_cast<float>(actual.data[4])) -
+                           std::bit_cast<float>(expected.data[4]);
+  return distance_squared <= 1.0 &&
+         std::abs(std::remainder(yaw_delta, 6.283185307179586)) <= 0.0872665;
+}
+
 constexpr bool SelectedMarker(uint64_t requested, uint64_t ordinal) {
   return requested != 0 && requested == ordinal;
 }
@@ -178,7 +209,7 @@ template <typename History>
 const Event* LastInputBoundary(const History& history) {
   // A successfully checked marker is an observation, not a device access.
   for (auto it = history.rbegin(); it != history.rend(); ++it)
-    if (it->kind != Kind::Marker)
+    if (it->kind != Kind::Marker && it->kind != Kind::ActorCheckpoint)
       return &*it;
   return nullptr;
 }

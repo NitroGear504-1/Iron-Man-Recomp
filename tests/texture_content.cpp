@@ -1,7 +1,15 @@
 #include "renderer/d3d12/texture_content.h"
+#include "renderer/d3d12/guest_upload_format.h"
 
 #include <cstdio>
 #include <vector>
+
+static_assert(ironman::GuestUploadFormat(6, false) == DXGI_FORMAT_R8G8B8A8_UNORM);
+static_assert(ironman::GuestUploadFormat(18, false) == DXGI_FORMAT_BC1_UNORM);
+static_assert(ironman::GuestUploadFormat(19, false) == DXGI_FORMAT_BC2_UNORM);
+static_assert(ironman::GuestUploadFormat(20, false) == DXGI_FORMAT_BC3_UNORM);
+static_assert(ironman::GuestUploadFormat(19, true) == DXGI_FORMAT_UNKNOWN);
+static_assert(ironman::GuestUploadFormat(49, true) == DXGI_FORMAT_BC5_SNORM);
 
 static_assert(ironman::TextureVersionMatches(false, 17, 17));
 static_assert(!ironman::TextureVersionMatches(false, 17, 18));

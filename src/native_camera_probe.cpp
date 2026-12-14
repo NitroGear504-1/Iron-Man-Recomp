@@ -1,4 +1,5 @@
 #include "native_camera_probe.h"
+#include "runtime/gameplay_replay.h"
 
 #include "generated/default/IronMan_funcs.h"
 #include "native_camera_control.h"
@@ -2542,6 +2543,24 @@ void RecordActorState(const uint8_t* base, uint32_t actor) {
   // the world, so the first actor row is the readiness of the game.
   g_character_ready.store(true, std::memory_order_release);
   g_actor_updates.fetch_add(1, std::memory_order_relaxed);
+  // Sample on the actor update thread; the recording/marker thread never
+  // dereferences guest pointers. Invalid transforms age out of the checkpoint.
+  if (identity_matches && replay::Active()) {
+    uint32_t getter = 0;
+    const uint32_t position = MovementEntityField(base, player_entity, 72, getter);
+    if (position) {
+      const float x = -LoadGuestFloat(base, kCameraMatrixAddress + 32);
+      const float y = -LoadGuestFloat(base, kCameraMatrixAddress + 36);
+      const float z = -LoadGuestFloat(base, kCameraMatrixAddress + 40);
+      const float length = x * x + y * y + z * z;
+      if (length > 0.5f && length < 1.5f && x * x + z * z > 0.01f)
+        replay::ObserveActor({LoadGuestFloat(base, position),
+                              LoadGuestFloat(base, position + 4),
+                              LoadGuestFloat(base, position + 8)},
+                             LoadGuestU32(base, actor + 16), std::atan2(x, z),
+                             PlayerIdentityRevision());
+    }
+  }
   // Identity is runtime state; the field/vtable dump is diagnostic only.
   if (!Enabled()) return;
   ActorEvent event;

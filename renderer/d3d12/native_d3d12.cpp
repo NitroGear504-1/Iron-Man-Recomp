@@ -42,6 +42,7 @@
 #include "geometry_arena.h"
 #include "gpu_draw.h"
 #include "gpu_texture_upload.h"
+#include "guest_upload_format.h"
 #include "manual_telemetry.h"
 #include "pipeline_cache.h"
 #include "pso_workers.h"
@@ -2151,56 +2152,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
                  << "}\n";
     if (!t.data || t.binding.dimension != xenos::FetchOpDimension::k2D)
       return fail();
-    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-    const bool srgb_texture =
-        !t.binding.is_signed && (((t.fetch.dword_3 >> 18) & 7u) != 0);
-    switch (uint32_t(xenos::GetBaseFormat(t.info.format))) {
-    case 2:
-      format = DXGI_FORMAT_R8_UNORM;
-      break;
-    case 6:
-      format = srgb_texture ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-                            : DXGI_FORMAT_R8G8B8A8_UNORM;
-      break;
-    case 3:
-    case 15:
-      format = srgb_texture ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-                            : DXGI_FORMAT_R8G8B8A8_UNORM;
-      break;
-    case 58:
-      format = DXGI_FORMAT_R8_UNORM;
-      break;
-    case 18:
-      format = srgb_texture ? DXGI_FORMAT_BC1_UNORM_SRGB
-                            : DXGI_FORMAT_BC1_UNORM;
-      break;
-    case 19:
-      format = srgb_texture ? DXGI_FORMAT_BC2_UNORM_SRGB
-                            : DXGI_FORMAT_BC2_UNORM;
-      break;
-    case 20:
-      format = srgb_texture ? DXGI_FORMAT_BC3_UNORM_SRGB
-                            : DXGI_FORMAT_BC3_UNORM;
-      break;
-    case 49:
-      format = DXGI_FORMAT_BC5_UNORM;
-      break;
-    case 36:
-      format = DXGI_FORMAT_R32_FLOAT;
-      break;
-    default:
+    const auto format = ironman::GuestUploadFormat(
+        uint32_t(xenos::GetBaseFormat(t.info.format)), t.binding.is_signed);
+    if (format == DXGI_FORMAT_UNKNOWN)
       return fail();
-    }
-    if (t.binding.is_signed) {
-      if (format == DXGI_FORMAT_R8_UNORM)
-        format = DXGI_FORMAT_R8_SNORM;
-      else if (format == DXGI_FORMAT_R8G8B8A8_UNORM)
-        format = DXGI_FORMAT_R8G8B8A8_SNORM;
-      else if (format == DXGI_FORMAT_BC5_UNORM)
-        format = DXGI_FORMAT_BC5_SNORM;
-      else if (format != DXGI_FORMAT_R32_FLOAT)
-        return fail();
-    }
     const uint64_t storage =
         Mix(Hash(&t.info, sizeof(t.info)), uint32_t(format));
     const std::span<const uint8_t> source(t.data, t.size);
@@ -6447,13 +6402,17 @@ void main(uint3 thread : SV_DispatchThreadID) {
     uint64_t capture_bytes = 0;
     const bool screenshot = job.capture;
     if (screenshot && presented &&
-        presented->GetDesc().Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        (presented->GetDesc().Format == DXGI_FORMAT_R16G16B16A16_FLOAT ||
+         (job.capture_bindings &&
+          presented->GetDesc().Format == DXGI_FORMAT_R8G8B8A8_UNORM))) {
       ImageReadback capture;
       auto desc = presented->GetDesc();
       capture.width = uint32_t(desc.Width);
       capture.height = desc.Height;
       capture.format = desc.Format;
-      capture.name = "pre_tone_linear_" + std::to_string(frame);
+      capture.name = (capture.format == DXGI_FORMAT_R16G16B16A16_FLOAT
+                          ? "pre_tone_linear_" : "pre_present_unorm_") +
+                     std::to_string(frame);
       device->GetCopyableFootprints(&desc, 0, 1, 0, &capture.footprint, nullptr,
                                     nullptr, &capture.bytes);
       capture.data =

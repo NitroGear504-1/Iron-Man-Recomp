@@ -239,11 +239,21 @@ if($Action -eq 'Compare'){
     if(!$BaselineRuntime){throw 'Supply a GRD-enabled baseline with -BaselineRuntime.'}
     $a=Run-Title $BaselineRuntime (Join-Path $session "runs/$runId-baseline") $Mode $identity.titleArgs
     $b=Run-Title $RuntimeRoot (Join-Path $session "runs/$runId-candidate") $Mode $identity.titleArgs
+    $sameStop=($null -ne $a.native -and $null -ne $b.native -and
+        $a.reason -eq $b.reason -and $a.native.cursor -eq $b.native.cursor)
+    $inputComparable=($sameStop -and $a.reason -in 'completed','marker','checkpoint')
+    $actorCheckpointsComparable=($inputComparable -and $a.native.markers -gt 0 -and
+        $a.native.markers -eq $b.native.markers -and
+        $a.native.actor_checkpoints -eq $a.native.markers -and
+        $b.native.actor_checkpoints -eq $b.native.markers)
     [pscustomobject]@{
         baseline=$a; candidate=$b
-        sameStop=($a.reason -eq $b.reason -and $a.native.cursor -eq $b.native.cursor)
-        evidenceComparable=($a.reason -in 'completed','marker','checkpoint' -and
-            $a.reason -eq $b.reason -and $a.native.cursor -eq $b.native.cursor)
+        sameStop=$sameStop
+        inputComparable=$inputComparable
+        # Preserve the old name for callers; it has never checked visuals.
+        evidenceComparable=$inputComparable
+        actorCheckpointsComparable=$actorCheckpointsComparable
+        visualAcceptance='not_evaluated'
     }
 }else{
     Run-Title $RuntimeRoot (Join-Path $session "runs/$runId") $Mode $identity.titleArgs

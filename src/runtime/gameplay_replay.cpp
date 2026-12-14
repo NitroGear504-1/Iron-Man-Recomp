@@ -17,6 +17,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -38,7 +39,7 @@ Mode CurrentMode() {
 
 struct Session {
   std::mutex mutex;
-  std::ofstream recording, marker_log;
+  std::ofstream recording, marker_log, checkpoint_log;
   std::ifstream playback;
   std::optional<EventWriter> writer;
   std::optional<EventReader> reader;
@@ -53,6 +54,7 @@ struct Session {
   uint64_t stop_frame = 0, stop_tick = 0;
   uint64_t stop_marker = 0;
   uint64_t reject_start = 0, markers = 0;
+  uint64_t actor_checkpoints = 0;
   uint64_t repeated_stick_reads = 0, skipped_duplicate_stick_reads = 0;
   Event observed{};
   bool ready = false;
@@ -68,6 +70,45 @@ Session& State() {
 
 uint64_t Tick() {
   return ironman_tick::sequence.load(std::memory_order_relaxed) / 2;
+}
+
+struct ActorSample {
+  std::mutex mutex;
+  Event value{};
+  uint64_t revision = 0;
+};
+
+ActorSample& LatestActor() {
+  static ActorSample sample;
+  return sample;
+}
+
+std::optional<Event> ActorAtMarker(const Event& marker) {
+  auto& sample = LatestActor();
+  std::lock_guard lock(sample.mutex);
+  if (!camera_probe::PlayerIdentityReady() ||
+      sample.revision != camera_probe::PlayerIdentityRevision() ||
+      sample.value.kind != Kind::ActorCheckpoint || sample.value.tick > marker.tick ||
+      marker.tick - sample.value.tick > 2)
+    return std::nullopt;
+  Event observed = sample.value;
+  observed.channel = marker.data[1];
+  observed.tick = marker.tick;
+  return observed;
+}
+
+void LogCheckpoint(Session& session, uint64_t ordinal, const char* status,
+                   const std::optional<Event>& observed) {
+  session.checkpoint_log << ordinal << ',' << status;
+  if (observed) {
+    for (size_t i = 0; i < 3; ++i)
+      session.checkpoint_log << ',' << std::bit_cast<float>(observed->data[i]);
+    session.checkpoint_log << ',' << observed->data[3] << ','
+                           << std::bit_cast<float>(observed->data[4]);
+  } else {
+    session.checkpoint_log << ",,,,,";
+  }
+  session.checkpoint_log << '\n';
 }
 
 void Stop(Session& session, const char* reason) {
@@ -128,6 +169,26 @@ bool Exchange(Session& session, Event& event) {
         return false;
       }
       if (!Consume(session)) return false;
+      actual.data = expected.data;
+      const auto actor = ActorAtMarker(actual);
+      if (session.next && session.next->kind == Kind::ActorCheckpoint) {
+        if (!BelongsToMarker(expected, *session.next)) {
+          Stop(session, "invalid_recording");
+          return false;
+        }
+        if (!actor || !MatchesActorCheckpoint(*session.next, *actor)) {
+          LogCheckpoint(session, session.markers + 1,
+                        actor ? "actor_mismatch" : "actor_unavailable", actor);
+          Stop(session, actor ? "marker_actor_state_mismatch"
+                              : "marker_actor_state_unavailable");
+          return false;
+        }
+        if (!Consume(session)) return false;
+        ++session.actor_checkpoints;
+        LogCheckpoint(session, session.markers + 1, "actor_match", actor);
+      } else {
+        LogCheckpoint(session, session.markers + 1, "readiness_only", actor);
+      }
       ++session.markers;
       if (session.capture_markers && session.markers <= 24) {
         session.marker_log << session.markers << ',' << expected.tick << ','
@@ -139,6 +200,10 @@ bool Exchange(Session& session, Event& event) {
         return false;
       }
       continue;
+    }
+    if (expected.kind == Kind::ActorCheckpoint) {
+      Stop(session, "invalid_recording");
+      return false;
     }
     if (CurrentMode() == Mode::Guest && expected.kind != Kind::Poll) {
       if (!Consume(session)) return false;
@@ -193,6 +258,17 @@ bool TakeSignal(const std::filesystem::path& path) {
 bool Active() { return CurrentMode() != Mode::Off; }
 bool Playback() { return CurrentMode() == Mode::Raw || CurrentMode() == Mode::Guest; }
 
+void ObserveActor(const std::array<float, 3>& position, uint32_t mode, float yaw,
+                  uint64_t identity_revision) {
+  Event observed{Tick(), Kind::ActorCheckpoint, 1,
+                 {std::bit_cast<uint32_t>(position[0]), std::bit_cast<uint32_t>(position[1]),
+                  std::bit_cast<uint32_t>(position[2]), mode, std::bit_cast<uint32_t>(yaw)}};
+  auto& sample = LatestActor();
+  std::lock_guard lock(sample.mutex);
+  sample.value = Valid(observed) ? observed : Event{};
+  sample.revision = identity_revision;
+}
+
 std::jthread Start() {
   if (!Active())
     return {};
@@ -224,6 +300,9 @@ std::jthread Start() {
         Stop(session, "invalid_recording");
       else
         session.next = event;
+      session.checkpoint_log.open(session.result.parent_path() / "checkpoint-state.csv");
+      session.checkpoint_log << std::setprecision(9)
+                             << "index,status,x,y,z,actor_mode,camera_yaw_rad\n";
       if (session.capture_markers) {
         session.marker_log.open(session.result.parent_path() / "replayed-markers.csv");
         session.marker_log << "index,recorded_tick,replayed_tick,last_frame\n";
@@ -257,6 +336,15 @@ std::jthread Start() {
                             camera_probe::PlayerIdentityReady());
           if (Exchange(session, event)) {
             ++session.markers;
+            if (event.data[2])
+              if (const auto actor = ActorAtMarker(event)) {
+                if (session.writer->Append(*actor)) {
+                  Remember(session, *actor);
+                  ++session.actor_checkpoints;
+                } else {
+                  Stop(session, "record_write_failed");
+                }
+              }
             session.marker_log << session.markers << ',' << ms << ',' << event.tick
                                << ',' << event.data[0] << '\n';
             if (!session.marker_log.flush() || !session.recording.flush())
@@ -319,6 +407,8 @@ void Finish() {
   result << "{\"schema\":1,\"reason\":\"" << session.reason
          << "\",\"events\":" << (Playback() ? session.reader->Count() : session.writer->Count())
          << ",\"cursor\":" << session.cursor << ",\"markers\":" << session.markers
+         << ",\"actor_checkpoints\":" << session.actor_checkpoints
+         << ",\"readiness_only_markers\":" << session.markers - session.actor_checkpoints
          << ",\"frame\":" << IronManReplayFrame()
          << ",\"tick\":" << Tick()
          << ",\"renderer_rejects\":" << IronManReplayRejects()
