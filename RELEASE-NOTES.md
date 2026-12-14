@@ -1,4 +1,4 @@
-# Iron Man Recomp v0.1.0-alpha.2 — experimental Windows x64
+# Iron Man Recomp v0.1.0-alpha.2.1 — experimental Windows x64
 
 This package is an unofficial, experimental launcher-compatible alpha.
 It prepares the Windows runtime on your PC; it is not a precompiled game.
@@ -11,10 +11,41 @@ are included.
 flash and show orange/yellow discoloration. If flashing or flickering
 images are a concern, skip the affected scene or avoid this alpha.
 
+
+## Alpha 2.1 - Installation Hotfix
+
+This maintenance release addresses installation issues reported in
+GitHub Issue #1 and additional problems discovered during validation.
+
+- Added version-aware LLVM discovery and standalone LLVM fallback.
+- Added the optional IRONMAN_LLVM_BIN compiler-directory override.
+- Passed explicit compiler and linker paths to CMake.
+- Added protection against incompatible cached compiler paths.
+- Corrected cleanup of read-only files in abandoned staging slots.
+- Improved recovery when files remain locked by another process.
+- Accepted empty or absent Git submodule descriptions while retaining
+  exact revision verification.
+- Enabled scoped Git long-path support for SDK operations.
+
+Validated on the maintainer's Windows x64 PC using LLVM 22.1.3:
+managed SDK compilation, SDK cache recovery, native title compilation,
+runtime integrity, repeat preparation and main-menu launch with normal
+exit. Existing player data was preserved.
+
+Cached preparation completed in approximately 1 minute 56 seconds
+without recompiling the SDK or title.
+
+The reporter's exact standalone LLVM 23 environment has not yet been
+independently retested. Visual Studio environment initialization can
+still emit a non-blocking command-line length warning on the tested host.
+
+This release does not include the upcoming renderer or gameplay fixes.
+The SDK revision and native renderer remain unchanged from Alpha 2.
+
 ## Before setup
 
 Preinstall x64 PowerShell 7.4+, Git, CMake 3.25+, Ninja, Python 3,
-Visual Studio C++ Build Tools with x64 Clang/LLD and the Windows SDK,
+Visual Studio C++ Build Tools, the Windows SDK, compatible x64 LLVM Clang 20 or newer with LLD,
 and the LunarG Vulkan SDK with glslc and Vulkan Memory Allocator.
 See [setup instructions](docs/BUILD.md). Allow about 24 GiB of free disk
 space on the install drive. An internet connection is required to fetch

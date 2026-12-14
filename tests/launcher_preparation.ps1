@@ -80,3 +80,237 @@ if ($SchemaPath -and !(Test-Json -LiteralPath $manifestPath -SchemaFile $SchemaP
     throw 'The manifest does not pass the supplied official launcher schema.'
 }
 "Launcher path, input, manifest and receipt fixtures passed in $fixture."
+
+# SETUP-01 cleanup fixtures
+
+$stageRoot = Join-Path $manual 'stage'
+$saveRoot = Join-Path $manual 'user'
+$buildRoot = Join-Path $manual 'builds'
+
+foreach ($directory in $stageRoot, $saveRoot, $buildRoot) {
+    [void][IO.Directory]::CreateDirectory($directory)
+}
+
+$save = Join-Path $saveRoot 'save.fixture'
+$prepared = Join-Path $buildRoot 'prepared.fixture'
+
+[IO.File]::WriteAllText($save, 'preserve-save')
+[IO.File]::WriteAllText($prepared, 'preserve-runtime')
+
+# Read-only Git pack file.
+
+$slot = Join-Path $stageRoot 'aaaaaaaaaaaa'
+$packDirectory = Join-Path $slot '.git/objects/pack'
+
+[void][IO.Directory]::CreateDirectory($packDirectory)
+
+$pack = Join-Path $packDirectory 'pack-fixture.idx'
+[IO.File]::WriteAllText($pack, 'read-only fixture')
+
+[IO.File]::SetAttributes(
+    $pack,
+    ([IO.File]::GetAttributes($pack) -bor [IO.FileAttributes]::ReadOnly)
+)
+
+Remove-AbandonedStage $stageRoot $slot
+
+if (Test-Path -LiteralPath $slot) {
+    throw 'Read-only staging cleanup failed.'
+}
+
+'PASS: Read-only Git pack cleanup'
+
+# Genuine file lock.
+
+$slot = Join-Path $stageRoot 'bbbbbbbbbbbb'
+[void][IO.Directory]::CreateDirectory($slot)
+
+$locked = Join-Path $slot 'locked.idx'
+[IO.File]::WriteAllText($locked, 'locked fixture')
+
+$handle = [IO.File]::Open(
+    $locked,
+    [IO.FileMode]::Open,
+    [IO.FileAccess]::ReadWrite,
+    [IO.FileShare]::None
+)
+
+try {
+    Remove-AbandonedStage $stageRoot $slot
+
+    if (!(Test-Path -LiteralPath $slot)) {
+        throw 'Expected locked staging slot to remain.'
+    }
+} finally {
+    $handle.Dispose()
+}
+
+Remove-AbandonedStage $stageRoot $slot
+
+if (Test-Path -LiteralPath $slot) {
+    throw 'Cleanup failed after releasing the file lock.'
+}
+
+'PASS: Locked file recovery'
+
+# Junction protection.
+
+$slot = Join-Path $stageRoot 'cccccccccccc'
+[void][IO.Directory]::CreateDirectory($slot)
+
+New-Item -ItemType Junction `
+    -Path (Join-Path $slot 'redirected') `
+    -Target $saveRoot | Out-Null
+
+Remove-AbandonedStage $stageRoot $slot
+
+if (!(Test-Path -LiteralPath $slot) -or
+    !(Test-Path -LiteralPath $save)) {
+    throw 'Junction protection failed.'
+}
+
+'PASS: Redirected directory protection'
+
+# Hard-link protection.
+
+$slot = Join-Path $stageRoot 'dddddddddddd'
+[void][IO.Directory]::CreateDirectory($slot)
+
+New-Item -ItemType HardLink `
+    -Path (Join-Path $slot 'linked.idx') `
+    -Target $save | Out-Null
+
+Remove-AbandonedStage $stageRoot $slot
+
+if (!(Test-Path -LiteralPath $slot) -or
+    !(Test-Path -LiteralPath $save)) {
+    throw 'Hard-link protection failed.'
+}
+
+'PASS: Hard-link protection'
+
+# Ignore directories that are not staging slots.
+
+$other = Join-Path $stageRoot 'not-a-staging-slot'
+[void][IO.Directory]::CreateDirectory($other)
+
+Remove-AbandonedStage $stageRoot
+
+if (!(Test-Path -LiteralPath $other)) {
+    throw 'Unexpected directory was removed.'
+}
+
+if ((Get-Content -LiteralPath $save -Raw) -ne 'preserve-save' -or
+    (Get-Content -LiteralPath $prepared -Raw) -ne 'preserve-runtime') {
+    throw 'Protected data was modified.'
+}
+
+'PASS: Unrelated directories, saves and runtimes preserved'
+
+# Test compiler selection using simulated installations.
+# No real compiler installation is modified.
+
+. "$root/scripts/Preparation-Sdk.ps1"
+
+& {
+    function Get-IronManLlvmCandidate([string]$Directory) {
+        switch ($Directory) {
+            'fixture-old' {
+                throw 'Clang 19.1.5 is too old.'
+            }
+            'fixture-new' {
+                [pscustomobject]@{
+                    Directory = $Directory
+                    Version = [version]'22.1.3'
+                }
+            }
+            default {
+                throw 'Unavailable fixture installation.'
+            }
+        }
+    }
+
+    $selected = Select-IronManLlvm `
+        -Bundled 'fixture-old' `
+        -PathCandidates @('fixture-new')
+
+    if ($selected.Directory -ne 'fixture-new') {
+        throw 'External LLVM fallback failed.'
+    }
+
+    'PASS: Old bundled LLVM rejected; compatible external LLVM selected'
+
+    $selected = Select-IronManLlvm `
+        -Bundled 'fixture-old' `
+        -Override 'fixture-new'
+
+    if ($selected.Directory -ne 'fixture-new') {
+        throw 'Explicit LLVM override failed.'
+    }
+
+    'PASS: Explicit LLVM override'
+
+    Assert-Rejected {
+        Select-IronManLlvm -Override 'fixture-old'
+    } 'too old'
+
+    'PASS: Incompatible explicit override rejected'
+
+    Assert-Rejected {
+        Select-IronManLlvm -Bundled 'fixture-old'
+    } 'No compatible LLVM'
+
+    'PASS: Missing compatible LLVM rejected'
+}
+
+'All SETUP-01 regression fixtures passed.'
+
+# CMake compiler-cache fixtures.
+
+$cacheFixture = Join-Path $fixture 'compiler cache'
+[void][IO.Directory]::CreateDirectory($cacheFixture)
+
+$cache = Join-Path $cacheFixture 'CMakeCache.txt'
+$current = Join-Path $fixture 'LLVM current/bin/clang++.exe'
+$previous = Join-Path $fixture 'LLVM old/bin/clang++.exe'
+
+$argsFixture = @(
+    "-DCMAKE_CXX_COMPILER:FILEPATH=$current"
+)
+
+Assert-IronManCompilerCache `
+    -BuildDirectory $cacheFixture `
+    -CompilerArgs $argsFixture
+
+'PASS: Fresh CMake directory accepted'
+
+[IO.File]::WriteAllText(
+    $cache,
+    "CMAKE_CXX_COMPILER:FILEPATH=$($current.Replace('\','/'))"
+)
+
+Assert-IronManCompilerCache `
+    -BuildDirectory $cacheFixture `
+    -CompilerArgs $argsFixture
+
+'PASS: Matching CMake compiler cache accepted'
+
+[IO.File]::WriteAllText(
+    $cache,
+    "CMAKE_CXX_COMPILER:FILEPATH=$previous"
+)
+
+$before = (Get-FileHash -LiteralPath $cache).Hash
+
+Assert-Rejected {
+    Assert-IronManCompilerCache `
+        -BuildDirectory $cacheFixture `
+        -CompilerArgs $argsFixture
+} 'Stale CMake toolchain'
+
+if ((Get-FileHash -LiteralPath $cache).Hash -ne $before) {
+    throw 'Rejected cache was modified.'
+}
+
+'PASS: Stale CMake compiler rejected without modifying cache'
+'All compiler-cache fixtures passed.'

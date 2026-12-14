@@ -47,18 +47,6 @@ function Get-PreparationSlots([string]$Directory, [string]$Key) {
         Where-Object Name -cmatch ('^' + $Key + '-[0-9a-f]{12}$')
 }
 
-function Remove-AbandonedStage([string]$Directory, [string]$Only) {
-    # Only process our direct staging slots, never published runtimes or saves.
-    foreach ($entry in Get-ChildItem -LiteralPath $Directory -Directory -Force) {
-        if ($entry.Name -cnotmatch '^[0-9a-f]{12}$' -or ($Only -and $entry.FullName -ne $Only)) { continue }
-        $checked = Get-PreparationPath $entry.FullName
-        if ([IO.Path]::GetDirectoryName($checked) -ne $Directory) { throw 'Invalid staging location.' }
-        $null = Get-PreparationFiles $checked
-        try { [IO.Directory]::Delete($checked, $true) }
-        catch [IO.IOException] { Write-Warning "Could not remove stale staging slot '$checked'; using a fresh slot." }
-    }
-}
-
 function Find-OrImportGame($Expected, $Files, [string]$Key) {
     foreach ($candidate in Get-PreparationSlots $gameCache $Key) {
         $path = Get-PreparationPath $candidate.FullName

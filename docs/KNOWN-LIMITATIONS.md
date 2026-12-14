@@ -17,3 +17,8 @@ flickering images are a concern, skip that scene or avoid this alpha.
 - **Launcher:** requires separately preinstalled development tools.
   Update/rollback, backup behavior, and launcher settings integration
   are not validated. See [Launcher contract](LAUNCHER.md).
+
+- **Setup:** Visual Studio environment initialization may report a
+  command-line length warning. It was non-blocking on the tested host.
+  Standalone LLVM fallback was tested with synthetic fixtures; the
+  reporter's exact LLVM 23 installation remains unverified.
