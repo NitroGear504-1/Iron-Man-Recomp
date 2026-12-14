@@ -595,14 +595,26 @@ protected:
     }
     if (ps) {
       draw.samplers = ps->GetSamplerBindingsAfterTranslation();
+      // Several translated SRV variants can reference one guest fetch.
+      // The packet shares descriptor and residency preparation, not
+      // resolved textures or guest bytes across draws.
+      std::array<size_t, xenos::kTextureFetchConstantCount> first_binding;
+      uint32_t prepared_fetches = 0;
       for (const auto &binding : ps->GetTextureBindingsAfterTranslation()) {
+        const uint32_t fetch_bit = uint32_t{1} << binding.fetch_constant;
+        if (prepared_fetches & fetch_bit) {
+          auto texture = draw.textures[first_binding[binding.fetch_constant]];
+          texture.binding = binding;
+          draw.textures.push_back(texture);
+          continue;
+        }
         NativeTexture texture{};
         texture.binding = binding;
         texture.fetch = regs.GetTextureFetch(binding.fetch_constant);
-        const auto descriptor_key = HashXXH3(std::span<const uint8_t>(
+        texture.fetch_key = HashXXH3(std::span<const uint8_t>(
             reinterpret_cast<const uint8_t *>(&texture.fetch),
             sizeof(texture.fetch)));
-        auto metadata = texture_metadata_.find(descriptor_key);
+        auto metadata = texture_metadata_.find(texture.fetch_key);
         if (metadata == texture_metadata_.end()) {
           TextureMetadata entry{};
           if (texture.fetch.type == xenos::FetchConstantType::kTexture &&
@@ -623,7 +635,7 @@ protected:
           }
           if (texture_metadata_.size() > 8192)
             texture_metadata_.clear();
-          metadata = texture_metadata_.emplace(descriptor_key, entry).first;
+          metadata = texture_metadata_.emplace(texture.fetch_key, entry).first;
         }
         texture.info = metadata->second.info;
         texture.size = metadata->second.size;
@@ -634,9 +646,11 @@ protected:
           texture.data = GetPhysicalForRead(
               physical_memory_, texture.info.memory.base_address, texture.size);
         }
-        const auto signs = xenos::SwizzleSigns(texture.fetch);
+        texture.swizzled_signs = xenos::SwizzleSigns(texture.fetch);
         sys.texture_swizzled_signs[binding.fetch_constant / 4] |=
-            uint32_t(signs) << ((binding.fetch_constant % 4) * 8);
+            uint32_t(texture.swizzled_signs) << ((binding.fetch_constant % 4) * 8);
+        first_binding[binding.fetch_constant] = draw.textures.size();
+        prepared_fetches |= fetch_bit;
         draw.textures.push_back(texture);
       }
     }

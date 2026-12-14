@@ -36,6 +36,8 @@ struct NativeStream {
   const uint8_t *data;
 };
 struct NativeTexture {
+  uint64_t fetch_key = 0;
+  uint8_t swizzled_signs = 0;
   rex::gpu::DXBCShader::TextureBinding binding;
   rex::xenos::TextureFetch fetch;
   rex::xenos::TextureInfo info;

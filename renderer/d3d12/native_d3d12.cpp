@@ -1017,10 +1017,12 @@ struct Renderer {
   };
   std::vector<Command> commands;
   std::vector<size_t> uniform_depth_candidates;
+  std::vector<size_t> hud03_candidates;
   struct FrameJob {
     std::vector<Draw> draws;
     std::vector<Command> commands;
     std::vector<size_t> uniform_depth_candidates;
+    std::vector<size_t> hud03_candidates;
     std::shared_ptr<CachedResource> front;
     std::shared_ptr<ColorTarget> main;
     uint64_t number = 0;
@@ -1962,6 +1964,30 @@ void main(uint3 thread : SV_DispatchThreadID) {
   }
   uint64_t PtcSeq() { return ++ptc_seq; }
   std::shared_ptr<CachedResource> GetTexture(const NativeTexture &t) {
+    const uint32_t ptc_addr = t.fetch.base_address << 12;
+    const bool ptc_watch = PtcWatched(ptc_addr);
+    const auto signs = t.swizzled_signs;
+    // A 3D fetch instruction has both volume and stacked-2D SRV variants.
+    // The shader selects one using the fetch descriptor. An unused variant
+    // must not poison the active 2D-array cache entry or count as a failure.
+    if (t.binding.dimension == xenos::FetchOpDimension::k3DOrStacked &&
+        t.fetch.dimension != xenos::DataDimension::k3D) {
+      if (ptc_watch)
+        target_log << "{\"event\":\"ptc_tex_unsupported\",\"seq\":" << PtcSeq()
+                   << ",\"frame\":" << frame << ",\"packet\":" << guest_draws
+                   << ",\"addr\":" << ptc_addr
+                   << ",\"reason\":\"unused_3d_variant\"}\n";
+      return nullptr;
+    }
+    if ((t.binding.is_signed && !xenos::HasSignedComponent(signs)) ||
+        (!t.binding.is_signed && !xenos::HasNonSignedComponent(signs))) {
+      if (ptc_watch)
+        target_log << "{\"event\":\"ptc_tex_unsupported\",\"seq\":" << PtcSeq()
+                   << ",\"frame\":" << frame << ",\"packet\":" << guest_draws
+                   << ",\"addr\":" << ptc_addr
+                   << ",\"reason\":\"sign_mismatch\"}\n";
+      return nullptr;
+    }
     auto begin = Clock::now();
     // Linear byte planes can be updated through physical mappings that do
     // not raise the SDK's virtual write-watch callbacks. Neither a matching
@@ -1970,7 +1996,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     const bool verify_live_content =
         !t.info.is_tiled && t.info.format == xenos::TextureFormat::k_8;
     const uint64_t descriptor =
-        Mix(Mix(Hash(&t.fetch, sizeof(t.fetch)), t.binding.is_signed),
+        Mix(Mix(t.fetch_key, t.binding.is_signed),
             uint32_t(t.binding.dimension));
     const auto epoch = texture_watch.epoch.load(std::memory_order_acquire);
     // Lightweight reticle diagnostics: trace the path taken for small 2D
@@ -1981,9 +2007,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
         texture_probe && t.binding.dimension == xenos::FetchOpDimension::k2D &&
         t.fetch.size_2d.width + 1 <= 128 && t.fetch.size_2d.height + 1 <= 128;
     const bool diag_tick = (frame % 60 == 0);
-    const uint32_t ptc_addr = t.fetch.base_address << 12;
-    const bool ptc_watch = PtcWatched(ptc_addr);
-    if (auto it = frame_textures.find(descriptor);
+    if (auto it = verify_live_content ? frame_textures.end() : frame_textures.find(descriptor);
         it != frame_textures.end() &&
         ironman::TextureVersionMatches(verify_live_content, it->second.epoch, epoch)) {
       ++texture_hits;
@@ -2030,28 +2054,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
       frame_textures[descriptor] = {nullptr, epoch};
       return nullptr;
     };
-    const auto signs = xenos::SwizzleSigns(t.fetch);
-    // A 3D fetch instruction has both volume and stacked-2D SRV variants.
-    // The shader selects one using the fetch descriptor. An unused variant
-    // must not poison the active 2D-array cache entry or count as a failure.
-    if (t.binding.dimension == xenos::FetchOpDimension::k3DOrStacked &&
-        t.fetch.dimension != xenos::DataDimension::k3D) {
-      if (ptc_watch)
-        target_log << "{\"event\":\"ptc_tex_unsupported\",\"seq\":" << PtcSeq()
-                   << ",\"frame\":" << frame << ",\"packet\":" << guest_draws
-                   << ",\"addr\":" << ptc_addr
-                   << ",\"reason\":\"unused_3d_variant\"}\n";
-      return nullptr;
-    }
-    if ((t.binding.is_signed && !xenos::HasSignedComponent(signs)) ||
-        (!t.binding.is_signed && !xenos::HasNonSignedComponent(signs))) {
-      if (ptc_watch)
-        target_log << "{\"event\":\"ptc_tex_unsupported\",\"seq\":" << PtcSeq()
-                   << ",\"frame\":" << frame << ",\"packet\":" << guest_draws
-                   << ",\"addr\":" << ptc_addr
-                   << ",\"reason\":\"sign_mismatch\"}\n";
-      return nullptr;
-    }
     const auto physical = t.fetch.base_address << 12;
     if (auto it = resolved_images.find(physical);
         it != resolved_images.end()) {
@@ -2165,7 +2167,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     if (texture_watch.watch) {
       memory_lock =
           texture_watch.Lock(t.info.memory.base_address, t.size, version);
-      auto found = texture_versions.find(storage);
+      auto found = verify_live_content ? texture_versions.end() : texture_versions.find(storage);
       if (found != texture_versions.end() &&
           ironman::TextureVersionMatches(verify_live_content, found->second.version, version)) {
         if (capture_texture) {
@@ -4057,6 +4059,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
         d.alias_clear_kind == NativeAliasClearKind::kUniformDepth &&
         d.alias_clear_surface)
       uniform_depth_candidates.push_back(commands.size());
+    if (d.alias_clear_kind == NativeAliasClearKind::kHud1440Pitch200)
+      hud03_candidates.push_back(commands.size());
     commands.push_back(std::move(command));
     draws.push_back(std::move(d));
     cache_ms +=
@@ -5141,7 +5145,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
       std::string rejection;
     };
     struct Hud03Plan {
-      std::vector<size_t> candidate_commands;
       std::vector<Hud03Operation> operations;
       size_t intermediate_command = SIZE_MAX;
       size_t final_command = SIZE_MAX;
@@ -5154,16 +5157,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       constexpr uint64_t kIntermediatePs = 8008442658996486750ull;
       constexpr uint64_t kFinalVs = 17016073493472753948ull;
       constexpr uint64_t kFinalPs = 8274906060710989791ull;
-      std::vector<size_t> candidates;
-      for (size_t i = 0; i < commands.size(); ++i) {
-        const auto &command = commands[i];
-        if (command.draw == SIZE_MAX)
-          continue;
-        const auto &draw = draws[command.draw];
-        if (draw.alias_clear_kind == NativeAliasClearKind::kHud1440Pitch200)
-          candidates.push_back(i);
-      }
-      hud03_plan.candidate_commands = candidates;
+      const auto &candidates = job.hud03_candidates;
       if (candidates.empty())
         hud03_plan.rejection = "candidate_missing";
       if (!candidates.empty()) {
@@ -6987,6 +6981,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     job.commands.swap(commands);
     job.uniform_depth_candidates.clear();
     job.uniform_depth_candidates.swap(uniform_depth_candidates);
+    job.hud03_candidates.clear();
+    job.hud03_candidates.swap(hud03_candidates);
     job.number = frame;
     for (unsigned i = 0; i < 256; ++i) {
       const uint32_t entry =
@@ -7243,6 +7239,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     job.draws.clear();
     job.commands.clear();
     job.uniform_depth_candidates.clear();
+    job.hud03_candidates.clear();
     job.front.reset();
     job.main.reset();
     manual_telemetry.Close();
@@ -7287,6 +7284,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     texture_versions.clear();
     commands.clear();
     uniform_depth_candidates.clear();
+    hud03_candidates.clear();
     resolved_images.clear();
     resolve_pool.clear();
     native_images.clear();
