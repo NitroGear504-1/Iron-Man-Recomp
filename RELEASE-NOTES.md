@@ -1,5 +1,4 @@
-# Iron Man Recomp v0.1.0-alpha.2.1 — experimental Windows x64
-
+# Iron Man Recomp v0.1.0-alpha.2.2 — experimental Windows x64
 This package is an unofficial, experimental launcher-compatible alpha.
 It prepares the Windows runtime on your PC; it is not a precompiled game.
 Use your own **complete extraction** of the supported Xbox 360 title
@@ -10,6 +9,28 @@ are included.
 **Visual-flicker warning:** the Escape ending cutscene can repeatedly
 flash and show orange/yellow discoloration. If flashing or flickering
 images are a concern, skip the affected scene or avoid this alpha.
+
+
+## Alpha 2.2 - Setup onboarding hotfix
+
+This maintenance release improves first-time setup for players who had
+trouble selecting their game folder or resolving Vulkan SDK detection.
+
+- Added clear ISO extraction and game-folder selection guidance to the
+  README, build guide, launcher contract and the RecompLauncher input
+  help text.
+- Added a Prerequisites section and explained the difference between
+  first-time Set Up and normal Play.
+- Added Vulkan SDK detection diagnostics that list the candidate roots
+  checked and the required files that are missing, while keeping VMA
+  failures separate from missing core SDK files.
+- Added a reminder to completely close and reopen RecompLauncher after
+  installing or changing Vulkan SDK components.
+- Added automated Vulkan detection tests.
+
+The SDK revision, native renderer, game identity validation and runtime
+behaviour are unchanged from Alpha 2.1. No renderer or gameplay fixes are
+included.
 
 
 ## Alpha 2.1 - Installation Hotfix

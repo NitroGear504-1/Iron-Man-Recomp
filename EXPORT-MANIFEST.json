@@ -1,7 +1,7 @@
 {
   "schema": "ironman-export-manifest/2",
-  "sourceSnapshot": "673d8591941a9488167c02228c0ba094246137c9",
-  "sourceSnapshotNote": "Public Alpha 2 parent; the Alpha 2.1 hotfix source tree is inventoried below.",
+  "sourceSnapshot": "1e9ede0e52be39586192df009b3d63e8befda765",
+  "sourceSnapshotNote": "Public Alpha 2.1 release; the Alpha 2.2 setup onboarding hotfix source tree is inventoried below.",
   "sourceBlobSemantics": "Git blob identity of the inspected archive member; EXPORT-MANIFEST.json is the only self-reference exception.",
   "files": [
     {
@@ -116,7 +116,7 @@
     },
     {
       "path": "docs/BUILD.md",
-      "sourceBlob": "db8d8ddf452558651d1eb5eb9a2f898c1575abde",
+      "sourceBlob": "15fde7ed578df7afa5636301f3d784bf870dfcb7",
       "class": "project addition"
     },
     {
@@ -131,7 +131,7 @@
     },
     {
       "path": "docs/LAUNCHER.md",
-      "sourceBlob": "fee527b36316d3feabeab9347bf8bc463e5d5963",
+      "sourceBlob": "93ddca4d6a197abe46e593502479cb1f8edc9e4c",
       "class": "Documentation, licence, or public release metadata"
     },
     {
@@ -196,7 +196,7 @@
     },
     {
       "path": "README.md",
-      "sourceBlob": "6b1c6a70d6f1fc94a4b9300a54b7903d2e88bc62",
+      "sourceBlob": "f4765e60772934ff25ec9fed974aeb730e5514ae",
       "class": "project addition"
     },
     {
@@ -206,7 +206,7 @@
     },
     {
       "path": "recomplauncher.json",
-      "sourceBlob": "12c6e9f2b4a2a310a30f037b507766230d672ff6",
+      "sourceBlob": "18a4a97b2ec5de4739ee43b45718ffe3b8c31734",
       "class": "Documentation, licence, or public release metadata"
     },
     {
@@ -216,7 +216,7 @@
     },
     {
       "path": "RELEASE-NOTES.md",
-      "sourceBlob": "a73c178ae32d8219cd8f824acae8bed33f03de47",
+      "sourceBlob": "65391ec8aede7906e4cd43962bd100b911c54fbc",
       "class": "Documentation, licence, or public release metadata"
     },
     {
@@ -311,7 +311,7 @@
     },
     {
       "path": "scripts/Enter-Environment.ps1",
-      "sourceBlob": "de81c4fa64ab970f1471fe592dd480c9dfac618d",
+      "sourceBlob": "b253531e593b837e13963c506ae36dce289a2cff",
       "class": "project addition"
     },
     {
@@ -356,7 +356,7 @@
     },
     {
       "path": "scripts/Preparation-Sdk.ps1",
-      "sourceBlob": "c3d96a7be75e802b723dcc03c5f875add4ddd571",
+      "sourceBlob": "5596dbc67820aaa97f2782e6c769f585e5def298",
       "class": "Host launcher or synthetic verification source"
     },
     {
@@ -523,6 +523,11 @@
       "path": "tests/camera_player_identity_test.cpp",
       "sourceBlob": "b8bee157caaed8ad89b27e080089b02c3095bd5e",
       "class": "host camera identity / test"
+        },
+    {
+      "path": "tests/environment_vulkan.ps1",
+      "sourceBlob": "01e1e3875d5205717a666d075d271dde3c9d4335",
+      "class": "Host launcher or synthetic verification source"
     },
     {
       "path": "tests/guest_selectors.ps1",
@@ -575,10 +580,10 @@
     "recursivePins": 18
   },
   "releaseCandidate": {
-    "proposedTag": "v0.1.0-alpha.2.1",
+    "proposedTag": "v0.1.0-alpha.2.2",
     "platform": "Windows x64",
-    "publicParent": "673d8591941a9488167c02228c0ba094246137c9",
-    "asset": "IronManRecomp-v0.1.0-alpha.2.1-Windows-x64.zip",
+    "publicParent": "1e9ede0e52be39586192df009b3d63e8befda765",
+    "asset": "IronManRecomp-v0.1.0-alpha.2.2-Windows-x64.zip",
     "preparation": "Explicit local build after separately preinstalled prerequisites. No launcher settings controls."
   }
 }
