@@ -33,24 +33,12 @@ Write-Output "LLVM version: $($taskLlvm.Version)"
 Write-Output "LLVM directory: $taskClangBin"
 if ($NativeOnly) { return }
 
-$taskVulkanCandidates = @(
-    [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'User')
-    [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'Machine')
-    $env:VULKAN_SDK
-)
-if (Test-Path -LiteralPath 'C:\VulkanSDK') {
-    $taskVulkanCandidates += @(Get-ChildItem -LiteralPath 'C:\VulkanSDK' -Directory |
-        Sort-Object Name -Descending | Select-Object -ExpandProperty FullName)
-}
-$taskVulkanRoot = $taskVulkanCandidates | Where-Object {
-    $_ -and (Test-Path -LiteralPath (Join-Path $_ 'Include\vulkan\vulkan.h')) -and
-    (Test-Path -LiteralPath (Join-Path $_ 'Lib\vulkan-1.lib')) -and
-    (Test-Path -LiteralPath (Join-Path $_ 'Bin\glslc.exe'))
-} | Select-Object -First 1
-if (!$taskVulkanRoot) { throw 'A complete Vulkan SDK was not found. Finish installing it before building.' }
+$taskVulkanRoot = Select-IronManVulkanSdk `
+    -UserSdk    ([Environment]::GetEnvironmentVariable('VULKAN_SDK', 'User')) `
+    -MachineSdk ([Environment]::GetEnvironmentVariable('VULKAN_SDK', 'Machine')) `
+    -ProcessSdk $env:VULKAN_SDK
+Assert-IronManVulkanVma -Root $taskVulkanRoot
+
 $env:VULKAN_SDK = $taskVulkanRoot
-if (!(Test-Path -LiteralPath (Join-Path $taskVulkanRoot 'Include\vma\vk_mem_alloc.h'))) {
-    throw 'Vulkan Memory Allocator is missing. Install the SDK component com.lunarg.vulkan.vma.'
-}
 $env:PATH = "$taskClangBin;$(Join-Path $taskVulkanRoot 'Bin');$env:PATH"
 Write-Output "VULKAN_SDK=$env:VULKAN_SDK"
