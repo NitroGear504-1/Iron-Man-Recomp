@@ -7,7 +7,7 @@
       "id": "game",
       "role": "game",
       "label": "Your complete extracted Iron Man (2008) Xbox 360 game folder",
-      "help": "Choose the folder containing Default.xex, all original packages, movies and audio. The setup step validates the supported revision.",
+      "help": "Extract the ISO first, then choose the complete extracted folder containing Default.xex, all original packages, movies and audio. Do not select the ISO or only Default.xex; setup validates the supported revision.",
       "formats": [
         {
           "type": "folder"

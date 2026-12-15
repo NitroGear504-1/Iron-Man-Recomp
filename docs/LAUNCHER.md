@@ -12,6 +12,11 @@ The compatible input is a player-owned full extracted Xbox 360 game
 the exact XEX and required file inventory, then verifies the copied
 bytes. It does not claim RecompLauncher's Verified Copies badge.
 
+Select the extracted game folder, not an ISO or a single file. The folder
+must contain `Default.xex` at its top level along with the original
+packages, movies and audio; an incomplete selection fails validation.
+See [BUILD.md](BUILD.md#game-folder).
+
 RecompLauncher uses `<install>/recompdata`. Its `user/` stores saves
 and the optional user settings file; `logs/` stores preparation and
 game logs. The SDK, local game snapshot (~6.7 GiB), cache, private

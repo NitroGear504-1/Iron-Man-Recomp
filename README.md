@@ -31,6 +31,12 @@ toolchain. Read the [release notes](RELEASE-NOTES.md), including the
 visual-flicker warning, and [setup instructions](docs/BUILD.md).
 RecompLauncher local-build validation does not imply a public listing.
 
+Extract your own ISO first, then select the complete extracted folder
+that directly contains `Default.xex`. Selecting the ISO itself or only
+`Default.xex` is not accepted. Set Up is a one-time step that needs the
+documented prerequisites; normal Play reuses the prepared runtime and
+does not repeat toolchain setup.
+
 ## Overview
 
 Iron Man Recomp combines a recompilation-based runtime with a custom D3D12 host renderer, native mouse camera support and local build tooling. The project began as a maintainer-directed, AI-assisted development effort and evolved through renderer, input and guest-integration work.
@@ -69,6 +75,8 @@ Development continues with a focus on rendering accuracy, gameplay compatibility
 ## Getting started
 
 Use the [Windows x64 setup guide](docs/BUILD.md) to validate your own extracted game, build from the pinned SDK and launch with the PC controls. No binaries or game files are provided. Preparation requires the exact SDK revision, not the latest SDK release.
+
+Extract the ISO to a local folder first and select that folder in Set Up. The folder must contain `Default.xex` at its top level together with the original packages, movies and audio; the ISO itself or a bare `Default.xex` is not accepted. The first-time Set Up needs the [documented prerequisites](docs/BUILD.md#prerequisites), including the LunarG Vulkan SDK with `glslc` and the `com.lunarg.vulkan.vma` component. If you install or change Vulkan SDK components, completely close and reopen RecompLauncher before retrying. After a successful Set Up, Play does not repeat the toolchain preparation.
 
 ## Known limitations
 

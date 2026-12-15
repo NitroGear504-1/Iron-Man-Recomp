@@ -219,3 +219,106 @@ function Assert-IronManCompilerCache {
         }
     }
 }
+
+function Get-IronManVulkanCandidates {
+    param(
+        [string]$UserSdk,
+        [string]$MachineSdk,
+        [string]$ProcessSdk,
+        [string]$InstallRoot = 'C:\VulkanSDK'
+    )
+    $candidates = @()
+    foreach ($pair in @(
+        @{ Source = 'User environment'; Value = $UserSdk }
+        @{ Source = 'Machine environment'; Value = $MachineSdk }
+        @{ Source = 'Process environment'; Value = $ProcessSdk }
+    )) {
+        if ($pair.Value) {
+            $candidates += [pscustomobject]@{
+                Source = $pair.Source
+                Path   = $pair.Value
+            }
+        }
+    }
+    if ($InstallRoot -and (Test-Path -LiteralPath $InstallRoot -PathType Container)) {
+        $installs = @(Get-ChildItem -LiteralPath $InstallRoot -Directory |
+            Sort-Object Name -Descending | Select-Object -ExpandProperty FullName)
+        foreach ($install in $installs) {
+            $candidates += [pscustomobject]@{
+                Source = "Install root ($InstallRoot)"
+                Path   = $install
+            }
+        }
+    }
+    return $candidates
+}
+
+function Test-IronManVulkanRoot {
+    param([string]$Path)
+    $exists = [bool]$Path -and (Test-Path -LiteralPath $Path -PathType Container)
+    $missing = @()
+    foreach ($rel in 'Include\vulkan\vulkan.h', 'Lib\vulkan-1.lib', 'Bin\glslc.exe') {
+        if (!$exists -or !(Test-Path -LiteralPath (Join-Path $Path $rel) -PathType Leaf)) {
+            $missing += $rel
+        }
+    }
+    [pscustomobject]@{
+        Path     = $Path
+        Exists   = $exists
+        Missing  = $missing
+        Complete = ($exists -and $missing.Count -eq 0)
+    }
+}
+
+function Select-IronManVulkanSdk {
+    param(
+        [string]$UserSdk,
+        [string]$MachineSdk,
+        [string]$ProcessSdk,
+        [string]$InstallRoot = 'C:\VulkanSDK'
+    )
+    $candidates = @(Get-IronManVulkanCandidates `
+        -UserSdk $UserSdk -MachineSdk $MachineSdk `
+        -ProcessSdk $ProcessSdk -InstallRoot $InstallRoot)
+
+    if ($candidates.Count -eq 0) {
+        throw (
+            "No Vulkan SDK candidate locations were found. " +
+            "Install the LunarG Vulkan SDK, ensure Bin\glslc.exe is present, " +
+            "select the com.lunarg.vulkan.vma component, and completely " +
+            "close and reopen RecompLauncher before retrying."
+        )
+    }
+
+    $diagnostics = @()
+    foreach ($candidate in $candidates) {
+        $result = Test-IronManVulkanRoot -Path $candidate.Path
+        if ($result.Complete) { return $candidate.Path }
+        $detail = if (!$result.Exists) { 'directory does not exist' }
+                  elseif ($result.Missing.Count -eq 0) { 'incomplete' }
+                  else { 'missing: ' + ($result.Missing -join ', ') }
+        $diagnostics += "  [$($candidate.Source)] $($candidate.Path) — $detail"
+    }
+
+    throw (
+        "No complete Vulkan SDK was found. Checked candidate roots:`n" +
+        ($diagnostics -join "`n") + "`n" +
+        "Install the LunarG Vulkan SDK, ensure Bin\glslc.exe is present, " +
+        "select the com.lunarg.vulkan.vma component, and completely " +
+        "close and reopen RecompLauncher before retrying."
+    )
+}
+
+function Assert-IronManVulkanVma {
+    param([string]$Root)
+    if (!$Root) { throw 'Vulkan SDK root is required before the VMA check.' }
+    $header = Join-Path $Root 'Include\vma\vk_mem_alloc.h'
+    if (!(Test-Path -LiteralPath $header -PathType Leaf)) {
+        throw (
+            "Vulkan Memory Allocator is missing from '$Root'. " +
+            "Install the SDK component com.lunarg.vulkan.vma. " +
+            "After installing the component, completely close and reopen " +
+            "RecompLauncher before retrying."
+        )
+    }
+}
