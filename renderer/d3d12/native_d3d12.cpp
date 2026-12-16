@@ -7580,7 +7580,7 @@ extern "C" void IronManObserveDraw(const IronManDrawInfo *info, const uint32_t *
   ++renderer.guest_draws;
   renderer.indexed_draws += info->indexed;
   ++renderer.primitive_counts[info->primitive];
-  if (renderer.AuditFrame()) {
+  if (renderer.AuditFrame() || renderer.CaptureWindow()) {
     auto value = [&](xenos::Register index) { return r[uint32_t(index)]; };
     renderer.audit_log
         << "{\"event\":\"begin\",\"frame\":" << renderer.frame
