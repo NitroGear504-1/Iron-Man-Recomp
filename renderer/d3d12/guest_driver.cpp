@@ -11,7 +11,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "bridge.h"
 #include "gpu/xenos/command_processor.h"
@@ -184,6 +187,44 @@ protected:
     // The metadata recorder consumes descriptors, not snapshot payloads.
     // Execution validates/reads the complete buffers below.
     IronManObserveDraw(&info, regs.values, nullptr, 0);
+    static const bool dump_main_shaders =
+        rex::platform::GetEnvironmentValue("IRONMAN_GUEST_SHADER_DUMP")
+            .value_or("") == "1";
+    const auto main_color_info = regs.Get<xenos::reg::RB_COLOR_INFO>();
+    const auto main_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
+    if (dump_main_shaders && main_color_info.color_base == 0 &&
+        main_color_info.color_format ==
+            xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
+        main_surface_info.surface_pitch == 1360) {
+      const auto output =
+          rex::platform::GetEnvironmentValue("IRONMAN_NATIVE_OUTPUT")
+              .value_or("");
+      if (!output.empty()) {
+        static std::unordered_set<uint64_t> dumped_guest_shaders;
+        const auto dump_dir = std::filesystem::path(output) / "guest-shaders";
+        std::error_code error;
+        std::filesystem::create_directories(dump_dir, error);
+        if (!error) {
+          for (auto *shader : {vs, ps}) {
+            if (!shader)
+              continue;
+            const bool vertex_shader = shader == vs;
+            const uint64_t hash = shader->GetUcodeDataHash();
+            const uint64_t key = hash ^ (uint64_t(vertex_shader) << 63);
+            if (!dumped_guest_shaders.insert(key).second)
+              continue;
+            const char *stage = vertex_shader ? "vs" : "ps";
+            std::ofstream dump(
+                dump_dir / (std::string(stage) + "_" +
+                            std::to_string(hash) + ".txt"));
+            if (dump)
+              dump << "stage=" << stage << " hash=" << hash
+                   << " dwords=" << shader->GetUcodeDwordCount() << '\n'
+                   << shader->GetUcodeDisassembly();
+          }
+        }
+      }
+    }
     if (IronManMetadataEnabled()) {
       if (vs)
         for (const auto &binding : vs->Bindings()) {
