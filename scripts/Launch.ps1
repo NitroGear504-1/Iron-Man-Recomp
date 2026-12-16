@@ -1,4 +1,4 @@
-param([ValidateRange(0,600)][int]$TestSeconds=0,[string]$TitleArguments,[switch]$Synchronous,[switch]$Metadata,[switch]$Capture,[switch]$Diagnostics,[switch]$OriginalTone,[switch]$HDR,[switch]$Telemetry,[switch]$VisualSnapshot,[double]$ShadowLift=0.72,[double]$HighlightRoll=0.42,[double]$Exposure=1.16,[switch]$DumpDraws,[switch]$ClearCache,[switch]$KeyboardMouse,[ValidateRange(0.01,100.0)][double]$MouseSensitivity=1.0,[switch]$InvertMouseY,[switch]$MouseProbe,[switch]$MouseProbeInject,[switch]$RawMouse,[switch]$MouseSteps,[switch]$MouseTrace,[switch]$MouseAxisTrace,[switch]$CameraProbe,[switch]$ActorProbe,[switch]$NativeCamera,[switch]$AxisMouse,[switch]$CameraTrace,[switch]$InputProbe,[switch]$ContinuousMouse,[ValidateSet('horizontal','vertical','diagonal','circle','eight','reverse','alternating','small')][string]$MousePattern='horizontal',[ValidateRange(-1,7)][int]$MouseDirection=-1,[ValidateSet('constant','ramp','sinus')][string]$MouseProfile='constant',[ValidateRange(1,4000)][int]$MouseRate=500,[ValidateRange(1,300)][int]$MouseSeconds=10,[ValidateRange(0.1,64.0)][double]$MouseStep=2.0,[switch]$ForceInputCapture,[string]$DeveloperMission,[switch]$ListDeveloperMissions,[string]$GameRoot,[switch]$Wait,[ValidateSet("Legacy","PC")][string]$ControlProfile="Legacy",[string]$RuntimeRoot,[string]$UserRoot,[string]$CacheRoot,[string]$CaptureRoot)
+param([ValidateSet('auto','on','off','tone')][string]$TitleGammaMode='auto',[ValidateRange(0,600)][int]$TestSeconds=0,[string]$TitleArguments,[switch]$Synchronous,[switch]$Metadata,[switch]$Capture,[switch]$Diagnostics,[switch]$OriginalTone,[switch]$HDR,[switch]$Telemetry,[switch]$VisualSnapshot,[double]$ShadowLift=0.72,[double]$HighlightRoll=0.42,[double]$Exposure=1.16,[switch]$DumpDraws,[switch]$GuestShaderDump,[switch]$ClearCache,[switch]$KeyboardMouse,[ValidateRange(0.01,100.0)][double]$MouseSensitivity=1.0,[switch]$InvertMouseY,[switch]$MouseProbe,[switch]$MouseProbeInject,[switch]$RawMouse,[switch]$MouseSteps,[switch]$MouseTrace,[switch]$MouseAxisTrace,[switch]$CameraProbe,[switch]$ActorProbe,[switch]$NativeCamera,[switch]$AxisMouse,[switch]$CameraTrace,[switch]$InputProbe,[switch]$ContinuousMouse,[ValidateSet('horizontal','vertical','diagonal','circle','eight','reverse','alternating','small')][string]$MousePattern='horizontal',[ValidateRange(-1,7)][int]$MouseDirection=-1,[ValidateSet('constant','ramp','sinus')][string]$MouseProfile='constant',[ValidateRange(1,4000)][int]$MouseRate=500,[ValidateRange(1,300)][int]$MouseSeconds=10,[ValidateRange(0.1,64.0)][double]$MouseStep=2.0,[switch]$ForceInputCapture,[string]$DeveloperMission,[switch]$ListDeveloperMissions,[string]$GameRoot,[switch]$Wait,[ValidateSet("Legacy","PC")][string]$ControlProfile="Legacy",[string]$RuntimeRoot,[string]$UserRoot,[string]$CacheRoot,[string]$CaptureRoot)
 $ErrorActionPreference='Stop'
 if($HDR){throw 'Custom HDR was removed; this build uses the original color path.'}
 if($Telemetry -and ($Diagnostics -or $Metadata -or $Capture -or $TestSeconds)) {throw '-Telemetry uses real controls with no debug layer, captures, metadata dump or automatic exit. Press F6 in gameplay.'}
@@ -92,6 +92,7 @@ $taskInfo.Environment['IRONMAN_NATIVE_TEXTURE_HEAPS']='1'
 $taskInfo.Environment['IRONMAN_PACED_LOADING']='1'
 $taskInfo.Environment['IRONMAN_REGISTRATION_PROFILE']='0'
 $taskInfo.Environment['IRONMAN_NATIVE_TONE_MAPPING']='1'
+$taskInfo.Environment['IRONMAN_NATIVE_GAMMA_MODE']=$TitleGammaMode
 $taskInfo.Environment['IRONMAN_TONE_LIFT']=[string]$ShadowLift
 $taskInfo.Environment['IRONMAN_TONE_ROLL']=[string]$HighlightRoll
 $taskInfo.Environment['IRONMAN_TONE_EXPOSURE']=[string]$Exposure
@@ -102,6 +103,7 @@ $taskInfo.Environment['IRONMAN_NATIVE_OUTPUT']=$taskOutput
 $taskInfo.Environment['IRONMAN_TEST_SECONDS']=[string]$TestSeconds
 $taskInfo.Environment['IRONMAN_NATIVE_ASYNC']=$(if($Synchronous){'0'}else{'1'})
 $taskInfo.Environment['IRONMAN_NATIVE_METADATA']=$(if($Metadata){'1'}else{'0'})
+$taskInfo.Environment['IRONMAN_GUEST_SHADER_DUMP']=$(if($GuestShaderDump){'1'}else{'0'})
 $taskInfo.Environment['IRONMAN_NATIVE_AUDIT']='0'
 $taskInfo.Environment['IRONMAN_TEST_CAMERA_SWEEP']='0'
 $taskInfo.Environment['IRONMAN_TEST_COMBAT']='0'

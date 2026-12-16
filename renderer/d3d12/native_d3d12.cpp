@@ -34,6 +34,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -1691,7 +1692,8 @@ cbuffer ToneSettings : register(b1) {
   float lift;
   float roll;
   float exposure;
-  float reserved;
+  float gamma_enabled;
+  float4 gamma[256];
 };
 Texture2D<float4> source : register(t1);
 
@@ -1706,6 +1708,14 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // SV_Position identifies the pixel center; integer conversion selects its
   // texel directly, without filtering or half-pixel adjustment.
   float4 sample = source.Load(int3(int2(position.xy), 0));
+  if (gamma_enabled < -0.5)
+    return float4(sample.rgb, max(0.0, sample.a));
+  if (gamma_enabled > 0.5) {
+    float3 s = saturate(sample.rgb);
+    uint3 idx = (uint3)floor(s * 255.0 + 0.5);
+    return float4(gamma[idx.r].r, gamma[idx.g].g, gamma[idx.b].b,
+                  max(0.0, sample.a));
+  }
   return float4(TransferChannel(sample.r), TransferChannel(sample.g),
                 TransferChannel(sample.b), max(0.0, sample.a));
 }
@@ -4533,6 +4543,23 @@ void main(uint3 thread : SV_DispatchThreadID) {
           if (cmd.color_target->guest_format == 4 ||
               cmd.color_target->guest_format == 5)
             cmd.exposure *= 32;
+          if (!cmd.depth_source && (cmd.exposure != 1 || format != cmd.color_target->format)) {
+            static std::set<std::tuple<int,int,int,int,int>> seen;
+            auto key = std::make_tuple(
+                int(request.copy_dest_info.copy_dest_exp_bias), int(format),
+                int(cmd.color_target->format), int(cmd.color_target->guest_format),
+                int(cmd.color_target->base));
+            if (seen.insert(key).second) {
+              std::ofstream convlog(output / "conversions.txt", std::ios::app);
+              convlog << "NATIVE_CONVERSION guest_bias="
+                      << int(request.copy_dest_info.copy_dest_exp_bias)
+                      << " exposure=" << cmd.exposure << " format=" << format
+                      << " target_format=" << cmd.color_target->format
+                      << " guest_format=" << cmd.color_target->guest_format
+                      << " base=" << cmd.color_target->base
+                      << " pitch=" << cmd.color_target->pitch << '\n';
+            }
+          }
         }
         if (!cmd.depth_source &&
             (cmd.exposure != 1 || format != cmd.color_target->format))
@@ -6380,7 +6407,40 @@ void main(uint3 thread : SV_DispatchThreadID) {
             read_f("IRONMAN_TONE_EXPOSURE", 0.90f),
             1.0f};
       }();
-      std::memcpy(f.mapped + cb, tone_params.data(), sizeof(tone_params));
+      std::array<float, 4> tone_settings = tone_params;
+      char gamma_mode[16]{};
+      GetEnvironmentVariableA("IRONMAN_NATIVE_GAMMA_MODE", gamma_mode,
+                              sizeof(gamma_mode));
+      const bool force_gamma = _stricmp(gamma_mode, "on") == 0;
+      const bool bypass_gamma = _stricmp(gamma_mode, "off") == 0;
+      const bool tone_only = _stricmp(gamma_mode, "tone") == 0;
+      if (bypass_gamma)
+        tone_settings[3] = -1.0f;
+      else if (tone_only)
+        tone_settings[3] = 0.0f;
+      else
+        tone_settings[3] =
+            (force_gamma || presented->GetDesc().Format ==
+                                DXGI_FORMAT_R8G8B8A8_UNORM)
+                ? 1.0f
+                : 0.0f;
+      static std::set<std::pair<int, int>> presentation_modes_logged;
+      const int presentation_format = int(presented->GetDesc().Format);
+      const int gamma_branch = int(tone_settings[3]);
+      if (presentation_modes_logged.emplace(presentation_format, gamma_branch).second) {
+        std::ofstream presentation_log(output / "presentation.txt", std::ios::app);
+        const char *mode = bypass_gamma ? "off" : tone_only ? "tone"
+                                     : force_gamma ? "on" : "auto";
+        presentation_log << "mode=" << mode
+                         << " gamma_branch=" << gamma_branch
+                         << " source_format=" << presentation_format
+                         << " lut_r=" << job.gamma[0][0] << ','
+                         << job.gamma[64][0] << ',' << job.gamma[128][0] << ','
+                         << job.gamma[192][0] << ',' << job.gamma[255][0] << '\n';
+      }
+      std::memcpy(f.mapped + cb, tone_settings.data(), sizeof(tone_settings));
+      std::memcpy(f.mapped + cb + sizeof(tone_settings), job.gamma.data(),
+                  sizeof(job.gamma));
       auto target = f.color ? rtv->GetCPUDescriptorHandleForHeapStart()
                   : D3D12_CPU_DESCRIPTOR_HANDLE{};
       target.ptr += slot * rtv_step;
