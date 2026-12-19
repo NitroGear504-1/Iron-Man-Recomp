@@ -6,7 +6,7 @@ if($HDR){throw 'Custom HDR was removed; this build uses the original color path.
 $ControlProfile = 'PC'
 $KeyboardMouse = $true
 $RawMouse = $false
-$NativeCamera = $false
+$NativeCamera = $true
 $AxisMouse = $false
 $ActorProbe = $false
 $MouseProbe = $false
@@ -19,7 +19,7 @@ $MouseSteps = $false
 $MouseTrace = $false
 $MouseAxisTrace = $false
 $RawMouse = $false
-$NativeCamera = $false
+$NativeCamera = $true
 $Telemetry = $false
 $CameraProbe = $false
 $MouseSteps = $false
@@ -29,7 +29,7 @@ $ActorProbe = $false
 $MouseProbe = $false
 $MouseProbeInject = $false
 $RawMouse = $false
-$NativeCamera = $false
+$NativeCamera = $true
 
 . "$PSScriptRoot/Local-Environment.ps1" -IgnoreLocalSettings:([bool]$RuntimeRoot)
 $taskRoot=$workspace
@@ -139,8 +139,8 @@ $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE']='1'
 $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE_PROBE']='0'
 $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE_PROBE_INJECT']='0'
 $taskInfo.Environment['IRONMAN_NATIVE_MOUSE']='0'
-$taskInfo.Environment['IRONMAN_NATIVE_CAMERA']='0'
-$taskInfo.Environment['IRONMAN_NATIVE_CAMERA_TRACE']='0'
+$taskInfo.Environment['IRONMAN_NATIVE_CAMERA']='1'
+$taskInfo.Environment['IRONMAN_NATIVE_CAMERA_TRACE']='1'
 $taskInfo.Environment['IRONMAN_NATIVE_MOUSE_SENSITIVITY']=[string]$MouseSensitivity
 $taskInfo.Environment['IRONMAN_NATIVE_MOUSE_TRACE']='0'
 $taskInfo.Environment['IRONMAN_NATIVE_MOUSE_TRACE_AXES']='0'
