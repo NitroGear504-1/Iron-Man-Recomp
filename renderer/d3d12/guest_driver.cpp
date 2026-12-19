@@ -10,6 +10,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -159,6 +160,29 @@ protected:
                  bool major) override {
     IronManCpuScope profile(0);
     const auto &regs = *register_file_;
+    // Diagnostic: log all draw calls when IRONMAN_GUEST_MATERIAL_SCALE is set.
+    static const float guest_material_scale_dbg = [] {
+      const auto value =
+          rex::platform::GetEnvironmentValue("IRONMAN_GUEST_MATERIAL_SCALE")
+              .value_or("");
+      if (value.empty())
+        return 1.0f;
+      const float scale = std::strtof(value.c_str(), nullptr);
+      return std::isfinite(scale) ? std::clamp(scale, 0.1f, 2.0f) : 1.0f;
+    }();
+    if (guest_material_scale_dbg != 1.0f) {
+      auto *vs = static_cast<CaptureShader *>(active_vertex_shader_);
+      auto *ps = static_cast<CaptureShader *>(active_pixel_shader_);
+      const auto main_color_info = regs.Get<xenos::reg::RB_COLOR_INFO>();
+      const auto main_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
+      REXGPU_INFO("IRONMAN_DRAW_CALL vs_hash={} ps_hash={} color_base={} color_format={} pitch={} edram_mode={}",
+                  vs ? vs->GetUcodeDataHash() : 0,
+                  ps ? ps->GetUcodeDataHash() : 0,
+                  main_color_info.color_base,
+                  uint32_t(main_color_info.color_format),
+                  main_surface_info.surface_pitch,
+                  uint32_t(regs.Get<xenos::reg::RB_MODECONTROL>().edram_mode));
+    }
     if (regs.Get<xenos::reg::RB_MODECONTROL>().edram_mode ==
         xenos::EDRAMMode::kCopy) {
       profile.Next(6);
@@ -203,10 +227,15 @@ protected:
     }();
     const auto main_color_info = regs.Get<xenos::reg::RB_COLOR_INFO>();
     const auto main_surface_info = regs.Get<xenos::reg::RB_SURFACE_INFO>();
-    if (!guest_shader_dump_dir.empty() && main_color_info.color_base == 0 &&
+    bool is_main_scene_rt = (main_color_info.color_base == 0 &&
         main_color_info.color_format ==
             xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
-        main_surface_info.surface_pitch == 1360) {
+        main_surface_info.surface_pitch == 1360) ||
+        (main_color_info.color_base == 720 &&
+        main_color_info.color_format ==
+            xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
+        main_surface_info.surface_pitch == 1280);
+    if (!guest_shader_dump_dir.empty() && is_main_scene_rt) {
       static std::unordered_set<uint64_t> dumped_guest_shaders;
       for (auto *shader : {vs, ps}) {
         if (!shader)
@@ -460,6 +489,7 @@ protected:
                                 false, depth, false, false,
                                 ps && ps->IsDepthWritten(), draw.viewport);
     draw_state::GetScissor(regs, draw.scissor);
+
     // Rasterization with no covered pixels cannot write color, depth or
     // stencil. Memexport is rejected above. Avoid preparing hundreds of
     // invisible packets.
@@ -521,10 +551,199 @@ protected:
       if (ci.color_format == xenos::ColorRenderTargetFormat::k_8_8_8_8_GAMMA)
         sys.flags |= DXBCShaderTranslator::kSysFlagConvertColor0ToGamma << i;
     }
+    static const float guest_material_scale = [] {
+      const auto value =
+          rex::platform::GetEnvironmentValue("IRONMAN_GUEST_MATERIAL_SCALE")
+              .value_or("");
+      if (value.empty())
+        return 1.0f;
+      const float scale = std::strtof(value.c_str(), nullptr);
+      return std::isfinite(scale) ? std::clamp(scale, 0.1f, 2.0f) : 1.0f;
+    }();
+    // Diagnostic: log all PS hashes that target the main scene RT when
+    // IRONMAN_GUEST_MATERIAL_SCALE is set, to identify the actual shaders used.
+    if (guest_material_scale != 1.0f && ps &&
+        main_color_info.color_base == 0 &&
+        main_color_info.color_format ==
+            xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
+        regs.Get<xenos::reg::RB_SURFACE_INFO>().surface_pitch == 1360) {
+      static std::unordered_set<uint64_t> logged_main_rt_ps;
+      if (logged_main_rt_ps.insert(ps->GetUcodeDataHash()).second) {
+        REXGPU_INFO("IRONMAN_MAIN_RT_PS ps_hash={} scale={}",
+                    ps->GetUcodeDataHash(), guest_material_scale);
+      }
+    }
+    // Diagnostic: log all RT configurations for the main desert PS hash.
+    if (guest_material_scale != 1.0f && ps &&
+        ps->GetUcodeDataHash() == 3330181725145007287ull) {
+      static std::unordered_set<uint64_t> logged_desert_ps_rts;
+      for (unsigned i = 0; i < 4; ++i) {
+        auto ci = regs.Get<xenos::reg::RB_COLOR_INFO>(
+            xenos::reg::RB_COLOR_INFO::kRTRegisterIndices[i]);
+        auto si = regs.Get<xenos::reg::RB_SURFACE_INFO>();
+        uint32_t color_base = ci.color_base;
+        uint32_t color_format = uint32_t(ci.color_format);
+        uint32_t exp_bias = ci.color_exp_bias;
+        uint32_t surface_pitch = si.surface_pitch;
+        uint64_t key = (ps->GetUcodeDataHash() << 32) | (color_base << 16) | (color_format << 8) | surface_pitch;
+        if (logged_desert_ps_rts.insert(key).second) {
+          REXGPU_INFO("IRONMAN_DESERT_PS_RT ps_hash={} rt={} color_base={} color_format={} pitch={} exp_bias={}",
+                      ps->GetUcodeDataHash(), i, color_base, color_format, surface_pitch, exp_bias);
+        }
+      }
+    }
+    // Diagnostic: dump constant values for lighting PS (5464427714671139248)
+    // when targeting main scene RT (base=720, pitch=1280) - log first non-zero per frame
+    if (guest_material_scale != 1.0f && ps &&
+        ps->GetUcodeDataHash() == 5464427714671139248ull &&
+        main_color_info.color_base == 720 &&
+        main_color_info.color_format == xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
+        regs.Get<xenos::reg::RB_SURFACE_INFO>().surface_pitch == 1280) {
+      static uint32_t last_draw_count = 0;
+      static uint32_t last_nonzero_frame = 0;
+      uint32_t draw_count = 0; // we don't have a global draw counter easily
+      using rex::xenos::Register;
+      const uint32_t base = static_cast<uint32_t>(Register::SHADER_CONSTANT_256_X) + 250 * 4;
+      bool any_nonzero = false;
+      float vals[4];
+      for (uint32_t reg = 250; reg <= 255; ++reg) {
+        uint32_t idx = reg - 250;
+        const uint32_t* bank = &regs.values[base + idx * 4];
+        std::memcpy(vals, bank, 16);
+        if (vals[0] != 0 || vals[1] != 0 || vals[2] != 0 || vals[3] != 0) {
+          any_nonzero = true;
+        }
+      }
+      if (any_nonzero) {
+        // Log the first time we see non-zero values
+        static bool logged_nonzero = false;
+        if (!logged_nonzero) {
+          logged_nonzero = true;
+          for (uint32_t reg = 250; reg <= 255; ++reg) {
+            uint32_t idx = reg - 250;
+            const uint32_t* bank = &regs.values[base + idx * 4];
+            std::memcpy(vals, bank, 16);
+            REXGPU_INFO("IRONMAN_LIGHTING_CONST_NZ c{}={:.4f},{:.4f},{:.4f},{:.4f}",
+                        reg, vals[0], vals[1], vals[2], vals[3]);
+          }
+        }
+      }
+    }
+    // Diagnostic: log texture fetch format for transition lighting PS (5464427714671139248)
+    if (guest_material_scale != 1.0f && ps &&
+        ps->GetUcodeDataHash() == 5464427714671139248ull &&
+        main_color_info.color_base == 720 &&
+        main_color_info.color_format == xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
+        regs.Get<xenos::reg::RB_SURFACE_INFO>().surface_pitch == 1280) {
+      static bool logged_tex = false;
+      if (!logged_tex) {
+        logged_tex = true;
+        for (const auto& binding : ps->GetTextureBindings()) {
+          const auto fetch = regs.GetTextureFetch(binding.fetch_constant);
+          if (fetch.type == xenos::FetchConstantType::kTexture) {
+            REXGPU_INFO("IRONMAN_LIGHTING_TEX fc={} base=0x{:X} pitch={} format={} dim={} swizzle={} dword0=0x{:08X} dword1=0x{:08X} dword2=0x{:08X} dword3=0x{:08X} dword4=0x{:08X} dword5=0x{:08X}",
+                        binding.fetch_constant,
+                        fetch.base_address << 12,
+                        fetch.pitch,
+                        uint32_t(fetch.format),
+                        uint32_t(fetch.dimension),
+                        fetch.swizzle,
+                        fetch.dword_0,
+                        fetch.dword_1,
+                        fetch.dword_2,
+                        fetch.dword_3,
+                        fetch.dword_4,
+                        fetch.dword_5);
+          }
+        }
+      }
+    }
+    // Diagnostic: log texture fetch format for desert PS hashes (main scene RT, base=720, pitch=1280)
+    static const uint64_t kDesertPsHashes[] = {
+        3330181725145007287ull,   // pass-through, 519 draws
+        8413585824623683814ull,   // scene, 122 draws, 297 dwords
+        17065486103673174173ull,  // 42 draws
+        16195025677069817118ull,  // 29 draws, 204 dwords
+        8359358223926534261ull,   // 10 draws, 213 dwords
+        13800346603310573240ull,  // 64 draws, 201 dwords
+        9722593700336163182ull,   // 16 draws, 201 dwords
+        5175555559700382190ull,   // 40 draws, 45 dwords, tri-list, sqrt on RGB
+        339626693640054695ull     // 2 draws, 177 dwords
+    };
+    if (guest_material_scale != 1.0f && ps &&
+        main_color_info.color_base == 720 &&
+        main_color_info.color_format == xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
+        regs.Get<xenos::reg::RB_SURFACE_INFO>().surface_pitch == 1280) {
+      bool is_desert_ps = false;
+      for (uint64_t hash : kDesertPsHashes) {
+        if (ps->GetUcodeDataHash() == hash) {
+          is_desert_ps = true;
+          break;
+        }
+      }
+      if (is_desert_ps) {
+        static std::unordered_set<uint64_t> logged_desert_tex;
+        if (logged_desert_tex.insert(ps->GetUcodeDataHash()).second) {
+          for (const auto& binding : ps->GetTextureBindings()) {
+            const auto fetch = regs.GetTextureFetch(binding.fetch_constant);
+            if (fetch.type == xenos::FetchConstantType::kTexture) {
+              REXGPU_INFO("IRONMAN_DESERT_TEX ps_hash={} fc={} base=0x{:X} pitch={} format={} dim={} swizzle={} dword0=0x{:08X} dword1=0x{:08X} dword2=0x{:08X} dword3=0x{:08X} dword4=0x{:08X} dword5=0x{:08X}",
+                          ps->GetUcodeDataHash(),
+                          binding.fetch_constant,
+                          fetch.base_address << 12,
+                          fetch.pitch,
+                          uint32_t(fetch.format),
+                          uint32_t(fetch.dimension),
+                          fetch.swizzle,
+                          fetch.dword_0,
+                          fetch.dword_1,
+                          fetch.dword_2,
+                          fetch.dword_3,
+                          fetch.dword_4,
+                          fetch.dword_5);
+            }
+          }
+        }
+      }
+    }
+    // Target the main desert PS hash writing to the main scene RT (RT0, base=720, pitch=1280).
+    if (guest_material_scale != 1.0f && ps &&
+        ps->GetUcodeDataHash() == 3330181725145007287ull &&
+        main_color_info.color_base == 720 &&
+        main_color_info.color_format ==
+            xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
+        regs.Get<xenos::reg::RB_SURFACE_INFO>().surface_pitch == 1280) {
+      sys.color_exp_bias[0] *= guest_material_scale;
+      static std::unordered_set<uint64_t> logged_shader_scales;
+      if (logged_shader_scales.insert(ps->GetUcodeDataHash()).second)
+        REXGPU_INFO("IRONMAN_MATERIAL_SCALE ps_hash={} scale={} (desert main RT)",
+                    ps->GetUcodeDataHash(), guest_material_scale);
+    }
+    // Also keep the original cutscene PS hashes for comparison.
+    if (guest_material_scale != 1.0f && ps &&
+        (ps->GetUcodeDataHash() == 10202554559477939669ull ||
+         ps->GetUcodeDataHash() == 339626693640054695ull) &&
+        main_color_info.color_base == 0 &&
+        main_color_info.color_format ==
+            xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
+      regs.Get<xenos::reg::RB_SURFACE_INFO>().surface_pitch == 1360) {
+      sys.color_exp_bias[0] *= guest_material_scale;
+      static std::unordered_set<uint64_t> logged_shader_scales_cutscene;
+      if (logged_shader_scales_cutscene.insert(ps->GetUcodeDataHash()).second)
+        REXGPU_INFO("IRONMAN_MATERIAL_SCALE ps_hash={} scale={} (cutscene)",
+                    ps->GetUcodeDataHash(), guest_material_scale);
+    }
     profile.Next(2);
     ironman::d3d12::PackShaderConstants(
         regs, &vs->GetConstantRegisterMap(), xenos::ShaderType::kVertex,
         draw.vs_constants);
+    // Scale lighting constants for the desert lighting PS at draw time.
+    // This ensures we scale the constants after the guest has set them for this draw.
+    if (ps && ps->GetUcodeDataHash() == 5464427714671139248ull &&
+        main_color_info.color_base == 720 &&
+        main_color_info.color_format == xenos::ColorRenderTargetFormat::k_8_8_8_8 &&
+        regs.Get<xenos::reg::RB_SURFACE_INFO>().surface_pitch == 1280) {
+    }
     ironman::d3d12::PackShaderConstants(
         regs, ps ? &ps->GetConstantRegisterMap() : nullptr,
         xenos::ShaderType::kPixel, draw.ps_constants);

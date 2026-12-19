@@ -113,7 +113,9 @@ class IronmanApp : public rex::app::TitleApp {
       }
       keyboard_mouse = std::jthread([this](std::stop_token stop) {
         bool captured = true;
-        bool held = false;
+        bool held_f2 = false;
+        bool held_f10 = false;
+        bool held_f11 = false;
         bool focused = true;
         const bool force_capture = EnvironmentFlag("IRONMAN_FORCE_INPUT_CAPTURE");
         if (g_input->GetSettings().mnk_mouse.Get()) {
@@ -123,8 +125,8 @@ class IronmanApp : public rex::app::TitleApp {
           g_input->SetPointerMode(rex::PointerMode::kLocked);
         }
         while (!stop.stop_requested()) {
-          const bool down = g_input->IsKeyDown(rex::VirtualKey::kF2);
-          if (down && !held) {
+          const bool down_f2 = g_input->IsKeyDown(rex::VirtualKey::kF2);
+          if (down_f2 && !held_f2) {
             captured = !captured;
             (void)g_input->GetSettings().mnk_mouse.Set(captured);
             if (!captured) {
@@ -137,7 +139,34 @@ class IronmanApp : public rex::app::TitleApp {
             ironman::camera_control::Reset(captured ? "f2_capture_on" : "f2_capture_off");
             REXLOG_INFO("IronMan: mouse capture {} (F2).", captured ? "on" : "off");
           }
-          held = down;
+          held_f2 = down_f2;
+
+          // F10: trigger a capture frame
+          const bool down_f10 = g_input->IsKeyDown(rex::VirtualKey::kF10);
+          if (down_f10 && !held_f10) {
+            const auto capture_env = rex::platform::GetEnvironmentValue("IRONMAN_NATIVE_CAPTURE_FRAME");
+            if (capture_env && !capture_env->empty()) {
+              REXLOG_INFO("IronMan: F10 capture already queued for frame {}", *capture_env);
+            } else {
+              // Set capture for next frame
+              rex::platform::SetEnvironmentValue("IRONMAN_NATIVE_CAPTURE_FRAME", "1");
+              REXLOG_INFO("IronMan: F10 capture queued for next frame");
+            }
+          }
+          held_f10 = down_f10;
+
+          // F11: trigger radar/HUD03 capture (requires IRONMAN_NATIVE_HUD03_RADAR_READBACK=1)
+          const bool down_f11 = g_input->IsKeyDown(rex::VirtualKey::kF11);
+          if (down_f11 && !held_f11) {
+            const auto radar_env = rex::platform::GetEnvironmentValue("IRONMAN_NATIVE_HUD03_RADAR_READBACK");
+            if (radar_env && *radar_env == "1") {
+              REXLOG_INFO("IronMan: F11 radar capture requested");
+              // The radar readback system will capture on next HUD03 operation
+            } else {
+              REXLOG_INFO("IronMan: F11 radar capture requires IRONMAN_NATIVE_HUD03_RADAR_READBACK=1");
+            }
+          }
+          held_f11 = down_f11;
           if (force_capture) {
             g_input->SetInputCaptured(true);
           }

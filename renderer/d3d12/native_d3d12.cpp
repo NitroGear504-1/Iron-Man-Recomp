@@ -38,6 +38,8 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <rex/logging/log_category.h>
+
 #include "async_trace.h"
 #include "edram_layout.h"
 #include "geometry_arena.h"
@@ -2182,8 +2184,37 @@ void main(uint3 thread : SV_DispatchThreadID) {
                  << "}\n";
     if (!t.data || t.binding.dimension != xenos::FetchOpDimension::k2D)
       return fail();
-    const auto format = ironman::GuestUploadFormat(
-        uint32_t(xenos::GetBaseFormat(t.info.format)), t.binding.is_signed);
+
+    // Determine base format and check for sRGB heuristic.
+    // GFX-CORE-05: old code used bits 18-20 of fetch dword 3 (mag_filter) as sRGB selector.
+    // For this title, compressed textures (DXT1/DXT4_5) with mag_filter=kBaseMap (2)
+    // appear to be sRGB-encoded. Use SRGB SRV format for these to apply gamma decode
+    // before filtering, matching the original hardware behavior.
+    const uint32_t base_format = uint32_t(xenos::GetBaseFormat(t.info.format));
+    // GFX-CORE-05: old code used bits 18-20 of fetch dword 3 as sRGB selector.
+    // These bits are {exp_adjust[5], mag_filter[1:0]}. Value 2 (010) = exp_adjust[5]=0, mag_filter=kLinear.
+    const uint32_t srgb_selector = (t.fetch.dword_3 >> 18) & 0x7;
+
+    // Apply SRGB to DXT1 (format 18) when selector=2.
+    // DXT1 is commonly used for opaque color textures (diffuse/albedo) in this title.
+    // DXT4_5 (format 20) is also used for color but distinguishing color vs linear maps
+    // requires shader context not available here. The proper fix is in the command processor
+    // to propagate GPUSIGN to shader fetch constants, or in the translator to apply
+    // Xbox 360 piecewise gamma decode for compressed textures with selector=2.
+    const bool use_srgb = (base_format == 18) && srgb_selector == 2;
+
+    DXGI_FORMAT format;
+    if (use_srgb) {
+      format = DXGI_FORMAT_BC1_UNORM_SRGB;
+      static std::unordered_set<uint64_t> logged_srgb;
+      uint64_t key = (uint64_t(t.info.memory.base_address) << 32) | base_format;
+      if (logged_srgb.insert(key).second) {
+        REXGPU_INFO("IRONMAN_SRGB_TEXTURE addr=0x{:X} format={} sel={} -> SRGB",
+                    t.info.memory.base_address, base_format, srgb_selector);
+      }
+    } else {
+      format = ironman::GuestUploadFormat(base_format, t.binding.is_signed);
+    }
     if (format == DXGI_FORMAT_UNKNOWN)
       return fail();
     const uint64_t storage =
