@@ -35,6 +35,5 @@
         'hid.keybind_rstick_left'    = ''
         'hid.keybind_rstick_right'   = ''
         'hid.keybind_guide'          = ''
-        'hid.keybind_capture'        = 'F10'
     }
 }
