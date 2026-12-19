@@ -1,4 +1,4 @@
-param([ValidateSet('auto','on','off','tone')][string]$TitleGammaMode='auto',[ValidateRange(0,600)][int]$TestSeconds=0,[string]$TitleArguments,[switch]$Synchronous,[switch]$Metadata,[switch]$Capture,[switch]$Diagnostics,[switch]$OriginalTone,[switch]$HDR,[switch]$Telemetry,[switch]$VisualSnapshot,[double]$ShadowLift=0.72,[double]$HighlightRoll=0.42,[double]$Exposure=1.16,[ValidateRange(0.1,2.0)][double]$GuestMaterialScale=1.0,[switch]$DumpDraws,[switch]$GuestShaderDump,[switch]$ClearCache,[switch]$KeyboardMouse,[ValidateRange(0.01,100.0)][double]$MouseSensitivity=1.0,[switch]$InvertMouseY,[switch]$MouseProbe,[switch]$MouseProbeInject,[switch]$RawMouse,[switch]$MouseSteps,[switch]$MouseTrace,[switch]$MouseAxisTrace,[switch]$CameraProbe,[switch]$ActorProbe,[switch]$NativeCamera,[switch]$AxisMouse,[switch]$CameraTrace,[switch]$InputProbe,[switch]$ContinuousMouse,[ValidateSet('horizontal','vertical','diagonal','circle','eight','reverse','alternating','small')][string]$MousePattern='horizontal',[ValidateRange(-1,7)][int]$MouseDirection=-1,[ValidateSet('constant','ramp','sinus')][string]$MouseProfile='constant',[ValidateRange(1,4000)][int]$MouseRate=500,[ValidateRange(1,300)][int]$MouseSeconds=10,[ValidateRange(0.1,64.0)][double]$MouseStep=2.0,[switch]$ForceInputCapture,[string]$DeveloperMission,[switch]$ListDeveloperMissions,[string]$GameRoot,[switch]$Wait,[ValidateSet("Legacy","PC")][string]$ControlProfile="Legacy",[string]$RuntimeRoot,[string]$UserRoot,[string]$CacheRoot,[string]$CaptureRoot,[switch]$BriefingReadback,[switch]$MarkerReadback)
+param([ValidateSet('auto','on','off','tone')][string]$TitleGammaMode='auto',[ValidateRange(0,600)][int]$TestSeconds=0,[string]$TitleArguments,[switch]$Synchronous,[switch]$Metadata,[switch]$Capture,[switch]$Diagnostics,[switch]$OriginalTone,[switch]$HDR,[switch]$Telemetry,[switch]$VisualSnapshot,[double]$ShadowLift=0.72,[double]$HighlightRoll=0.42,[double]$Exposure=1.16,[ValidateRange(0.1,2.0)][double]$GuestMaterialScale=1.0,[switch]$DumpDraws,[switch]$GuestShaderDump,[switch]$ClearCache,[switch]$KeyboardMouse,[ValidateRange(0.01,100.0)][double]$MouseSensitivity=1.0,[switch]$InvertMouseY,[switch]$MouseProbe,[switch]$MouseProbeInject,[switch]$RawMouse,[switch]$MouseSteps,[switch]$MouseTrace,[switch]$MouseAxisTrace,[switch]$CameraProbe,[switch]$ActorProbe,[switch]$NativeCamera,[switch]$AxisMouse,[switch]$CameraTrace,[switch]$InputProbe,[switch]$ContinuousMouse,[ValidateSet('horizontal','vertical','diagonal','circle','eight','reverse','alternating','small')][string]$MousePattern='horizontal',[ValidateRange(-1,7)][int]$MouseDirection=-1,[ValidateSet('constant','ramp','sinus')][string]$MouseProfile='constant',[ValidateRange(1,4000)][int]$MouseRate=500,[ValidateRange(1,300)][int]$MouseSeconds=10,[ValidateRange(0.1,64.0)][double]$MouseStep=2.0,[switch]$ForceInputCapture,[string]$DeveloperMission,[switch]$ListDeveloperMissions,[string]$GameRoot,[switch]$Wait,[ValidateSet("Legacy","PC")][string]$ControlProfile="PC",[string]$RuntimeRoot,[string]$UserRoot,[string]$CacheRoot,[string]$CaptureRoot,[switch]$BriefingReadback,[switch]$MarkerReadback)
 $ErrorActionPreference='Stop'
 if($HDR){throw 'Custom HDR was removed; this build uses the original color path.'}
 if($Telemetry -and ($Diagnostics -or $Metadata -or $Capture -or $TestSeconds)) {throw '-Telemetry uses real controls with no debug layer, captures, metadata dump or automatic exit. Press F6 in gameplay.'}
@@ -70,7 +70,7 @@ if ($RuntimeRoot) {
   $taskInfo.ArgumentList.Add("--app.config_file=$(Join-Path $taskUserRoot 'IronMan.toml')")
 }
 $taskInfo.Environment['IRONMAN_VISUAL_SNAPSHOT']=$(if($VisualSnapshot){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_MANUAL_TELEMETRY']=$(if($Telemetry){'1'}else{'0'})
+$taskInfo.Environment['IRONMAN_MANUAL_TELEMETRY']='0'
 $taskInfo.Environment['IRONMAN_NATIVE_PIPELINE_CACHE']=Join-Path $taskCacheRoot $(if($HDR){'hdr-pipelines'}else{'pipelines'})
 $taskInfo.Environment['IRONMAN_RENDER_SCALE']='1.0'
 $taskInfo.Environment['IRONMAN_NATIVE_BUFFER_WATCH']='1'
@@ -111,26 +111,26 @@ $taskInfo.Environment['IRONMAN_TEST_COMBAT']='0'
 $taskInfo.Environment['IRONMAN_TEST_MOVEMENT_ONLY']=if (
     $env:IRONMAN_GRD_MODE -eq 'record' -and $env:IRONMAN_GRD_FIXTURE -eq '1'
 ) { '1' } else { '0' }
-$taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE']=$(if($KeyboardMouse){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE_PROBE']=$(if($KeyboardMouse -and ($MouseProbe -or $MouseProbeInject -or $InputProbe -or $ContinuousMouse)){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE_PROBE_INJECT']=$(if($KeyboardMouse -and $MouseProbeInject){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_NATIVE_MOUSE']=$(if($RawMouse -and $AxisMouse){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_NATIVE_CAMERA']=$(if($NativeCamera -or ($RawMouse -and !$AxisMouse)){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_NATIVE_CAMERA_TRACE']=$(if($CameraTrace){'1'}else{'0'})
+$taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE']='1'
+$taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE_PROBE']='0'
+$taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE_PROBE_INJECT']='0'
+$taskInfo.Environment['IRONMAN_NATIVE_MOUSE']='1'
+$taskInfo.Environment['IRONMAN_NATIVE_CAMERA']='1'
+$taskInfo.Environment['IRONMAN_NATIVE_CAMERA_TRACE']='1'
 $taskInfo.Environment['IRONMAN_NATIVE_MOUSE_SENSITIVITY']=[string]$MouseSensitivity
-$taskInfo.Environment['IRONMAN_NATIVE_MOUSE_TRACE']=$(if($MouseTrace){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_NATIVE_MOUSE_TRACE_AXES']=$(if($MouseAxisTrace){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_MOUSE_INJECT_STEPS']=$(if($MouseSteps){'1'}else{'0'})
+$taskInfo.Environment['IRONMAN_NATIVE_MOUSE_TRACE']='0'
+$taskInfo.Environment['IRONMAN_NATIVE_MOUSE_TRACE_AXES']='0'
+$taskInfo.Environment['IRONMAN_MOUSE_INJECT_STEPS']='0'
 $taskInfo.Environment['IRONMAN_FORCE_INPUT_CAPTURE']=$(if($ForceInputCapture){'1'}else{'0'})
 $taskInfo.Environment['IRONMAN_NATIVE_CAPTURE_EVERY']=$(if($Capture){'600'}else{'0'})
 $taskInfo.Environment['IRONMAN_NATIVE_CAPTURE_FRAME']='0'
 $taskInfo.Environment['IRONMAN_NATIVE_HUD03_RADAR_READBACK']=$(if($BriefingReadback){'1'}else{'0'})
 $taskInfo.Environment['IRONMAN_NATIVE_UI_READBACK']=$(if($MarkerReadback){'1'}else{'0'})
 $taskInfo.Environment['IRONMAN_NATIVE_HUD03_ALIAS_CLEAR']=$(if($MarkerReadback){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_CAMERA_PROBE_FILE']=$(if($CameraProbe){Join-Path $taskOutput 'camera-probe'}else{''})
-$taskInfo.Environment['IRONMAN_ACTOR_PROBE']=$(if($ActorProbe){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_MOUSE_PROBE_FILE']=$(if($InputProbe){Join-Path $taskOutput 'mouse-probe'}else{''})
-$taskInfo.Environment['IRONMAN_MOUSE_INJECT_CONTINUOUS']=$(if($ContinuousMouse){'1'}else{'0'})
+$taskInfo.Environment['IRONMAN_CAMERA_PROBE_FILE']=''
+$taskInfo.Environment['IRONMAN_ACTOR_PROBE']='1'
+$taskInfo.Environment['IRONMAN_MOUSE_PROBE_FILE']=''
+$taskInfo.Environment['IRONMAN_MOUSE_INJECT_CONTINUOUS']='0'
 $taskInfo.Environment['IRONMAN_MOUSE_INJECT_RATE']=[string]$MouseRate
 $taskInfo.Environment['IRONMAN_MOUSE_INJECT_PATTERN']=$MousePattern
 $taskInfo.Environment['IRONMAN_MOUSE_INJECT_DIRECTION']=[string]$MouseDirection
@@ -147,36 +147,23 @@ foreach($taskArg in @(
  "--app.log_root=$taskOutput",
  "--hid.sdl.mappings_file=$(Join-Path $taskRuntime 'gamecontrollerdb.txt')"
 )){$taskInfo.ArgumentList.Add($taskArg)}
-if($KeyboardMouse){
-  $taskProfile=Import-PowerShellDataFile (Join-Path $taskRoot 'config/keyboard-mouse-profile.psd1')
-  foreach($taskName in $taskProfile.settings.Keys){
-    $taskInfo.ArgumentList.Add("--$taskName=$($taskProfile.settings[$taskName])")
-  }
-  $taskInfo.ArgumentList.Add("--hid.mnk_sensitivity=$(if($RawMouse){'4.0'}else{$MouseSensitivity})")
-  $taskInfo.ArgumentList.Add("--hid.mnk_invert_y=$(if($InvertMouseY){'true'}else{'false'})")
-  if($RawMouse){
-   # The native camera path owns the rotation, so the mouse contribution to
-   # the title stick stays small and a carrier rides along with every mouse
-   # move. The carrier follows the mouse direction, so it never cancels the
-   # mouse contribution, and the title reads its camera axes in every
-   # direction. The native axis replaces the carrier at the camera boundary.
-   $taskInfo.ArgumentList.Add("--hid.mnk_stick_limit=800")
-   $taskInfo.ArgumentList.Add("--hid.mnk_stick_carrier=9000")
+# Keyboard+mouse profile (PC control profile is the only supported option)
+$taskProfile=Import-PowerShellDataFile (Join-Path $taskRoot 'config/keyboard-mouse-profile.psd1')
+foreach($taskName in $taskProfile.settings.Keys){
+  $taskInfo.ArgumentList.Add("--$taskName=$($taskProfile.settings[$taskName])")
+}
+$taskInfo.ArgumentList.Add("--hid.mnk_sensitivity=$MouseSensitivity")
+$taskInfo.ArgumentList.Add("--hid.mnk_invert_y=$(if($InvertMouseY){'true'}else{'false'})")
+
+# PC control profile (the only supported option)
+$taskPC=Import-PowerShellDataFile (Join-Path $PSScriptRoot '../config/native-pc-profile.psd1')
+foreach($taskName in $taskPC.defaults.Keys){
+  if(!$taskInfo.Environment.ContainsKey($taskName)){
+    $taskInfo.Environment[$taskName]=[string]$taskPC.defaults[$taskName]
   }
 }
-if($ControlProfile -eq 'PC'){
-  $taskPC=Import-PowerShellDataFile (Join-Path $PSScriptRoot '../config/native-pc-profile.psd1')
-  foreach($taskName in $taskPC.defaults.Keys){
-    if(!$taskInfo.Environment.ContainsKey($taskName)){
-      $taskInfo.Environment[$taskName]=[string]$taskPC.defaults[$taskName]
-    }
-  }
-  # Keep runtime actor identity enabled, but do not inherit CSV probes
-  # accidentally from a previous investigation.
-  if(!$CameraProbe){
-    foreach($taskName in $taskPC.csvFlags){$taskInfo.Environment[$taskName]='0'}
-  }
-}
+# Disable CSV probes by default
+foreach($taskName in $taskPC.csvFlags){$taskInfo.Environment[$taskName]='0'}
 # An explicit empty value keeps normal boot on the guest's own menu path,
 # even if a developer command line was left in the SDK settings or environment.
 $taskInfo.ArgumentList.Add("--kernel.command_line=$TitleArguments")
@@ -190,8 +177,13 @@ if($Telemetry){
  Write-Output 'Manual telemetry armed. In gameplay press F6 for 30 seconds; F7 marks AI anomalies, F8 unprovoked barrel explosions, F9 shot/hit barrel explosions. The game stays open afterward.'
 }
 Write-Output "Iron Man PID=$($taskGame.Id); one-frame submission worker=$(!$Synchronous); captures/logs: $taskOutput. Close the window to exit."
-if($KeyboardMouse){Write-Output "Keyboard and mouse profile on: WASD move, mouse looks, Space A, Escape B, X, Y, Q/E shoulders, Z/RMB left trigger, C/LMB right trigger, F/G stick presses, arrows D pad, Return start, Tab back. F2 toggles the captured mouse. Inverted Y=$(if($InvertMouseY){'on'}else{'off'})."}
-if($RawMouse){Write-Output "Native mouse camera on: the mouse distance drives the camera at a fixed rate, the guest stick deadzone no longer discards small moves, and the mouse never reaches the title stick, so the camera never turns twice."}
+# An explicit empty value keeps normal boot on the guest's own menu path,
+# even if a developer command line was left in the SDK settings or environment.
+$taskInfo.ArgumentList.Add("--kernel.command_line=$TitleArguments")
+$taskGame=[Diagnostics.Process]::Start($taskInfo)
+Write-Output "Iron Man PID=$($taskGame.Id); one-frame submission worker=$(!$Synchronous); captures/logs: $taskOutput. Close the window to exit."
+Write-Output "Keyboard and mouse profile on: WASD move, mouse looks, Space A, Escape B, X, Y, Q/E shoulders, Z/RMB left trigger, C/LMB right trigger, F/G stick presses, arrows D pad, Return start, Tab back. F2 toggles the captured mouse. Inverted Y=$(if($InvertMouseY){'on'}else{'off'})."
+Write-Output "Native mouse camera on: the mouse distance drives the camera at a fixed rate, the guest stick deadzone no longer discards small moves, and the mouse never reaches the title stick, so the camera never turns twice."
 try {
   if ($Wait) {
     if ($taskRecordStatus) {
