@@ -907,6 +907,24 @@ protected:
           texture.data = GetPhysicalForRead(
               physical_memory_, texture.info.memory.base_address, texture.size);
         }
+        // Proper fix for sRGB texture gamma decode:
+        // Detect sRGB compressed textures using the old heuristic (bits 18-20 of dword_3 = sRGB selector).
+        // When selector == 2 (exp_adjust[5]=0, mag_filter=kLinear), the texture is sRGB-encoded.
+        // Override TextureSign to kGamma so the translator applies Xbox 360 piecewise gamma decode.
+        // Only apply to DXT1 (format 18) - DXT4_5 often used for normal/specular maps.
+        // This fixes the 1.48x brightness error for DXT1 color textures.
+        {
+          const uint32_t base_format = uint32_t(texture.info.format);
+          const uint32_t srgb_selector = (texture.fetch.dword_3 >> 18) & 0x7;
+          const bool is_srgb_dxt1 = (base_format == 18) && srgb_selector == 2;
+          if (is_srgb_dxt1) {
+            texture.fetch.sign_x = xenos::TextureSign::kGamma;
+            texture.fetch.sign_y = xenos::TextureSign::kGamma;
+            texture.fetch.sign_z = xenos::TextureSign::kGamma;
+            texture.fetch.sign_w = xenos::TextureSign::kGamma;
+          }
+        }
+
         texture.swizzled_signs = xenos::SwizzleSigns(texture.fetch);
         sys.texture_swizzled_signs[binding.fetch_constant / 4] |=
             uint32_t(texture.swizzled_signs) << ((binding.fetch_constant % 4) * 8);
