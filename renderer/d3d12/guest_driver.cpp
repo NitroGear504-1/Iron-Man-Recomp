@@ -911,7 +911,11 @@ protected:
         // Detect sRGB compressed textures using the old heuristic (bits 18-20 of dword_3 = sRGB selector).
         // When selector == 2 (exp_adjust[5]=0, mag_filter=kLinear), the texture is sRGB-encoded.
         // Override TextureSign to kGamma so the translator applies Xbox 360 piecewise gamma decode.
-        // Only apply to DXT1 (format 18) - DXT4_5 often used for normal/specular maps.
+        // Only apply to DXT1 (format 18): commonly used for opaque color textures (diffuse/albedo).
+        // DXT4_5 (format 20) is also used for color but distinguishing color vs linear maps
+        // requires shader context not available here. The proper fix is in the command processor
+        // to propagate GPUSIGN to shader fetch constants, or in the translator to apply
+        // Xbox 360 piecewise gamma decode for compressed textures with selector=2.
         // This fixes the 1.48x brightness error for DXT1 color textures.
         {
           const uint32_t base_format = uint32_t(texture.info.format);
