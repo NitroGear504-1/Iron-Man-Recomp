@@ -2182,6 +2182,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                  << "}\n";
     if (!t.data || t.binding.dimension != xenos::FetchOpDimension::k2D)
       return fail();
+
     const auto format = ironman::GuestUploadFormat(
         uint32_t(xenos::GetBaseFormat(t.info.format)), t.binding.is_signed);
     if (format == DXGI_FORMAT_UNKNOWN)
