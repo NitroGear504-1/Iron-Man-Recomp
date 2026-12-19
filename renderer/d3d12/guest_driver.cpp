@@ -911,17 +911,18 @@ protected:
         // Detect sRGB compressed textures using the old heuristic (bits 18-20 of dword_3 = sRGB selector).
         // When selector == 2 (exp_adjust[5]=0, mag_filter=kLinear), the texture is sRGB-encoded.
         // Override TextureSign to kGamma so the translator applies Xbox 360 piecewise gamma decode.
-        // Only apply to DXT1 (format 18): commonly used for opaque color textures (diffuse/albedo).
-        // DXT4_5 (format 20) is also used for color but distinguishing color vs linear maps
-        // requires shader context not available here. The proper fix is in the command processor
-        // to propagate GPUSIGN to shader fetch constants, or in the translator to apply
-        // Xbox 360 piecewise gamma decode for compressed textures with selector=2.
-        // This fixes the 1.48x brightness error for DXT1 color textures.
+        // Apply to:
+        // - DXT1 (format 18): commonly used for opaque color textures (diffuse/albedo)
+        // - DXT4_5 (format 20) with pitch <= 8 (256px or smaller): color+alpha textures
+        //   Larger DXT4_5 (pitch >= 16) are typically normal/specular maps (linear)
+        // This fixes the 1.48x brightness error for compressed color textures.
         {
           const uint32_t base_format = uint32_t(texture.info.format);
           const uint32_t srgb_selector = (texture.fetch.dword_3 >> 18) & 0x7;
           const bool is_srgb_dxt1 = (base_format == 18) && srgb_selector == 2;
-          if (is_srgb_dxt1) {
+          const bool is_srgb_dxt45_color = (base_format == 20) && srgb_selector == 2 &&
+                                           texture.fetch.pitch <= 8; // 256px or smaller -> color texture
+          if (is_srgb_dxt1 || is_srgb_dxt45_color) {
             texture.fetch.sign_x = xenos::TextureSign::kGamma;
             texture.fetch.sign_y = xenos::TextureSign::kGamma;
             texture.fetch.sign_z = xenos::TextureSign::kGamma;
