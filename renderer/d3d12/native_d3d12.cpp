@@ -2085,8 +2085,13 @@ void main(uint3 thread : SV_DispatchThreadID) {
     const auto physical = t.fetch.base_address << 12;
     if (auto it = resolved_images.find(physical);
         it != resolved_images.end()) {
+      // Float texels have no separate signed encoding, so a signed fetch of
+      // a k_32_FLOAT resolve must still read the resolved image. Guest memory
+      // does not receive native resolves.
       const bool ptc_shape_ok =
-          !t.binding.is_signed &&
+          (!t.binding.is_signed ||
+           it->second->guest_format ==
+               uint32_t(xenos::TextureFormat::k_32_FLOAT)) &&
           t.binding.dimension == xenos::FetchOpDimension::k2D &&
           t.fetch.size_2d.width + 1 <= (it->second->compact
                                             ? it->second->logical_width
