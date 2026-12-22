@@ -1105,7 +1105,12 @@ struct Renderer {
   uint32_t ui_readback_width = 320, ui_readback_height = 32;
   uint32_t capture_once = 0;
   bool metadata = false;
-  bool AuditFrame() const { return audit && frame >= 1200 && frame % 600 == 0; }
+  // F9 adds the next four frames to the draw audit (needs -Metadata).
+  uint64_t audit_until = 0;
+  bool audit_key_was_down = false;
+  bool AuditFrame() const {
+    return audit && ((frame >= 1200 && frame % 600 == 0) || frame < audit_until);
+  }
   uint32_t offscreen_draws = 0, native_depth_resolves = 0,
            native_color_conversions = 0;
   uint32_t alias_invalidations = 0;
@@ -4885,6 +4890,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 source_state);
       }
       image.State() = D3D12_RESOURCE_STATE_GENERIC_READ;
+      // The guest clears shadow depth between casters partly through a 4x
+      // alias view, which lands in a different host target. Start the next
+      // caster from a cleared (reversed-Z far) surface.
+      if (cmd.depth_source && cmd.depth_source->pitch <= 320)
+        cmd.depth_source->initialized_frame = 0;
     }
     if (const auto clipped = cmd.clear_color
                                  ? edram::ClipRect(cmd.clear_region,
@@ -7271,6 +7281,18 @@ void main(uint3 thread : SV_DispatchThreadID) {
       }
     }
     ++frame;
+    if (audit) {
+      DWORD audit_pid = 0;
+      GetWindowThreadProcessId(GetForegroundWindow(), &audit_pid);
+      const bool down = audit_pid == GetCurrentProcessId() &&
+                        (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+      if (down && !audit_key_was_down) {
+        audit_until = frame + 4;
+        std::fprintf(stderr, "AUDIT F9: logging 4 frames from %llu\n",
+                     static_cast<unsigned long long>(frame));
+      }
+      audit_key_was_down = down;
+    }
     guest_draws = indexed_draws = buffer_hits = buffer_misses = texture_hits =
         texture_misses = unsupported_textures = 0;
     index_count = upload_bytes = 0;
