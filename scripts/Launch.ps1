@@ -167,7 +167,6 @@ foreach($taskName in $taskPC.csvFlags){$taskInfo.Environment[$taskName]='0'}
 # An explicit empty value keeps normal boot on the guest's own menu path,
 # even if a developer command line was left in the SDK settings or environment.
 $taskInfo.ArgumentList.Add("--kernel.command_line=$TitleArguments")
-$taskGame=[Diagnostics.Process]::Start($taskInfo)
 if($Telemetry){
  $taskMonitor=[Diagnostics.ProcessStartInfo]::new()
  $taskMonitor.FileName=Join-Path $PSHOME 'pwsh.exe'
@@ -176,10 +175,8 @@ if($Telemetry){
  $taskCollector=[Diagnostics.Process]::Start($taskMonitor);$taskCollector.Dispose()
  Write-Output 'Manual telemetry armed. In gameplay press F6 for 30 seconds; F7 marks AI anomalies, F8 unprovoked barrel explosions, F9 shot/hit barrel explosions. The game stays open afterward.'
 }
-Write-Output "Iron Man PID=$($taskGame.Id); one-frame submission worker=$(!$Synchronous); captures/logs: $taskOutput. Close the window to exit."
 # An explicit empty value keeps normal boot on the guest's own menu path,
 # even if a developer command line was left in the SDK settings or environment.
-$taskInfo.ArgumentList.Add("--kernel.command_line=$TitleArguments")
 $taskGame=[Diagnostics.Process]::Start($taskInfo)
 Write-Output "Iron Man PID=$($taskGame.Id); one-frame submission worker=$(!$Synchronous); captures/logs: $taskOutput. Close the window to exit."
 Write-Output "Keyboard and mouse profile on: WASD move, mouse looks, Space A, Escape B, X, Y, Q/E shoulders, Z/RMB left trigger, C/LMB right trigger, F/G stick presses, arrows D pad, Return start, Tab back. F2 toggles the captured mouse. Inverted Y=$(if($InvertMouseY){'on'}else{'off'})."
