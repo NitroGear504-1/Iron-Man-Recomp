@@ -23,7 +23,11 @@ The project is a work in progress, aiming to develop a maintainable native rende
 > [!IMPORTANT]
 > This is an early alpha source candidate, not a finished PC port. No game files or precompiled executables are included. A lawfully obtained compatible copy of the game and the pinned SDK are required. See [Known limitations](#known-limitations) before building.
 
+<div align="center">
+
 [![Get it on RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)]([https://recomplauncher.com](https://recomplauncher.com/game/iron-man-recomp?view=game&game=iron-man-recomp))
+
+</div>
 
 ## Experimental alpha.2.1 - Installation Hotfix
 
