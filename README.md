@@ -25,7 +25,7 @@ The project is a work in progress, aiming to develop a maintainable native rende
 
 <div align="center">
 
-[![Get it on RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)]([https://recomplauncher.com](https://recomplauncher.com/game/iron-man-recomp?view=game&game=iron-man-recomp))
+[![Get it on RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/iron-man-recomp?view=game&game=iron-man-recomp)
 
 </div>
 
