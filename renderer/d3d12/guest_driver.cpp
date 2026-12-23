@@ -848,6 +848,25 @@ protected:
               .first->second;
     }
     draw.index_key = index_key;
+    {
+      uint32_t last_vertex = 0;
+      for (const uint32_t index : draw.indices)
+        last_vertex = std::max<uint32_t>(
+            last_vertex,
+            std::clamp((index + sys.vertex_index_offset) &
+                           xenos::kVertexIndexMask,
+                       sys.vertex_index_min, sys.vertex_index_max));
+      size_t slot = 0;
+      for (const auto &b : vs->Bindings()) {
+        if (slot >= draw.streams.size())
+          break;
+        auto &stream = draw.streams[slot++];
+        const uint64_t bytes =
+            (uint64_t(last_vertex) + 1) * b.stride_words * 4;
+        stream.used =
+            bytes && bytes < stream.size ? uint32_t(bytes) : stream.size;
+      }
+    }
     profile.Next(4);
     // Vertex texture fetches need their own stage tables, not PS descriptors.
     if (!vs->GetTextureBindingsAfterTranslation().empty()) {
@@ -1405,6 +1424,67 @@ protected:
         draw.alias_clear_guest_rect[2] = probe.covered_rect[2];
         draw.alias_clear_guest_rect[3] = probe.covered_rect[3];
         draw.alias_clear = hud03_alias_clear;
+      }
+    }
+    // Offscreen UI targets are cleared through a 4x D24S8 view of their color
+    // tiles at base 1440. Pitch 80 and 200 belong to the HUD paths above.
+    if (draw.alias_clear_kind == NativeAliasClearKind::kNone &&
+        vs->GetUcodeDataHash() == 751289524084006695ull && !ps &&
+        draw.streams.size() == 1 && surface.surface_pitch != 80 &&
+        surface.surface_pitch != 200 &&
+        surface.msaa_samples == xenos::MSAASamples::k4X &&
+        clear_info.depth_base == 1440 &&
+        uint32_t(clear_info.depth_format) == 0 && clear_state && clear_shape) {
+      std::array<std::array<float, 3>, 6> positions{};
+      float x0 = 0, y0 = 0, x1 = 0, y1 = 0, z = 0;
+      if (extract_clear_geometry(positions, x0, y0, x1, y1, z) &&
+          x0 >= -0.5f && y0 >= -0.5f &&
+          x1 <= float(surface.surface_pitch) - 0.5f && y1 <= 359.5f) {
+        draw.alias_clear = true;
+        draw.alias_clear_kind = NativeAliasClearKind::kUi1440;
+        draw.alias_clear_rect[0] = uint32_t(std::lround((x0 + 0.5f) * 2));
+        draw.alias_clear_rect[1] = uint32_t(std::lround((y0 + 0.5f) * 2));
+        draw.alias_clear_rect[2] = uint32_t(std::lround((x1 + 0.5f) * 2));
+        draw.alias_clear_rect[3] = uint32_t(std::lround((y1 + 0.5f) * 2));
+        draw.alias_clear_depth =
+            std::clamp(extract_clear_depth(z), 0.0f, 1.0f);
+        draw.alias_clear_stencil = stencil.stencilref;
+      }
+    }
+    // The unaligned right edge of those targets is erased by a 1x color
+    // rectangle. Apply a transparent-black one as a native clear as well.
+    if (draw.alias_clear_kind == NativeAliasClearKind::kNone &&
+        vs->GetUcodeDataHash() == 751289524084006695ull &&
+        draw.streams.size() == 1 && rect && draw.indices.size() == 3 &&
+        surface.msaa_samples == xenos::MSAASamples::k1X &&
+        clear_info.depth_base == 1440 &&
+        regs.Get<xenos::reg::RB_COLOR_INFO>().color_base == 1440 &&
+        regs.Get<xenos::reg::RB_DEPTHCONTROL>().value == 0 &&
+        (regs.Get<xenos::reg::RB_COLOR_MASK>().value & 15) == 15 &&
+        (regs.Get<xenos::reg::RB_BLENDCONTROL>().value & 0x1fff1fff) ==
+            0x00010001) {
+      const auto &stream = draw.streams[0];
+      const uint64_t first = std::clamp(
+          (draw.indices[0] + sys.vertex_index_offset) & xenos::kVertexIndexMask,
+          sys.vertex_index_min, sys.vertex_index_max);
+      // Position is three floats, then four color floats, all zero bits.
+      uint32_t color[4] = {1, 1, 1, 1};
+      if (first * 28 + 28 <= stream.size)
+        std::memcpy(color, stream.data + first * 28 + 12, sizeof(color));
+      std::array<std::array<float, 3>, 6> positions{};
+      float x0 = 0, y0 = 0, x1 = 0, y1 = 0, z = 0;
+      if (!(color[0] | color[1] | color[2] | color[3]) &&
+          extract_clear_geometry(positions, x0, y0, x1, y1, z) &&
+          x0 >= -0.5f && y0 >= -0.5f &&
+          x1 <= float(surface.surface_pitch) - 0.5f && y1 <= 719.5f) {
+        draw.alias_clear = true;
+        draw.alias_clear_kind = NativeAliasClearKind::kUi1440Strip;
+        draw.alias_clear_rect[0] = uint32_t(std::lround(x0 + 0.5f));
+        draw.alias_clear_rect[1] = uint32_t(std::lround(y0 + 0.5f));
+        draw.alias_clear_rect[2] = uint32_t(std::lround(x1 + 0.5f));
+        draw.alias_clear_rect[3] = uint32_t(std::lround(y1 + 0.5f));
+        draw.alias_clear_depth = 0.0f;
+        draw.alias_clear_stencil = 0;
       }
     }
     if (draw.alias_clear_kind == NativeAliasClearKind::kNone && !ps &&

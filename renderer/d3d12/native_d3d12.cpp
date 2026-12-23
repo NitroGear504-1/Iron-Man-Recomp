@@ -1105,12 +1105,7 @@ struct Renderer {
   uint32_t ui_readback_width = 320, ui_readback_height = 32;
   uint32_t capture_once = 0;
   bool metadata = false;
-  // F9 adds the next four frames to the draw audit (needs -Metadata).
-  uint64_t audit_until = 0;
-  bool audit_key_was_down = false;
-  bool AuditFrame() const {
-    return audit && ((frame >= 1200 && frame % 600 == 0) || frame < audit_until);
-  }
+  bool AuditFrame() const { return audit && frame >= 1200 && frame % 600 == 0; }
   uint32_t offscreen_draws = 0, native_depth_resolves = 0,
            native_color_conversions = 0;
   uint32_t alias_invalidations = 0;
@@ -3380,8 +3375,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
       return (depth24 << 8) | (stencil & 255);
     };
     if (alias_clears && in.alias_clear && !no_depth &&
-        in.alias_clear_kind == NativeAliasClearKind::kBase720) {
-      d.alias_clear_target = Color(720, 0, 1280);
+        (in.alias_clear_kind == NativeAliasClearKind::kBase720 ||
+         in.alias_clear_kind == NativeAliasClearKind::kUi1440 ||
+         in.alias_clear_kind == NativeAliasClearKind::kUi1440Strip)) {
+      d.alias_clear_target =
+          in.alias_clear_kind == NativeAliasClearKind::kBase720
+              ? Color(720, 0, 1280)
+          : in.alias_clear_kind == NativeAliasClearKind::kUi1440
+              ? Color(1440, 0, pitch * 2)
+              : Color(1440, 0, pitch);
       d.alias_clear_rects.push_back(
           {LONG(in.alias_clear_rect[0]), LONG(in.alias_clear_rect[1]),
            LONG(in.alias_clear_rect[2]), LONG(in.alias_clear_rect[3])});
@@ -3546,7 +3548,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
       if (buffer_watch && texture_watch.watch)
         if (auto cached = buffer_versions.find(identity);
             cached != buffer_versions.end() &&
-            cached->second.version == version) {
+            cached->second.version == version &&
+            // A page version can miss a guest write, so also compare what
+            // this draw reads (the saving popup froze on stale vertices).
+            cached->second.resource->shadow.size() >= stream.used &&
+            !std::memcmp(cached->second.resource->shadow.data(), stream.data,
+                         stream.used)) {
           d.vertices = cached->second.resource;
           d.vertices->last_frame = frame;
           ++buffer_hits;
@@ -3559,7 +3566,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
               delta + stream.size > range.size)
             continue;
           bool same =
-              buffer_watch && texture_watch.watch && version <= range.version;
+              buffer_watch && texture_watch.watch && version <= range.version &&
+              !std::memcmp(range.resource->shadow.data() + delta, stream.data,
+                           stream.used);
           if (same)
             ++buffer_version_hits;
           else {
@@ -7281,18 +7290,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
       }
     }
     ++frame;
-    if (audit) {
-      DWORD audit_pid = 0;
-      GetWindowThreadProcessId(GetForegroundWindow(), &audit_pid);
-      const bool down = audit_pid == GetCurrentProcessId() &&
-                        (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
-      if (down && !audit_key_was_down) {
-        audit_until = frame + 4;
-        std::fprintf(stderr, "AUDIT F9: logging 4 frames from %llu\n",
-                     static_cast<unsigned long long>(frame));
-      }
-      audit_key_was_down = down;
-    }
     guest_draws = indexed_draws = buffer_hits = buffer_misses = texture_hits =
         texture_misses = unsupported_textures = 0;
     index_count = upload_bytes = 0;
