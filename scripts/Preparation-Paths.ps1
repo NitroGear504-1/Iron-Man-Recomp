@@ -49,8 +49,8 @@ function Assert-PreparationLayout([string]$Install, [string]$Game, [string]$Data
     }
     if ($Sdk -and ((Test-PreparationOverlap $Sdk $Data) -or
         ($Game -and (Test-PreparationOverlap $Sdk $Game)) -or
-        ((Test-PreparationOverlap $Sdk $Install) -and $Sdk -ne (Join-Path $Install '.local/sdk')))) {
-        throw 'Use a separate read-only SDK checkout or the development installation .local/sdk.'
+        ((Test-PreparationOverlap $Sdk $Install) -and $Sdk -ne (Join-Path $Install 'external/rexglue')))) {
+        throw 'Use a separate read-only SDK checkout or the development installation external/rexglue.'
     }
 }
 

@@ -163,7 +163,7 @@ if($Action -eq 'Record' -and !$GameRoot){
     $receipt=Join-Path $workspace '.local/GFX-CORE-01/physical/staged.json'
     if(Test-Path -LiteralPath $receipt){$GameRoot=(Get-Content -LiteralPath $receipt -Raw|ConvertFrom-Json).gameRoot}
 }
-$sdk=Join-Path $workspace '.local/sdk'
+$sdk=Join-Path $workspace 'external/rexglue'
 $sdkHead=git -C $sdk rev-parse HEAD
 if($LASTEXITCODE -or $sdkHead -ne $guestSdkPin){throw 'Local SDK checkout does not match the pinned SDK.'}
 function Control-Fingerprint([string]$LauncherHash) {

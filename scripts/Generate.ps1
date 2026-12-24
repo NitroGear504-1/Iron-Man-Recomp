@@ -10,7 +10,7 @@ $managed = [bool]$WorkRoot
 if (!$WorkRoot) { $WorkRoot = $workspace }
 $GameRoot = Get-LocalPath GameRoot $GameRoot 'extracted_game'
 $gameHash = Get-SupportedGuestHash $GameRoot
-$SdkSource = Get-LocalPath SdkSource $SdkSource '.local/sdk'
+$SdkSource = Get-LocalPath SdkSource $SdkSource 'external/rexglue'
 Assert-PinnedSdk $SdkSource
 $pinnedInstall = Join-Path $SdkSource 'out/install/win-amd64'
 if ($SdkInstall) {

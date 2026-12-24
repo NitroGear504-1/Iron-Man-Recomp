@@ -32,14 +32,17 @@ The managed SDK Git operations enable Git for Windows long-path support for thos
 
 ## First-time setup
 
-Place the exact SDK checkout under `.local/sdk`. For a fresh checkout:
+The ReXGlue SDK is tracked as a Git submodule under `external/rexglue`, pinned
+to commit `64cf64ec7db94f1c0aa8b42944bd7565a4756c26`. Initialize it recursively:
 
 ```powershell
-git -c core.longpaths=true clone https://github.com/NitroGear504-1/rexglue-sdk.git .local/sdk
-git -c core.longpaths=true -C .local/sdk checkout --detach 64cf64ec7db94f1c0aa8b42944bd7565a4756c26
-git -c core.longpaths=true -C .local/sdk fetch --no-tags https://github.com/rexglue/rexglue-sdk.git refs/tags/v0.13.0:refs/tags/v0.13.0
-git -c core.longpaths=true -C .local/sdk submodule update --init --recursive
+git submodule update --init --recursive
 ```
+
+The submodule is registered in `.gitmodules` against
+`https://github.com/NitroGear504-1/rexglue-sdk.git` and records the explicit
+SDK commit (never a floating branch). Use `scripts/Get-Sdk.ps1` to refresh or
+re-acquire the SDK checkout at the pinned revision.
 
 The upstream version tag must resolve to `c6a2915b67f2d62103a896cb5f8ff17c50dd185e`. The SDK version should be `0.13.0.6-dev.g64cf64ec`. Historical validation below used the source-equivalent predecessor. Keep the prior receipts with the SDK install and generated tree that produced them.
 
@@ -59,7 +62,7 @@ The optional ignored `.local/development.psd1` can override these defaults:
 
 ```powershell
 @{
-    SdkSource = '.local/sdk'
+    SdkSource = 'external/rexglue'
     # PythonExecutable = 'path/to/python.exe' # if Python 3 is not on PATH
     GameRoot = 'extracted_game'
     # ControllerMappings = '.local/gamecontrollerdb.txt'
@@ -84,7 +87,7 @@ Preparation checks a local identity receipt produced by Generate against the sup
 
 | Local path | Contents |
 | --- | --- |
-| `.local/sdk/` | Pinned SDK source, dependencies (18 recursive pins), build and install |
+| `external/rexglue/` | Pinned SDK source, dependencies (18 recursive pins), build and install |
 | `.local/` | Local paths and generated codegen manifest |
 | `extracted_game/` | Original read-only runtime inputs |
 | `generated/default/` | Locally generated guest source |

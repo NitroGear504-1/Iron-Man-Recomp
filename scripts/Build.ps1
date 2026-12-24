@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Local-Environment.ps1" -IgnoreLocalSettings:([bool]$WorkRoot)
-$SdkSource = Get-LocalPath SdkSource $SdkSource '.local/sdk'
+$SdkSource = Get-LocalPath SdkSource $SdkSource 'external/rexglue'
 $ControllerMappings = Get-LocalPath ControllerMappings $ControllerMappings
 Assert-PinnedSdk $SdkSource
 if (!(Test-Path -LiteralPath (Join-Path $SdkSource 'out/install/win-amd64/bin/rexglue.exe') -PathType Leaf)) {

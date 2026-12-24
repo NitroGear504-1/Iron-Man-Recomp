@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Local-Environment.ps1"
 $taskWorkspace=Split-Path -Parent $PSScriptRoot
 $taskNative=$taskWorkspace
-$taskSdk=Get-LocalPath SdkSource $SdkSource '.local/sdk'
+$taskSdk=Get-LocalPath SdkSource $SdkSource 'external/rexglue'
 Assert-PinnedSdk $taskSdk
 $taskBuild=Join-Path $taskNative 'out/input02f-tests'
 $taskRuntime=Join-Path $taskNative 'out/native-release/runtime'
