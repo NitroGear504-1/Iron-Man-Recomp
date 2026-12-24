@@ -3,6 +3,7 @@
 #include "tick_clock.h"
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <rex/logging/log_category.h>
 #include <rex/platform/process.h>
 #include <rex/ppc/hook.h>
@@ -42,6 +43,15 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
         ironman::replay::Poll(user, ctx.r3.u32, state);
     }
   } record{replay_active, user, ctx, guest_state};
+  // Report a nearly full left-trigger pull as full, so uneven triggers reach
+  // full hover. IRONMAN_TRIGGER_FULL_AT changes the point; 0 turns it off.
+  static const int full_at = std::atoi(
+      rex::platform::GetEnvironmentValue("IRONMAN_TRIGGER_FULL_AT")
+          .value_or("200")
+          .c_str());
+  if (full_at > 128 && guest_state && ctx.r3.u32 == 0 &&
+      guest_state->gamepad.left_trigger >= full_at)
+    guest_state->gamepad.left_trigger = 255;
   static const bool mouse_probe =
       rex::platform::GetEnvironmentValue("IRONMAN_KEYBOARD_MOUSE_PROBE")
           .value_or("0") == "1";
