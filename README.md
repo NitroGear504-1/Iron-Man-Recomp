@@ -23,6 +23,14 @@ The project is a work in progress, aiming to develop a maintainable native rende
 > [!IMPORTANT]
 > This is an early alpha source candidate, not a finished PC port. No game files or precompiled executables are included. A lawfully obtained compatible copy of the game and the pinned SDK are required. See [Known limitations](#known-limitations) before building.
 
+<div align="center">
+
+[![Get it on RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/iron-man-recomp?view=game&game=iron-man-recomp)
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/NitroGear504)
+
+</div>
+
 ## Experimental alpha.3 - Graphics, menu and control fixes
 
 The Windows x64 ZIP prepares the game locally, using your complete
@@ -109,6 +117,10 @@ participation from the people who follow it.
 - **Bug reports** — reproducible defects are valuable. Include the steps, the observed result and the expected result, and describe any capture or trace instead of attaching it.
 - **Technical feedback** — comments on the renderer design, the build, the documentation, or the licensing and attribution wording are welcome, including disagreement.
 - **Contributions** — see [CONTRIBUTING.md](CONTRIBUTING.md) for the licensing, sign-off and provenance requirements.
+
+If you find the project useful and want to help cover development and testing costs, you can support the maintainer on Ko-fi:
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/NitroGear504)
 
 Issues and discussions belong on the
 [project issue tracker](https://github.com/NitroGear504-1/Iron-Man-Recomp/issues).

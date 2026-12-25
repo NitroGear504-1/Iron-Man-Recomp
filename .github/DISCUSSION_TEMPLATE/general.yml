@@ -1,0 +1,34 @@
+title: "[General] "
+labels: ["general"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for starting a discussion about Iron Man Recomp.
+        Please keep reports and feedback respectful and avoid attaching game files,
+        extracted assets, or generated guest code.
+
+  - type: textarea
+    id: topic
+    attributes:
+      label: What would you like to discuss?
+      description: Describe the topic, question, or idea.
+      placeholder: "Example: feedback on the D3D12 renderer design, build documentation, or community coordination."
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add links, version numbers, or relevant background.
+      placeholder: "Alpha version, branch, or related issue/discussion links."
+
+  - type: checkboxes
+    attributes:
+      label: Before posting
+      options:
+        - label: I have not attached game files, extracted assets, or generated guest code.
+          required: true
+        - label: I understand this is an unofficial community project.
+          required: true
