@@ -35,8 +35,8 @@ The project is a work in progress, aiming to develop a maintainable native rende
 
 The Windows x64 ZIP prepares the game locally, using your complete
 supported Xbox 360 extraction and a separately installed development
-toolchain. Read the [release notes](RELEASE-NOTES.md), including the
-visual-flicker warning, and [setup instructions](docs/BUILD.md).
+toolchain. Read the [release notes](RELEASE-NOTES.md) and
+[setup instructions](docs/BUILD.md).
 RecompLauncher local-build validation does not imply a public listing.
 
 Extract your own ISO first, then select the complete extracted folder
@@ -88,7 +88,7 @@ Extract the ISO to a local folder first and select that folder in Set Up. The fo
 
 ## Known limitations
 
-The maintainer accepted normal startup, save restoration and gameplay through Escape and FirstFlight on the private alpha candidate. Full campaign, graphics and controller coverage remain limited. The Escape ending cutscene can flicker repeatedly; see [the compatibility notes and visual-flicker warning](docs/KNOWN-LIMITATIONS.md).
+The maintainer accepted normal startup, save restoration and gameplay through Escape and FirstFlight on the private alpha candidate. Full campaign, graphics and controller coverage remain limited. See [the compatibility notes](docs/KNOWN-LIMITATIONS.md).
 
 ## Development Roadmap
 
