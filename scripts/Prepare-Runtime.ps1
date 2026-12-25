@@ -1,7 +1,3 @@
-# Portions of this file are derived from the ReXGlue SDK
-# (https://github.com/NitroGear504-1/rexglue-sdk), BSD-3-Clause.
-# See THIRD-PARTY-NOTICES.md for the applicable upstream notice,
-# the credited components and the modification description.
 param([Parameter(Mandatory)][string]$SdkSource, [string]$GameRoot, [string]$WorkRoot)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Local-Environment.ps1" -IgnoreLocalSettings:([bool]$WorkRoot)

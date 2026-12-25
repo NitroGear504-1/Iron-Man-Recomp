@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 NitroGear504
 // Headless regression check against the built SDK, using its real keyboard pad
 // and merge path. Events enter IInputSystem, never the desktop or a game save.
 #include <rex/app/app.h>

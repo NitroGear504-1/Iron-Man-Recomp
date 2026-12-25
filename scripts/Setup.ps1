@@ -1,9 +1,7 @@
-# SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 NitroGear504
 param([string]$SdkSource, [string]$PythonExecutable, [ValidateRange(1,16)][int]$Jobs=8, [switch]$PreparedEnvironment)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Local-Environment.ps1" -IgnoreLocalSettings:$PreparedEnvironment
-$sdk = Get-LocalPath SdkSource $SdkSource '.local/sdk'
+$sdk = Get-LocalPath SdkSource $SdkSource 'external/rexglue'
 Assert-PinnedSdk $sdk
 $PythonExecutable = Get-LocalPath PythonExecutable $PythonExecutable
 if (!$PythonExecutable) {

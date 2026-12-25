@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 NitroGear504
 #pragma once
 // Non-overlapping, monotonic placed-texture allocations. Each texture retains
 // its heap; existing fence-retained CachedResource lifetimes also retain it.

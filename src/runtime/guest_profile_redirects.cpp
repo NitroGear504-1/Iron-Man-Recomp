@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 NitroGear504
 #include "guest_probe.h"
 #include <rex/ppc/hook.h>
 #define PROFILE_FACTORY(symbol, body)                                          \

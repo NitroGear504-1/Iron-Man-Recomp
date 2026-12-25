@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 NitroGear504
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -18,6 +16,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -35,21 +34,33 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
 #include "async_trace.h"
+#include "edram_layout.h"
+#include "geometry_arena.h"
 #include "gpu_draw.h"
 #include "gpu_texture_upload.h"
+#include "guest_upload_format.h"
 #include "manual_telemetry.h"
 #include "pipeline_cache.h"
 #include "pso_workers.h"
+#include "texture_content.h"
 #include "texture_heaps.h"
 #include "video_memory.h"
 using Microsoft::WRL::ComPtr;
 using namespace rex;
 namespace {
+namespace edram = ironman::edram;
 using Clock = std::chrono::steady_clock;
+std::atomic<bool> replay_armed{false}, replay_capture{false};
+std::atomic<uint64_t> replay_frame{0}, replay_rejects{0};
+std::atomic<bool> renderer_failed{false};
+struct GeometryArenaExhausted : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
 constexpr uint32_t Width = 1280, Height = 720, DescriptorCount = 32768,
                    SamplerCount = 2048;
 void Check(HRESULT hr, const char *what) {
@@ -161,7 +172,8 @@ struct CachedResource {
   uint64_t sparse_key = 0, sparse_sequence = 0;
   uint32_t logical_width = 0, logical_height = 0, tile_x = 0, tile_y = 0;
   uint64_t alias_version = 0;
-  uint64_t radar_resolve_version = 0;
+  uint64_t resolve_generation = 0;
+  uint64_t texture_content_key = 0;
   D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COPY_DEST;
   D3D12_RESOURCE_STATES &State() { return backing ? backing->state : state; }
 };
@@ -249,18 +261,15 @@ struct ColorTarget {
   ComPtr<ID3D12DescriptorHeap> rtv;
   DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
   uint32_t width = 0, height = 0, pitch = 0, base = 0, guest_format = 0;
-  xenos::MSAASamples guest_msaa = xenos::MSAASamples::k1X;
-  bool guest_msaa_known = false;
-  bool guest_msaa_conflict = false;
-  bool guest_msaa_conflict_identity_known = false;
-  uint32_t guest_msaa_conflict_packet = 0;
-  uint64_t guest_msaa_conflict_frame = 0;
-  uint64_t guest_msaa_conflict_vs = 0, guest_msaa_conflict_ps = 0;
-  xenos::MSAASamples guest_msaa_conflict_value = xenos::MSAASamples::k1X;
-  uint32_t pitch_tiles = 0, tile_rows = 0;
   uint64_t initialized_frame = 0;
   D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_RENDER_TARGET;
 };
+edram::Surface ColorSurface(const ColorTarget &target, xenos::MSAASamples msaa) {
+  return {target.base, target.pitch, target.guest_format,
+          xenos::IsColorRenderTargetFormat64bpp(
+              xenos::ColorRenderTargetFormat(target.guest_format)) ? 2u : 1u,
+          edram::Samples(msaa), edram::Plane::kColor};
+}
 struct Draw {
   std::shared_ptr<ColorTarget> alias_clear_target;
   std::vector<D3D12_RECT> alias_clear_rects;
@@ -277,14 +286,18 @@ struct Draw {
   bool dump_screen_space = false;
   uint32_t dump_msaa_samples = 0;
   uint32_t dump_blend_value = 0;
+  uint32_t dump_color_mask = 0;
   uint32_t dump_color_control_value = 0;
   uint32_t dump_depth_control_value = 0;
   uint32_t dump_depth_base = 0;
   bool dump_depth_only = false;
   std::shared_ptr<CachedResource> vertices, indices;
   std::vector<std::shared_ptr<CachedResource>> textures;
-  const CachedResource *radar_resolve_resource = nullptr;
-  uint64_t radar_resolve_version = 0;
+  std::optional<edram::Surface> alias_clear_surface;
+  edram::Rect alias_clear_coverage{};
+  std::optional<edram::Surface> depth_write_surface;
+  uint32_t color_write_mask = 0;
+  edram::Rect guest_scissor{};
   std::vector<uint32_t> swizzles;
   std::vector<xenos::FetchOpDimension> texture_dimensions;
   std::vector<D3D12_SAMPLER_DESC> samplers;
@@ -804,9 +817,11 @@ struct Renderer {
   NativePsoWorkers pso_workers;
   std::unordered_map<uint64_t, NativePsoWorkers::Future> pending_pipelines;
   uint8_t *buffer_mapped = nullptr;
-  uint64_t arena_cursor = 0;
-  std::vector<std::pair<uint64_t, uint64_t>> free_spans;
+
+
   static constexpr uint64_t ArenaSize = 256ull * 1024 * 1024;
+  uint64_t geometry_capacity = ArenaSize;
+  ironman::GeometryArena geometry_arena{ArenaSize};
   static uint32_t TargetHeight(uint32_t pitch) {
     // Shadow surfaces use a 320-pixel pitch for a 256-row viewport. Small
     // post-process targets still need the existing 128-row minimum capacity.
@@ -982,17 +997,10 @@ struct Renderer {
   struct Command {
     size_t draw = SIZE_MAX;
     uint32_t guest_packet = 0;
-    bool radar_resolve = false;
-    uint32_t radar_dest_base = 0;
-    uint32_t radar_source_base = 0;
-    uint32_t radar_source_pitch = 0;
-    uint32_t radar_source_width = 0, radar_source_height = 0;
-    uint32_t radar_dest_width = 0, radar_dest_height = 0;
-    uint32_t radar_source_format = 0;
-    uint32_t radar_dest_format = 0;
-    uint32_t radar_extent_start = 0, radar_extent_length = 0;
-    xenos::MSAASamples radar_source_msaa = xenos::MSAASamples::k1X;
-    uint64_t radar_resolve_version = 0;
+    std::optional<edram::Surface> copy_source_surface;
+    std::optional<edram::Surface> depth_clear_surface;
+    xenos::MSAASamples color_samples = xenos::MSAASamples::k1X;
+    uint32_t copy_dest_base = 0;
     std::shared_ptr<CachedResource> resolve;
     bool clear_color = false, clear_depth = false;
     float color[4]{};
@@ -1004,18 +1012,24 @@ struct Renderer {
     std::shared_ptr<CachedResource> previous;
     std::shared_ptr<CachedResource> crop_source;
     uint32_t sx = 0, sy = 0, dx = 0, dy = 0, width = 0, height = 0;
+    edram::Rect clear_region{};
     float exposure = 1;
     bool clear_sparse = false;
   };
   std::vector<Command> commands;
+  std::vector<size_t> uniform_depth_candidates;
+  std::vector<size_t> hud03_candidates;
   struct FrameJob {
     std::vector<Draw> draws;
     std::vector<Command> commands;
+    std::vector<size_t> uniform_depth_candidates;
+    std::vector<size_t> hud03_candidates;
     std::shared_ptr<CachedResource> front;
     std::shared_ptr<ColorTarget> main;
     uint64_t number = 0;
-    bool capture = false, audit = false, snapshot = false;
+    bool capture = false, audit = false, snapshot = false, capture_bindings = false;
     std::string csv_prefix, csv_suffix;
+    std::array<uint64_t, 5> geometry_stats{};
     std::array<std::array<float, 4>, 256> gamma{};
   } job;
   // One prepared frame may be in flight on the recording thread.
@@ -1029,7 +1043,7 @@ struct Renderer {
   uint64_t render_frame = 0;
   ironman_trace::Stream worker_profile, queue_profile;
   std::unordered_map<uint32_t, std::shared_ptr<CachedResource>> resolved_images;
-  uint64_t radar_resolve_version = 0;
+  uint64_t resolve_generation = 0;
   std::vector<std::shared_ptr<CachedResource>> resolve_pool;
   std::unordered_map<uint64_t, std::shared_ptr<NativeImageBacking>>
       native_images;
@@ -1078,6 +1092,7 @@ struct Renderer {
   bool skip_range_enabled = false;
   uint32_t skip_frame_start = 0, skip_packet_start = 0, skip_packet_end = 0;
   bool alias_clears = true;
+  bool texture_probe = false;
   bool hud_alias_clear = true;
   bool hud_alias_probe = false;
   bool hud03_probe = false;
@@ -1086,9 +1101,10 @@ struct Renderer {
   bool camera_probe = false;
   bool combat_capture = false;
   uint32_t capture_interval = 0;
+  uint32_t capture_first = 0, capture_count = 0;
+  uint32_t ui_readback_width = 320, ui_readback_height = 32;
   uint32_t capture_once = 0;
   bool metadata = false;
-  uint32_t native_alias_clears = 0;
   bool AuditFrame() const { return audit && frame >= 1200 && frame % 600 == 0; }
   uint32_t offscreen_draws = 0, native_depth_resolves = 0,
            native_color_conversions = 0;
@@ -1124,6 +1140,23 @@ struct Renderer {
     return capture_interval && (frame == 1 || frame == 60 || frame == 300 ||
                                 frame % capture_interval == 0);
   }
+  bool CaptureWindow() const {
+    return capture_count && frame >= capture_first &&
+           frame - capture_first < capture_count;
+  }
+  void Fail(const char *stage, const char *error, uint64_t failed_frame,
+            uint32_t packet) noexcept {
+    if (renderer_failed.exchange(true))
+      return;
+    std::fprintf(stderr, "NATIVE_FATAL %s: %s\n", stage, error);
+    try {
+      std::ofstream record(output / "native-fatal.txt");
+      record << "stage=" << stage << " frame=" << failed_frame
+             << " packet=" << packet << '\n' << error << '\n';
+    } catch (...) {
+      // The original fatal error remains available on stderr.
+    }
+  }
   void Wait(uint64_t n) {
     if (n && fence->GetCompletedValue() < n) {
       Check(fence->SetEventOnCompletion(n, event), "Fence event");
@@ -1152,6 +1185,21 @@ struct Renderer {
     GetEnvironmentVariableA("IRONMAN_NATIVE_CAPTURE_FRAME", capture_option,
                             sizeof(capture_option));
     capture_once = uint32_t(std::strtoul(capture_option, nullptr, 10));
+    char window[32]{};
+    const auto window_length = GetEnvironmentVariableA(
+        "IRONMAN_NATIVE_CAPTURE_WINDOW", window, sizeof(window));
+    if (window_length && window_length < sizeof(window)) {
+      const char *end = window + window_length;
+      uint32_t first = 0, count = 0;
+      const auto start = std::from_chars(window, end, first);
+      if (start.ec == std::errc{} && first && start.ptr != end && *start.ptr == ':') {
+        const auto length = std::from_chars(start.ptr + 1, end, count);
+        if (length.ec == std::errc{} && length.ptr == end && count && count <= 32) {
+          capture_first = first;
+          capture_count = count;
+        }
+      }
+    }
     char pool_option[16]{};
     if (GetEnvironmentVariableA("IRONMAN_NATIVE_RESOLVE_POOL_MIB", pool_option,
                                 sizeof(pool_option)))
@@ -1201,11 +1249,29 @@ struct Renderer {
     // measured without touching camera state.
     camera_probe = option("IRONMAN_CAMERA_PROBE");
     snapshot_enabled = option("IRONMAN_VISUAL_SNAPSHOT");
+    if (snapshot_enabled) {
+      char size[16]{};
+      const auto length = GetEnvironmentVariableA("IRONMAN_NATIVE_UI_COPY_SIZE", size,
+                                                  sizeof(size));
+      if (length && length < sizeof(size)) {
+        const auto end = size + length;
+        uint32_t width{}, height{};
+        const auto first = std::from_chars(size, end, width);
+        if (first.ec == std::errc{} && first.ptr != end && *first.ptr == 'x') {
+          const auto second = std::from_chars(first.ptr + 1, end, height);
+          if (second.ec == std::errc{} && second.ptr == end && width && height) {
+            ui_readback_width = width;
+            ui_readback_height = height;
+          }
+        }
+      }
+    }
     no_depth = option("IRONMAN_NATIVE_NO_DEPTH");
     no_cull = option("IRONMAN_NATIVE_NO_CULL");
     suppress_reticle = option("IRONMAN_NATIVE_SUPPRESS_RETICLE");
     skip_range_enabled = option("IRONMAN_NATIVE_SKIP_RANGE");
     ptc_trace = option("IRONMAN_PTC_TRACE");
+    texture_probe = option("IRONMAN_NATIVE_TEXTURE_PROBE") || ptc_trace;
     f10_target_inputs = option("IRONMAN_F10_TARGET_INPUTS");
     suppress_bc1_producer = option("IRONMAN_NATIVE_SUPPRESS_BC1_PRODUCER");
     {
@@ -1267,7 +1333,9 @@ struct Renderer {
            "bytes,native_color_resolves,buffer_version_hits,texture_decode_ms,"
            "texture_allocate_ms,offscreen_draws,native_depth_resolves,native_"
            "color_conversions,resolve_pool_mib,texture_pool_mib,resolved_views,"
-           "alias_invalidations,empty_raster_draws,native_alias_clears\n";
+           "alias_invalidations,empty_raster_draws,native_alias_clears,"
+           "geometry_live_bytes,geometry_cursor_bytes,geometry_allocated_total,"
+           "geometry_reused_total,geometry_retired_total\n";
     char debug_env[8]{};
     GetEnvironmentVariableA("IRONMAN_NATIVE_DEBUG", debug_env,
                             sizeof(debug_env));
@@ -1439,9 +1507,20 @@ struct Renderer {
                                       blob->GetBufferSize(),
                                       IID_PPV_ARGS(&root)),
           "Root signature");
-    buffer_arena = Buffer(device.Get(), ArenaSize, D3D12_HEAP_TYPE_DEFAULT,
+    // A private replay can stress reclamation and the fatal path without
+    // changing the normal capacity or touching anyone's profile.
+    char replay_mode[16]{}, arena_mib[16]{};
+    GetEnvironmentVariableA("IRONMAN_GRD_MODE", replay_mode, sizeof(replay_mode));
+    if ((std::strcmp(replay_mode, "raw") == 0 || std::strcmp(replay_mode, "guest") == 0) &&
+        GetEnvironmentVariableA("IRONMAN_GRD_ARENA_MIB", arena_mib, sizeof(arena_mib))) {
+      const auto mib = std::strtoul(arena_mib, nullptr, 10);
+      if (mib >= 1 && mib < ArenaSize / (1024 * 1024))
+        geometry_capacity = uint64_t(mib) * 1024 * 1024;
+    }
+    geometry_arena = ironman::GeometryArena(geometry_capacity);
+    buffer_arena = Buffer(device.Get(), geometry_capacity, D3D12_HEAP_TYPE_DEFAULT,
                           D3D12_RESOURCE_STATE_GENERIC_READ);
-    buffer_staging = Buffer(device.Get(), ArenaSize, D3D12_HEAP_TYPE_UPLOAD,
+    buffer_staging = Buffer(device.Get(), geometry_capacity, D3D12_HEAP_TYPE_UPLOAD,
                             D3D12_RESOURCE_STATE_GENERIC_READ);
     D3D12_RANGE none{0, 0};
     Check(buffer_staging->Map(0, &none,
@@ -1613,7 +1692,8 @@ cbuffer ToneSettings : register(b1) {
   float lift;
   float roll;
   float exposure;
-  float reserved;
+  float gamma_enabled;
+  float4 gamma[256];
 };
 Texture2D<float4> source : register(t1);
 
@@ -1628,6 +1708,14 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // SV_Position identifies the pixel center; integer conversion selects its
   // texel directly, without filtering or half-pixel adjustment.
   float4 sample = source.Load(int3(int2(position.xy), 0));
+  if (gamma_enabled < -0.5)
+    return float4(sample.rgb, max(0.0, sample.a));
+  if (gamma_enabled > 0.5) {
+    float3 s = saturate(sample.rgb);
+    uint3 idx = (uint3)floor(s * 255.0 + 0.5);
+    return float4(gamma[idx.r].r, gamma[idx.g].g, gamma[idx.b].b,
+                  max(0.0, sample.a));
+  }
   return float4(TransferChannel(sample.r), TransferChannel(sample.g),
                 TransferChannel(sample.b), max(0.0, sample.a));
 }
@@ -1827,7 +1915,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
             return;
           try {
             RecordFrame();
+          } catch (const std::exception &e) {
+            Fail("worker", e.what(), job.number, 0);
+            submit_error = std::current_exception();
           } catch (...) {
+            Fail("worker", "unknown exception", job.number, 0);
             submit_error = std::current_exception();
           }
           submit_state.store(2, std::memory_order_release);
@@ -1839,7 +1931,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     initialized = true;
   }
   std::shared_ptr<CachedResource> GetBuffer(uint64_t key, const void *bytes,
-                                            size_t size) {
+                                            size_t size, const char *kind) {
     auto it = buffers.find(key);
     if (it != buffers.end()) {
       ++buffer_hits;
@@ -1850,52 +1942,37 @@ void main(uint3 thread : SV_DispatchThreadID) {
     auto r = std::make_shared<CachedResource>();
     r->size = Align(size + 16, 256);
     r->last_frame = frame;
-    auto allocate_free = [&]() {
-      for (auto it = free_spans.begin(); it != free_spans.end(); ++it)
-        if (it->second >= r->size) {
-          r->offset = it->first;
-          it->first += r->size;
-          it->second -= r->size;
-          if (!it->second)
-            free_spans.erase(it);
-          return true;
-        }
-      return false;
-    };
-    bool allocated = allocate_free();
-    if (!allocated && arena_cursor + r->size > ArenaSize) {
-      // Evict only CPU cache ownership. Draw and in-flight frame references
-      // keep allocations live until the corresponding GPU fence completes.
-      for (auto version = buffer_versions.begin();
-           version != buffer_versions.end();)
-        if (version->second.resource->last_frame < frame)
-          version = buffer_versions.erase(version);
+    auto offset = geometry_arena.Allocate(r->size);
+    if (!offset) {
+      // Remove stale CPU cache owners; frame references still pin live ranges.
+      for (auto it = buffer_versions.begin(); it != buffer_versions.end();)
+        if (it->second.resource->last_frame < frame)
+          it = buffer_versions.erase(it);
         else
-          ++version;
-      for (auto cached = buffers.begin(); cached != buffers.end();)
-        if (cached->second->last_frame < frame &&
-            cached->second.use_count() == 1) {
-          free_spans.emplace_back(cached->second->offset, cached->second->size);
-          auto expired = cached++;
+          ++it;
+      for (auto it = buffers.begin(); it != buffers.end();)
+        if (ironman::CanRetireGeometry(frame, it->second->last_frame, 0,
+                                      it->second.use_count())) {
+          geometry_arena.Retire(it->second->offset, it->second->size);
+          auto expired = it++;
           reclaimer.RetireNode(buffers.extract(expired));
         } else
-          ++cached;
-      std::sort(free_spans.begin(), free_spans.end());
-      for (size_t i = 1; i < free_spans.size();)
-        if (free_spans[i - 1].first + free_spans[i - 1].second ==
-            free_spans[i].first) {
-          free_spans[i - 1].second += free_spans[i].second;
-          free_spans.erase(free_spans.begin() + i);
-        } else
-          ++i;
-      allocated = allocate_free();
+          ++it;
+      geometry_arena.Reclaim();
+      offset = geometry_arena.Allocate(r->size);
     }
-    if (!allocated) {
-      if (arena_cursor + r->size > ArenaSize)
-        throw std::runtime_error("Native buffer arena exhausted");
-      r->offset = arena_cursor;
-      arena_cursor += r->size;
+    if (!offset) {
+      std::ostringstream evidence;
+      evidence << "Native buffer arena exhausted"
+               << " kind=" << kind << " request=" << size
+               << " aligned=" << r->size << " alignment=" << ironman::GeometryArena::kAlignment
+               << " bump_offset=" << geometry_arena.Cursor() << " capacity=" << geometry_capacity
+               << " free_total=" << geometry_arena.TotalFree()
+               << " largest_free=" << geometry_arena.LargestFree()
+               << " completed_fence=" << fence->GetCompletedValue();
+      throw GeometryArenaExhausted(evidence.str());
     }
+    r->offset = *offset;
     r->gpu = buffer_arena;
     r->upload = buffer_staging;
     std::memcpy(buffer_mapped + r->offset, bytes, size);
@@ -1915,9 +1992,39 @@ void main(uint3 thread : SV_DispatchThreadID) {
   }
   uint64_t PtcSeq() { return ++ptc_seq; }
   std::shared_ptr<CachedResource> GetTexture(const NativeTexture &t) {
+    const uint32_t ptc_addr = t.fetch.base_address << 12;
+    const bool ptc_watch = PtcWatched(ptc_addr);
+    const auto signs = t.swizzled_signs;
+    // A 3D fetch instruction has both volume and stacked-2D SRV variants.
+    // The shader selects one using the fetch descriptor. An unused variant
+    // must not poison the active 2D-array cache entry or count as a failure.
+    if (t.binding.dimension == xenos::FetchOpDimension::k3DOrStacked &&
+        t.fetch.dimension != xenos::DataDimension::k3D) {
+      if (ptc_watch)
+        target_log << "{\"event\":\"ptc_tex_unsupported\",\"seq\":" << PtcSeq()
+                   << ",\"frame\":" << frame << ",\"packet\":" << guest_draws
+                   << ",\"addr\":" << ptc_addr
+                   << ",\"reason\":\"unused_3d_variant\"}\n";
+      return nullptr;
+    }
+    if ((t.binding.is_signed && !xenos::HasSignedComponent(signs)) ||
+        (!t.binding.is_signed && !xenos::HasNonSignedComponent(signs))) {
+      if (ptc_watch)
+        target_log << "{\"event\":\"ptc_tex_unsupported\",\"seq\":" << PtcSeq()
+                   << ",\"frame\":" << frame << ",\"packet\":" << guest_draws
+                   << ",\"addr\":" << ptc_addr
+                   << ",\"reason\":\"sign_mismatch\"}\n";
+      return nullptr;
+    }
     auto begin = Clock::now();
+    // Linear byte planes can be updated through physical mappings that do
+    // not raise the SDK's virtual write-watch callbacks. Neither a matching
+    // descriptor epoch nor a matching page version proves their bytes are
+    // current; validate the upload contents at the point of sampling.
+    const bool verify_live_content =
+        !t.info.is_tiled && t.info.format == xenos::TextureFormat::k_8;
     const uint64_t descriptor =
-        Mix(Mix(Hash(&t.fetch, sizeof(t.fetch)), t.binding.is_signed),
+        Mix(Mix(t.fetch_key, t.binding.is_signed),
             uint32_t(t.binding.dimension));
     const auto epoch = texture_watch.epoch.load(std::memory_order_acquire);
     // Lightweight reticle diagnostics: trace the path taken for small 2D
@@ -1925,20 +2032,19 @@ void main(uint3 thread : SV_DispatchThreadID) {
     // served from a render-target resolve (gt_resolve), and its green/keyed
     // counts (reticle_key_check). Gated to small textures to avoid spam.
     const bool diag_small =
-        t.binding.dimension == xenos::FetchOpDimension::k2D &&
+        texture_probe && t.binding.dimension == xenos::FetchOpDimension::k2D &&
         t.fetch.size_2d.width + 1 <= 128 && t.fetch.size_2d.height + 1 <= 128;
     const bool diag_tick = (frame % 60 == 0);
-    const uint32_t ptc_addr = t.fetch.base_address << 12;
-    const bool ptc_watch = PtcWatched(ptc_addr);
-    if (auto it = frame_textures.find(descriptor);
-        it != frame_textures.end() && it->second.epoch == epoch) {
+    if (auto it = verify_live_content ? frame_textures.end() : frame_textures.find(descriptor);
+        it != frame_textures.end() &&
+        ironman::TextureVersionMatches(verify_live_content, it->second.epoch, epoch)) {
       ++texture_hits;
       if (ptc_watch)
         target_log << "{\"event\":\"ptc_tex_frame_hit\",\"seq\":" << PtcSeq()
                    << ",\"frame\":" << frame << ",\"packet\":" << guest_draws
                    << ",\"addr\":" << ptc_addr << ",\"cached_null\":"
                    << (it->second.resource ? 0 : 1) << "}\n";
-      if (it->second.resource && it->second.resource->width == 58 &&
+      if (texture_probe && it->second.resource && it->second.resource->width == 58 &&
           it->second.resource->height == 58) {
         std::lock_guard<std::mutex> lock(texture_trace_mutex);
         texture_trace << "{\"event\":\"gt_frame\",\"dxgi\":"
@@ -1976,33 +2082,16 @@ void main(uint3 thread : SV_DispatchThreadID) {
       frame_textures[descriptor] = {nullptr, epoch};
       return nullptr;
     };
-    const auto signs = xenos::SwizzleSigns(t.fetch);
-    // A 3D fetch instruction has both volume and stacked-2D SRV variants.
-    // The shader selects one using the fetch descriptor. An unused variant
-    // must not poison the active 2D-array cache entry or count as a failure.
-    if (t.binding.dimension == xenos::FetchOpDimension::k3DOrStacked &&
-        t.fetch.dimension != xenos::DataDimension::k3D) {
-      if (ptc_watch)
-        target_log << "{\"event\":\"ptc_tex_unsupported\",\"seq\":" << PtcSeq()
-                   << ",\"frame\":" << frame << ",\"packet\":" << guest_draws
-                   << ",\"addr\":" << ptc_addr
-                   << ",\"reason\":\"unused_3d_variant\"}\n";
-      return nullptr;
-    }
-    if ((t.binding.is_signed && !xenos::HasSignedComponent(signs)) ||
-        (!t.binding.is_signed && !xenos::HasNonSignedComponent(signs))) {
-      if (ptc_watch)
-        target_log << "{\"event\":\"ptc_tex_unsupported\",\"seq\":" << PtcSeq()
-                   << ",\"frame\":" << frame << ",\"packet\":" << guest_draws
-                   << ",\"addr\":" << ptc_addr
-                   << ",\"reason\":\"sign_mismatch\"}\n";
-      return nullptr;
-    }
     const auto physical = t.fetch.base_address << 12;
     if (auto it = resolved_images.find(physical);
         it != resolved_images.end()) {
+      // Float texels have no separate signed encoding, so a signed fetch of
+      // a k_32_FLOAT resolve must still read the resolved image. Guest memory
+      // does not receive native resolves.
       const bool ptc_shape_ok =
-          !t.binding.is_signed &&
+          (!t.binding.is_signed ||
+           it->second->guest_format ==
+               uint32_t(xenos::TextureFormat::k_32_FLOAT)) &&
           t.binding.dimension == xenos::FetchOpDimension::k2D &&
           t.fetch.size_2d.width + 1 <= (it->second->compact
                                             ? it->second->logical_width
@@ -2066,8 +2155,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
                        << ",\"phys_begin\":" << it->second->physical_begin
                        << ",\"phys_end\":" << it->second->physical_end
                        << "}\n";
-          if ((diag_small && diag_tick) ||
-              (view->width == 58 && view->height == 58)) {
+          if (texture_probe && ((diag_small && diag_tick) ||
+                                (view->width == 58 && view->height == 58))) {
             std::lock_guard<std::mutex> lock(texture_trace_mutex);
             texture_trace << "{\"event\":\"gt_resolve\",\"w\":"
                           << (t.fetch.size_2d.width + 1) << ",\"h\":"
@@ -2098,65 +2187,34 @@ void main(uint3 thread : SV_DispatchThreadID) {
                  << "}\n";
     if (!t.data || t.binding.dimension != xenos::FetchOpDimension::k2D)
       return fail();
-    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-    const bool srgb_texture =
-        !t.binding.is_signed && (((t.fetch.dword_3 >> 18) & 7u) != 0);
-    switch (uint32_t(xenos::GetBaseFormat(t.info.format))) {
-    case 2:
-      format = DXGI_FORMAT_R8_UNORM;
-      break;
-    case 6:
-      format = srgb_texture ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-                            : DXGI_FORMAT_R8G8B8A8_UNORM;
-      break;
-    case 3:
-    case 15:
-      format = srgb_texture ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-                            : DXGI_FORMAT_R8G8B8A8_UNORM;
-      break;
-    case 58:
-      format = DXGI_FORMAT_R8_UNORM;
-      break;
-    case 18:
-      format = srgb_texture ? DXGI_FORMAT_BC1_UNORM_SRGB
-                            : DXGI_FORMAT_BC1_UNORM;
-      break;
-    case 19:
-      format = srgb_texture ? DXGI_FORMAT_BC2_UNORM_SRGB
-                            : DXGI_FORMAT_BC2_UNORM;
-      break;
-    case 20:
-      format = srgb_texture ? DXGI_FORMAT_BC3_UNORM_SRGB
-                            : DXGI_FORMAT_BC3_UNORM;
-      break;
-    case 49:
-      format = DXGI_FORMAT_BC5_UNORM;
-      break;
-    case 36:
-      format = DXGI_FORMAT_R32_FLOAT;
-      break;
-    default:
+
+    const auto format = ironman::GuestUploadFormat(
+        uint32_t(xenos::GetBaseFormat(t.info.format)), t.binding.is_signed);
+    if (format == DXGI_FORMAT_UNKNOWN)
       return fail();
-    }
-    if (t.binding.is_signed) {
-      if (format == DXGI_FORMAT_R8_UNORM)
-        format = DXGI_FORMAT_R8_SNORM;
-      else if (format == DXGI_FORMAT_R8G8B8A8_UNORM)
-        format = DXGI_FORMAT_R8G8B8A8_SNORM;
-      else if (format == DXGI_FORMAT_BC5_UNORM)
-        format = DXGI_FORMAT_BC5_SNORM;
-      else if (format != DXGI_FORMAT_R32_FLOAT)
-        return fail();
-    }
     const uint64_t storage =
         Mix(Hash(&t.info, sizeof(t.info)), uint32_t(format));
+    const std::span<const uint8_t> source(t.data, t.size);
+    const bool capture_texture = CaptureWindow();
     ScopeGuard memory_lock;
     uint64_t version = 0;
     if (texture_watch.watch) {
       memory_lock =
           texture_watch.Lock(t.info.memory.base_address, t.size, version);
-      auto found = texture_versions.find(storage);
-      if (found != texture_versions.end() && found->second.version == version) {
+      auto found = verify_live_content ? texture_versions.end() : texture_versions.find(storage);
+      if (found != texture_versions.end() &&
+          ironman::TextureVersionMatches(verify_live_content, found->second.version, version)) {
+        if (capture_texture) {
+          const uint64_t live = Mix(Mix(storage, t.size), ironman::TextureContentHash(source));
+          std::lock_guard<std::mutex> lock(texture_trace_mutex);
+          texture_trace << "{\"frame\":" << frame
+                        << ",\"address\":" << t.info.memory.base_address
+                        << ",\"size\":" << t.size
+                        << ",\"format\":" << uint32_t(t.info.format)
+                        << ",\"version\":" << version << ",\"version_hit\":1"
+                        << ",\"content_key\":" << found->second.resource->texture_content_key
+                        << ",\"live_content_key\":" << live << "}\n";
+        }
         ++texture_hits;
         found->second.resource->last_frame = frame;
         frame_textures[descriptor] = {found->second.resource, epoch};
@@ -2165,30 +2223,40 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     auto after_watch = Clock::now();
     // Sampler state and SRV swizzles don't change texture storage identity.
+    // Keep the owner/version fast path above, but after a write do not revive
+    // an old upload just because the initial bytes are unchanged.
     hash_bytes += t.size;
-    const size_t hash_sample = std::min<size_t>(t.size, 65536);
-    uint64_t key = Mix(Mix(storage, t.size), Hash(t.data, hash_sample));
-    if (frame % 60 == 0) {
+    const uint64_t key = Mix(Mix(storage, t.size), ironman::TextureContentHash(source));
+    const auto cached = textures.find(key);
+    if ((texture_probe && diag_tick) || capture_texture) {
       std::lock_guard<std::mutex> lock(texture_trace_mutex);
       texture_trace << "{\"frame\":" << frame
                     << ",\"address\":" << t.info.memory.base_address
                     << ",\"size\":" << t.size
                     << ",\"format\":" << uint32_t(t.info.format)
+                    << ",\"verify_live_content\":" << verify_live_content
                     << ",\"storage\":" << storage << ",\"version\":" << version
-                    << ",\"content_key\":" << key << ",\"watch_ms\":"
+                    << ",\"content_key\":" << key
+                    << ",\"cache_hit\":" << (cached != textures.end())
+                    << ",\"watch_ms\":"
                     << std::chrono::duration<double, std::milli>(after_watch -
                                                                  begin)
                            .count()
                     << ",\"hash_ms\":"
                     << std::chrono::duration<double, std::milli>(Clock::now() -
                                                                  after_watch)
-                           .count()
-                    << "}\n";
+                           .count();
+      if (capture_texture)
+        texture_trace << ",\"legacy_prefix_key\":"
+                      << Mix(Mix(storage, t.size),
+                             ironman::TextureContentHash(
+                                 source.first(std::min(source.size(), size_t{65536}))));
+      texture_trace << "}\n";
     }
-    if (auto it = textures.find(key); it != textures.end()) {
+    if (auto it = cached; it != textures.end()) {
       ++texture_hits;
       it->second->last_frame = frame;
-      if (it->second->width == 58 && it->second->height == 58) {
+      if (texture_probe && it->second->width == 58 && it->second->height == 58) {
         std::lock_guard<std::mutex> lock(texture_trace_mutex);
         texture_trace << "{\"event\":\"gt_cache\",\"dxgi\":"
                       << int(it->second->format) << "}\n";
@@ -2248,7 +2316,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                            block_log2))
                      : (y + oy) * layout.base.row_pitch_bytes + (x + ox) * bpb);
             if (uint64_t(offset) + bpb > t.size) {
-              if (frame % 60 == 0)
+              if (texture_probe && diag_tick)
                 texture_trace
                     << "{\"layout_failure\":true,\"address\":"
                     << t.info.memory.base_address << ",\"width\":" << width
@@ -2294,7 +2362,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       // bytes (BC1-style). Nibble for pixel p (0..15) is byte p/2, high/low nibble
       // p%2. Expand 4-bit alpha to 8-bit via *17. Reports alpha histogram +
       // corner texels. No render change.
-      if (guest_format == 19 && width == 58 && height == 58 && layers == 1 &&
+      if (texture_probe && guest_format == 19 && width == 58 && height == 58 && layers == 1 &&
           !decode_gpu) {
         const uint32_t bpb2 = 16;
         const uint32_t nx2 = nx, ny2 = ny;
@@ -2472,7 +2540,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       // block, producing the black pentagon. Also exports the post-swap (GPU-
       // visible) decode as PGM (alpha) + PPM (RGB over black) for visual
       // inspection. No render change.
-      if (guest_format == 18 && width == 32 && height == 32 && layers == 1 &&
+      if (texture_probe && guest_format == 18 && width == 32 && height == 32 && layers == 1 &&
           !decode_gpu) {
         const uint32_t bpb1 = 8, nx1 = nx, ny1 = ny;
         // Block (5,2) covers texels x=20..23, y=8..11; texel (20,8) is px0 py0.
@@ -2694,7 +2762,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
             ++green_px;
         }
       }
-      {
+      if (texture_probe) {
         std::lock_guard<std::mutex> lock(texture_trace_mutex);
         texture_trace << "{\"event\":\"reticle_key_check\",\"w\":" << width
                       << ",\"h\":" << height << ",\"gf\":" << guest_format
@@ -2729,7 +2797,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
           reticle_colorkey_count++;
           // Captured diagnostic (texture-cache.jsonl), not stderr-only, so the
           // next F10 capture confirms the colorkey executed and shows counts.
-          {
+          if (texture_probe) {
             std::lock_guard<std::mutex> lock(texture_trace_mutex);
             texture_trace << "{\"event\":\"reticle_colorkey\",\"width\":" << width
                           << ",\"height\":" << height
@@ -2827,6 +2895,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
       texture_pool.push_back(r);
     r->upload = r->staging;
     r->gpu_untile = decode_gpu;
+    r->texture_content_key = key;
+    r->physical_begin = t.info.memory.base_address;
+    r->physical_end = r->physical_begin + t.size;
+    r->guest_format = guest_format;
     // Content guard (Phase 8): for CPU-decoded BC1, flag resources whose
     // entire base-level block array (nx*ny blocks, 8 bytes each) is zero
     // bytes. All-zero BC1 blocks decode to opaque black with no content, and
@@ -2835,7 +2907,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     // resources; nonzero content never sets it, so suppression can never
     // touch a texture carrying real data.
     r->blocks_zero = false;
-    if (!decode_gpu && guest_format == 18 && nx && ny &&
+    if (suppress_bc1_producer && !decode_gpu && guest_format == 18 && nx && ny &&
         linear.size() >= size_t(nx) * ny * bpb) {
       const size_t meaningful = size_t(nx) * ny * bpb;
       r->blocks_zero = true;
@@ -2916,33 +2988,16 @@ void main(uint3 thread : SV_DispatchThreadID) {
   }
   std::shared_ptr<ColorTarget> Color(
       uint32_t base, uint32_t format, uint32_t pitch,
-      std::optional<xenos::MSAASamples> msaa = std::nullopt) {
+      xenos::MSAASamples msaa = xenos::MSAASamples::k1X) {
     const auto key = TargetKey(base, format, pitch);
-    if (auto it = color_targets.find(key); it != color_targets.end()) {
-      if (msaa) {
-        if (!it->second->guest_msaa_known) {
-          it->second->guest_msaa = *msaa;
-          it->second->guest_msaa_known = true;
-        } else if (it->second->guest_msaa != *msaa) {
-          it->second->guest_msaa_conflict = true;
-        }
-      }
+    if (auto it = color_targets.find(key); it != color_targets.end())
       return it->second;
-    }
     auto r = std::make_shared<ColorTarget>();
     r->base = base;
     r->guest_format = format;
     r->pitch = pitch;
     r->width = pitch;
     r->height = TargetHeight(pitch);
-    if (msaa) {
-      r->guest_msaa = *msaa;
-      r->guest_msaa_known = true;
-    }
-    const auto effective_msaa = r->guest_msaa;
-    r->pitch_tiles = ((pitch << (effective_msaa >= xenos::MSAASamples::k4X)) +
-                       79) / 80;
-    r->tile_rows = (r->height + 15) / 16;
     r->format = ColorFormat(format);
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -2968,13 +3023,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
     device->CreateRenderTargetView(
         r->image.Get(), nullptr, r->rtv->GetCPUDescriptorHandleForHeapStart());
     color_targets[key] = r;
+    const auto layout = ColorSurface(*r, msaa);
     target_log << "{\"kind\":\"color\",\"base\":" << base
                << ",\"guest_format\":" << format << ",\"pitch\":" << pitch
                << ",\"width\":" << r->width << ",\"height\":" << r->height
                << ",\"dxgi\":" << r->format << ",\"msaa\":"
-               << uint32_t(effective_msaa)
-               << ",\"pitch_tiles\":" << r->pitch_tiles
-               << ",\"tile_rows\":" << r->tile_rows << "}\n";
+               << uint32_t(msaa)
+               << ",\"pitch_tiles\":" << layout.RowPitch()
+               << ",\"tile_rows\":" << (r->height + layout.TileHeight() - 1) / layout.TileHeight()
+               << "}\n";
     return r;
   }
   ComPtr<ID3D12PipelineState> Pipeline(const NativeIronManDraw &in, Draw &draw) {
@@ -3193,8 +3250,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
     d.alias_clear_rects.clear();
     d.alias_clear_kind = in.alias_clear_kind;
     d.hud03_packed = 0;
-    d.radar_resolve_resource = nullptr;
-    d.radar_resolve_version = 0;
+    d.alias_clear_surface.reset();
+    d.depth_write_surface.reset();
+    d.color_write_mask = in.color_targets_written;
     d.point = in.point;
     d.snapshot_capture = false;
     d.bc1_producer = false;
@@ -3213,6 +3271,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     d.dump_screen_space = screen_space;
     d.dump_msaa_samples = uint32_t(particle_surface.msaa_samples);
     d.dump_blend_value = particle_blend.value;
+    d.dump_color_mask = regs.Get<xenos::reg::RB_COLOR_MASK>().value;
     d.dump_color_control_value = regs.Get<xenos::reg::RB_COLORCONTROL>().value;
     d.dump_depth_control_value = regs.Get<xenos::reg::RB_DEPTHCONTROL>().value;
     d.dump_depth_base = regs.Get<xenos::reg::RB_DEPTH_INFO>().depth_base;
@@ -3256,6 +3315,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     const uint32_t native_pitch = in.direct_particle ? Width : pitch;
     const uint32_t raster_scale = in.direct_particle ? 2 : 1;
+    d.guest_scissor = {uint32_t(in.scissor.offset[0]), uint32_t(in.scissor.offset[1]),
+                       uint32_t(std::min(in.scissor.offset[0] + in.scissor.extent[0], pitch)),
+                       uint32_t(std::min(in.scissor.offset[1] + in.scissor.extent[1],
+                                         TargetHeight(pitch)))};
     d.color_count =
         std::max(1u, uint32_t(std::bit_width(in.color_targets_written)));
     for (unsigned i = 0; i < d.color_count; ++i) {
@@ -3264,19 +3327,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
       d.colors[i] =
           Color(info.color_base, uint32_t(info.color_format), native_pitch,
                 particle_surface.msaa_samples);
-      if (d.colors[i]->guest_msaa_known &&
-          d.colors[i]->guest_msaa != particle_surface.msaa_samples) {
-        d.colors[i]->guest_msaa_conflict = true;
-        if (!d.colors[i]->guest_msaa_conflict_identity_known ||
-            d.colors[i]->guest_msaa_conflict_frame != frame) {
-          d.colors[i]->guest_msaa_conflict_identity_known = true;
-          d.colors[i]->guest_msaa_conflict_packet = d.guest_packet;
-          d.colors[i]->guest_msaa_conflict_frame = frame;
-          d.colors[i]->guest_msaa_conflict_vs = in.vs_key;
-          d.colors[i]->guest_msaa_conflict_ps = in.ps_key;
-          d.colors[i]->guest_msaa_conflict_value = particle_surface.msaa_samples;
-        }
-      }
     }
     if (hud03_probe && in.vs_key == 15127336368909671628ull &&
         in.ps_key == 17705105005705332572ull && d.colors[0] &&
@@ -3301,11 +3351,16 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     const auto depth_info = regs.Get<xenos::reg::RB_DEPTH_INFO>();
     if (auto control = regs.Get<xenos::reg::RB_DEPTHCONTROL>();
-        control.z_enable || control.stencil_enable)
+        control.z_enable || control.stencil_enable) {
       d.depth_target =
           Depth(TargetKey(depth_info.depth_base,
                           uint32_t(depth_info.depth_format), native_pitch),
                 native_pitch, TargetHeight(native_pitch), native_pitch);
+      if ((control.z_enable && control.z_write_enable) || control.stencil_enable)
+        d.depth_write_surface = edram::Surface{
+            depth_info.depth_base, pitch, uint32_t(depth_info.depth_format), 1,
+            edram::Samples(d.guest_msaa), edram::Plane::kDepthStencil};
+    }
     d.stencil_ref = regs.Get<xenos::reg::RB_STENCILREFMASK>().stencilref;
     d.pipeline = Pipeline(in, d);
     auto pack_alias_clear = [](float depth, uint32_t stencil) {
@@ -3320,8 +3375,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
       return (depth24 << 8) | (stencil & 255);
     };
     if (alias_clears && in.alias_clear && !no_depth &&
-        in.alias_clear_kind == NativeAliasClearKind::kBase720) {
-      d.alias_clear_target = Color(720, 0, 1280);
+        (in.alias_clear_kind == NativeAliasClearKind::kBase720 ||
+         in.alias_clear_kind == NativeAliasClearKind::kUi1440 ||
+         in.alias_clear_kind == NativeAliasClearKind::kUi1440Strip)) {
+      d.alias_clear_target =
+          in.alias_clear_kind == NativeAliasClearKind::kBase720
+              ? Color(720, 0, 1280)
+          : in.alias_clear_kind == NativeAliasClearKind::kUi1440
+              ? Color(1440, 0, pitch * 2)
+              : Color(1440, 0, pitch);
       d.alias_clear_rects.push_back(
           {LONG(in.alias_clear_rect[0]), LONG(in.alias_clear_rect[1]),
            LONG(in.alias_clear_rect[2]), LONG(in.alias_clear_rect[3])});
@@ -3329,7 +3391,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
           pack_alias_clear(in.alias_clear_depth, in.alias_clear_stencil);
       for (unsigned i = 0; i < 4; ++i)
         d.alias_clear_color[i] = float((packed >> (i * 8)) & 255) / 255.0f;
-      ++native_alias_clears;
       if (AuditFrame()) {
         const auto &rect = d.alias_clear_rects.front();
         audit_log << "{\"event\":\"native_alias_clear\",\"frame\":" << frame
@@ -3428,34 +3489,28 @@ void main(uint3 thread : SV_DispatchThreadID) {
           for (unsigned i = 0; i < 4; ++i)
             d.alias_clear_color[i] =
                 float((packed >> (i * 8)) & 255) / 255.0f;
-          ++native_alias_clears;
           log_hud_alias_clear("hud_alias_clear", "matched", "none");
         }
       }
     }
-    if (in.alias_clear_kind == NativeAliasClearKind::kHud1440Pitch200) {
+    if (in.alias_clear_kind == NativeAliasClearKind::kHud1440Pitch200 ||
+        in.alias_clear_kind == NativeAliasClearKind::kUniformDepth) {
       d.hud03_packed =
           pack_alias_clear(in.alias_clear_depth, in.alias_clear_stencil);
-      bool inside = d.depth_target && in.alias_clear_guest_rect[0] >= 0 &&
+      const bool inside = d.depth_target && in.alias_clear_guest_rect[0] >= 0 &&
                     in.alias_clear_guest_rect[1] >= 0 &&
                     in.alias_clear_guest_rect[2] <=
                         int32_t(d.depth_target->width) &&
                     in.alias_clear_guest_rect[3] <=
-                        int32_t(d.depth_target->height) &&
-                    !in.alias_clear_mapped_rects.empty();
-      for (const auto &source : in.alias_clear_mapped_rects) {
-        const D3D12_RECT rect{LONG(source[0]), LONG(source[1]),
-                              LONG(source[2]), LONG(source[3])};
-        if (rect.left < 0 || rect.top < 0 || rect.right > 400 ||
-            rect.bottom > 400 || rect.right <= rect.left ||
-            rect.bottom <= rect.top) {
-          inside = false;
-          break;
-        }
-        d.alias_clear_rects.push_back(rect);
+                        int32_t(d.depth_target->height);
+      if (inside) {
+        d.alias_clear_surface = edram::Surface{
+            depth_info.depth_base, pitch, uint32_t(depth_info.depth_format), 1,
+            edram::Samples(d.guest_msaa), edram::Plane::kDepthStencil};
+        const auto &coverage = in.alias_clear_guest_rect;
+        d.alias_clear_coverage = {uint32_t(coverage[0]), uint32_t(coverage[1]),
+                                  uint32_t(coverage[2]), uint32_t(coverage[3])};
       }
-      if (!inside)
-        d.alias_clear_rects.clear();
     }
     if (pitch < Width)
       ++offscreen_draws;
@@ -3493,7 +3548,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
       if (buffer_watch && texture_watch.watch)
         if (auto cached = buffer_versions.find(identity);
             cached != buffer_versions.end() &&
-            cached->second.version == version) {
+            cached->second.version == version &&
+            // A page version can miss a guest write, so also compare what
+            // this draw reads (the saving popup froze on stale vertices).
+            cached->second.resource->shadow.size() >= stream.used &&
+            !std::memcmp(cached->second.resource->shadow.data(), stream.data,
+                         stream.used)) {
           d.vertices = cached->second.resource;
           d.vertices->last_frame = frame;
           ++buffer_hits;
@@ -3506,7 +3566,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
               delta + stream.size > range.size)
             continue;
           bool same =
-              buffer_watch && texture_watch.watch && version <= range.version;
+              buffer_watch && texture_watch.watch && version <= range.version &&
+              !std::memcmp(range.resource->shadow.data() + delta, stream.data,
+                           stream.used);
           if (same)
             ++buffer_version_hits;
           else {
@@ -3525,7 +3587,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
         hash_bytes += stream.size;
         vkey = Mix(0, Mix(Mix(stream.address, stream.size),
                           Hash(stream.data, std::min<size_t>(stream.size, 65536))));
-        d.vertices = GetBuffer(vkey, stream.data, stream.size);
+        d.vertices = GetBuffer(vkey, stream.data, stream.size, "single_vertex_stream");
         if (d.vertices->shadow.empty())
           d.vertices->shadow.assign(stream.data, stream.data + stream.size);
         frame_streams.push_back(
@@ -3564,14 +3626,14 @@ void main(uint3 thread : SV_DispatchThreadID) {
             std::memcpy(packed.data() + at, s.data, s.size);
             at = Align(at + s.size + 16, 16);
           }
-          d.vertices = GetBuffer(vkey, packed.data(), packed.size());
+          d.vertices = GetBuffer(vkey, packed.data(), packed.size(), "packed_vertex_stream");
         }
         if (buffer_watch && texture_watch.watch)
           buffer_versions[streams_identity] = {version, d.vertices};
       }
     }
     d.indices = GetBuffer(Mix(in.index_key, 0xa7b4893dull), in.indices.data(),
-                          in.indices.size() * 4);
+                          in.indices.size() * 4, "index");
     Constant(d.constants[0], &in.system, sizeof(in.system));
     Constant(d.constants[1], in.vs_constants.data(),
              in.vs_constants.size() * 4);
@@ -3686,7 +3748,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       // Narrow probe: the defective reticle draw (verified ps_key 8274906060710989791,
       // which is shared with other draws, so also require the bound texture to be
       // 58x58). Logs the resource actually bound to the reticle draw itself.
-      if (uint64_t(in.ps_key) == 8274906060710989791ull && image &&
+      if (texture_probe && uint64_t(in.ps_key) == 8274906060710989791ull && image &&
           image->width == 58 && image->height == 58) {
         std::lock_guard<std::mutex> lock(texture_trace_mutex);
         texture_trace << "{\"event\":\"reticle_draw_tex\",\"dxgi\":"
@@ -3699,7 +3761,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       // blend, scissor, viewport, vertex/index counts, and the first vertex's
       // position+UV so we can confirm UVs reference the intended reticle pixels
       // and whether hud_alpha/alpha-test fires. Read-only; no render change.
-      if (uint64_t(in.ps_key) == 8274906060710989791ull && image &&
+      if (texture_probe && uint64_t(in.ps_key) == 8274906060710989791ull && image &&
           image->width == 58 && image->height == 58) {
         std::lock_guard<std::mutex> lock(texture_trace_mutex);
         const auto blend = regs.Get<xenos::reg::RB_BLENDCONTROL>();
@@ -3754,7 +3816,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       // interpolated vertex alpha. Read-only; no render change. Gated to the two
       // candidate addresses so the cap is not exhausted by unrelated 32x32 BC1
       // textures (tan/blue) before the black polygon appears.
-      {
+      if (texture_probe) {
         const uint32_t taddr = t.info.memory.base_address;
         if (image && image->width == 32 && image->height == 32 &&
             (image->format == DXGI_FORMAT_BC1_UNORM ||
@@ -3903,11 +3965,16 @@ void main(uint3 thread : SV_DispatchThreadID) {
         }
       }
       d.textures.push_back(image);
-      if (image && image->native_resolve && image->physical_begin == 205541376 &&
-          image->width == 352 && image->height == 352 &&
-          image->format == DXGI_FORMAT_R8G8B8A8_UNORM) {
-        d.radar_resolve_resource = image.get();
-        d.radar_resolve_version = image->radar_resolve_version;
+      if (hud03_probe && frame < 3600 && t.fetch.size_2d.width == 351 &&
+          t.fetch.size_2d.height == 351) {
+        std::ostringstream fields;
+        fields << ",\"command\":" << commands.size()
+               << ",\"vs\":" << d.vs_key << ",\"ps\":" << d.ps_key
+               << ",\"address\":" << (t.fetch.base_address << 12)
+               << ",\"resolve_version\":"
+               << (image ? image->resolve_generation : 0);
+        g_hud03_probe_log.RecordEvent(frame, guest_draws, "resolve_bind",
+                                     fields.str());
       }
       d.texture_dimensions.push_back(t.binding.dimension);
       uint32_t swizzle = 0;
@@ -4036,6 +4103,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
     Command command;
     command.draw = draws.size();
     command.guest_packet = d.guest_packet;
+    if (alias_clears && !no_depth &&
+        d.alias_clear_kind == NativeAliasClearKind::kUniformDepth &&
+        d.alias_clear_surface)
+      uniform_depth_candidates.push_back(commands.size());
+    if (d.alias_clear_kind == NativeAliasClearKind::kHud1440Pitch200)
+      hud03_candidates.push_back(commands.size());
     commands.push_back(std::move(command));
     draws.push_back(std::move(d));
     cache_ms +=
@@ -4236,6 +4309,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     image->guest_format = source->guest_format;
     image->swap_rb = source->swap_rb;
     image->alias_version = 0;
+    image->resolve_generation = 0;
     Command command;
     command.resolve = image;
     command.crop_source = source;
@@ -4281,15 +4355,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
   }
   bool Resolve(const NativeIronManResolve &input) {
-    // Native resolves change texture contents without a CPU page-write event.
-    // Retire descriptor fast paths at this producer/consumer boundary.
-    frame_textures.clear();
     const auto &request = input.request;
-    const bool bp_resolve = !request.IsCopyingDepth() &&
+    const bool bp_resolve = texture_probe && !request.IsCopyingDepth() &&
                            request.color_original_base == 1440 && input.pitch == 160;
-    const bool hud03_radar_resolve =
-        !request.IsCopyingDepth() && request.color_original_base == 1440 &&
-        input.pitch == 400 && input.dest_base == 205541376;
     if (bp_resolve) {
       target_log << "{\"kind\":\"resolve_attempt\",\"frame\":" << frame
                  << ",\"color_base\":" << request.color_original_base
@@ -4337,11 +4405,13 @@ void main(uint3 thread : SV_DispatchThreadID) {
     cmd.dy = input.source_y;
     cmd.width = request.coordinate_info.width_div_8 * 8;
     cmd.height = request.height_div_8 * 8;
+    // The post-copy clear writes EDRAM, not guest destination memory. Keep
+    // its source rectangle independent of any clipping of the copied image.
+    if (request.IsClearingColor() || request.IsClearingDepth())
+      cmd.clear_region = {cmd.sx, cmd.sy, cmd.sx + cmd.width, cmd.sy + cmd.height};
     cmd.guest_packet = guest_draws;
-    cmd.radar_resolve = hud03_radar_resolve;
-    cmd.radar_dest_base = input.dest_base;
-    cmd.radar_source_base = request.color_original_base;
-    cmd.radar_source_pitch = input.pitch;
+    cmd.copy_dest_base = input.dest_base;
+    cmd.color_samples = request.color_edram_info.msaa_samples;
     const uint32_t target_height = TargetHeight(input.pitch);
     if (request.IsCopyingDepth() || request.IsClearingDepth())
       cmd.depth_target =
@@ -4493,19 +4563,47 @@ void main(uint3 thread : SV_DispatchThreadID) {
           if (cmd.color_target->guest_format == 4 ||
               cmd.color_target->guest_format == 5)
             cmd.exposure *= 32;
+          if (!cmd.depth_source && (cmd.exposure != 1 || format != cmd.color_target->format)) {
+            static std::set<std::tuple<int,int,int,int,int>> seen;
+            auto key = std::make_tuple(
+                int(request.copy_dest_info.copy_dest_exp_bias), int(format),
+                int(cmd.color_target->format), int(cmd.color_target->guest_format),
+                int(cmd.color_target->base));
+            if (seen.insert(key).second) {
+              std::ofstream convlog(output / "conversions.txt", std::ios::app);
+              convlog << "NATIVE_CONVERSION guest_bias="
+                      << int(request.copy_dest_info.copy_dest_exp_bias)
+                      << " exposure=" << cmd.exposure << " format=" << format
+                      << " target_format=" << cmd.color_target->format
+                      << " guest_format=" << cmd.color_target->guest_format
+                      << " base=" << cmd.color_target->base
+                      << " pitch=" << cmd.color_target->pitch << '\n';
+            }
+          }
         }
         if (!cmd.depth_source &&
             (cmd.exposure != 1 || format != cmd.color_target->format))
           ++native_color_conversions;
-        if (cmd.radar_resolve) {
-          cmd.radar_resolve_version = ++radar_resolve_version;
-          r.radar_resolve_version = cmd.radar_resolve_version;
-        }
+        cmd.copy_source_surface = request.IsCopyingDepth()
+            ? edram::Surface{request.depth_original_base, input.pitch,
+                             request.depth_edram_info.format, 1,
+                             edram::Samples(request.depth_edram_info.msaa_samples),
+                             edram::Plane::kDepthStencil}
+            : ColorSurface(*cmd.color_target,
+                           request.color_edram_info.msaa_samples);
+        r.resolve_generation = ++resolve_generation;
         resolved_images[input.dest_base] = cmd.resolve;
+        // Only publication changes sampled snapshots without a CPU write.
+        frame_textures.clear();
       }
     }
     cmd.clear_color = request.IsClearingColor();
     cmd.clear_depth = request.IsClearingDepth();
+    if (cmd.clear_depth)
+      cmd.depth_clear_surface = edram::Surface{
+          request.depth_original_base, input.pitch, request.depth_edram_info.format,
+          1, edram::Samples(request.depth_edram_info.msaa_samples),
+          edram::Plane::kDepthStencil};
     if (cmd.clear_color) {
       const uint64_t clear = uint64_t(request.rb_color_clear) |
                              (uint64_t(request.rb_color_clear_lo) << 32);
@@ -4564,20 +4662,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
         target_log << ",\"seq\":" << PtcSeq();
       target_log << "}\n";
     }
-    if (hud03_radar_resolve) {
-      cmd.radar_source_width = cmd.color_target->width;
-      cmd.radar_source_height = cmd.color_target->height;
-      cmd.radar_dest_width = input.dest_width;
-      cmd.radar_dest_height = input.dest_height;
-      cmd.radar_source_format = request.color_edram_info.format;
-      cmd.radar_dest_format =
-          cmd.resolve ? uint32_t(cmd.resolve->format)
-                      : uint32_t(DXGI_FORMAT_UNKNOWN);
-      cmd.radar_source_msaa = request.color_edram_info.msaa_samples;
-      cmd.radar_extent_start = request.copy_dest_extent_start;
-      cmd.radar_extent_length = request.copy_dest_extent_length;
+    if (hud03_probe && frame < 3600 && cmd.resolve && cmd.color_target &&
+        input.dest_width == 352 && input.dest_height == 352) {
       std::ostringstream fields;
-      fields << ",\"color_base\":" << request.color_original_base
+      fields << ",\"command\":" << commands.size()
+             << ",\"color_base\":" << request.color_original_base
              << ",\"color_pitch\":" << input.pitch
              << ",\"color_format\":" << request.color_edram_info.format
              << ",\"color_msaa\":"
@@ -4594,7 +4683,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
              << ",\"clear_depth\":" << (cmd.clear_depth ? 1 : 0)
              << ",\"resolve_created\":" << (created_resolve ? 1 : 0)
              << ",\"reused_previous\":" << (cmd.previous ? 1 : 0)
-             << ",\"resolve_version\":" << cmd.radar_resolve_version;
+             << ",\"resolve_version\":" << cmd.resolve->resolve_generation;
       g_hud03_probe_log.RecordEvent(frame, guest_draws, "radar_resolve",
                                     fields.str());
     }
@@ -4810,23 +4899,30 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 source_state);
       }
       image.State() = D3D12_RESOURCE_STATE_GENERIC_READ;
+      // The guest clears shadow depth between casters partly through a 4x
+      // alias view, which lands in a different host target. Start the next
+      // caster from a cleared (reversed-Z far) surface.
+      if (cmd.depth_source && cmd.depth_source->pitch <= 320)
+        cmd.depth_source->initialized_frame = 0;
     }
-    if (cmd.clear_color) {
-      D3D12_RECT rect{LONG(cmd.sx), LONG(cmd.sy),
-                      LONG(std::min(cmd.color_target->width,
-                                    cmd.sx + std::max(cmd.width, 1u))),
-                      LONG(std::min(cmd.color_target->height,
-                                    cmd.sy + std::max(cmd.height, 1u)))};
+    if (const auto clipped = cmd.clear_color
+                                 ? edram::ClipRect(cmd.clear_region,
+                                                   cmd.color_target->width,
+                                                   cmd.color_target->height)
+                                 : std::nullopt) {
+      const D3D12_RECT rect{LONG(clipped->left), LONG(clipped->top),
+                            LONG(clipped->right), LONG(clipped->bottom)};
       list->ClearRenderTargetView(
           cmd.color_target->rtv->GetCPUDescriptorHandleForHeapStart(),
           cmd.color, 1, &rect);
     }
-    if (cmd.clear_depth) {
-      D3D12_RECT rect{LONG(cmd.sx), LONG(cmd.sy),
-                      LONG(std::min(cmd.depth_target->width,
-                                    cmd.sx + std::max(cmd.width, 1u))),
-                      LONG(std::min(cmd.depth_target->height,
-                                    cmd.sy + std::max(cmd.height, 1u)))};
+    if (const auto clipped = cmd.clear_depth
+                                 ? edram::ClipRect(cmd.clear_region,
+                                                   cmd.depth_target->width,
+                                                   cmd.depth_target->height)
+                                 : std::nullopt) {
+      const D3D12_RECT rect{LONG(clipped->left), LONG(clipped->top),
+                            LONG(clipped->right), LONG(clipped->bottom)};
       list->ClearDepthStencilView(
           cmd.depth_target->dsv->GetCPUDescriptorHandleForHeapStart(),
           D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, cmd.depth,
@@ -4982,6 +5078,74 @@ void main(uint3 thread : SV_DispatchThreadID) {
         std::rethrow_exception(submit_error);
     }
   }
+  void PlanUniformDepthAliases(std::vector<Draw> &draws,
+                               const std::vector<Command> &commands,
+                               const std::vector<size_t> &candidates) {
+    constexpr size_t kWorkWindow = 128;
+    for (size_t i : candidates) {
+      if (i + 1 >= commands.size() || commands[i + 1].draw == SIZE_MAX)
+        continue;
+      auto &clear = draws[commands[i].draw];
+      const auto &first = draws[commands[i + 1].draw];
+      const auto &target = first.colors[0];
+      if (!target || first.color_write_mask != 1 ||
+          first.guest_msaa != xenos::MSAASamples::k1X ||
+          target->guest_format != uint32_t(xenos::ColorRenderTargetFormat::k_8_8_8_8) ||
+          target->format != DXGI_FORMAT_R8G8B8A8_UNORM)
+        continue;
+      const auto color = ColorSurface(*target, first.guest_msaa);
+      const auto mapped = edram::ProjectUniformClear(*clear.alias_clear_surface,
+                                    clear.alias_clear_coverage, color, target->height);
+      if (!mapped)
+        continue;
+      size_t copy_index = i + 1;
+      for (; copy_index < std::min(commands.size(), i + kWorkWindow); ++copy_index) {
+        if (commands[copy_index].draw == SIZE_MAX)
+          break;
+        const auto &producer = draws[commands[copy_index].draw];
+        if (producer.alias_clear_kind != NativeAliasClearKind::kNone ||
+            producer.depth_write_surface || producer.color_write_mask != 1 ||
+            producer.colors[0] != target || producer.guest_msaa != first.guest_msaa)
+          break;
+      }
+      if (copy_index >= std::min(commands.size(), i + kWorkWindow))
+        continue;
+      const auto &copy = commands[copy_index];
+      if (copy.draw != SIZE_MAX || copy.color_target != target || !copy.resolve ||
+          copy.clear_color || copy.clear_depth || !copy.copy_source_surface ||
+          *copy.copy_source_surface != color || copy.exposure != 1 ||
+          copy.resolve->format != target->format ||
+          mapped->left < copy.sx || mapped->top < copy.sy ||
+          mapped->right > copy.sx + copy.width || mapped->bottom > copy.sy + copy.height)
+        continue;
+      bool consumed = false;
+      for (size_t j = copy_index + 1;
+           j < std::min(commands.size(), copy_index + kWorkWindow); ++j) {
+        const auto &next = commands[j];
+        if (next.resolve && next.resolve->backing == copy.resolve->backing)
+          break;
+        if (next.draw == SIZE_MAX)
+          continue;
+        for (const auto &binding : draws[next.draw].textures) {
+          if (binding &&
+              edram::Consumes({copy.resolve.get(), copy.resolve->resolve_generation},
+                              copy_index, {binding.get(), binding->resolve_generation}, j)) {
+            consumed = true;
+            break;
+          }
+        }
+        if (consumed)
+          break;
+      }
+      if (!consumed)
+        continue;
+      clear.alias_clear_target = target;
+      clear.alias_clear_rects.push_back({LONG(mapped->left), LONG(mapped->top),
+                                        LONG(mapped->right), LONG(mapped->bottom)});
+      for (unsigned channel = 0; channel < 4; ++channel)
+        clear.alias_clear_color[channel] = float((clear.hud03_packed >> (channel * 8)) & 255) / 255.f;
+    }
+  }
   void RecordFrame() {
     const auto worker_start = Clock::now();
     const double worker_cpu = ThreadCpuMs();
@@ -4989,6 +5153,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     render_frame = frame;
     auto &draws = job.draws;
     auto &commands = job.commands;
+    uint32_t executed_alias_clears = 0;
+    PlanUniformDepthAliases(draws, commands, job.uniform_depth_candidates);
     const unsigned slot = swap->GetCurrentBackBufferIndex();
     auto &f = frames[slot];
     auto wait_start = Clock::now();
@@ -5049,7 +5215,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
       std::string rejection;
     };
     struct Hud03Plan {
-      std::vector<size_t> candidate_commands;
       std::vector<Hud03Operation> operations;
       size_t intermediate_command = SIZE_MAX;
       size_t final_command = SIZE_MAX;
@@ -5062,31 +5227,19 @@ void main(uint3 thread : SV_DispatchThreadID) {
       constexpr uint64_t kIntermediatePs = 8008442658996486750ull;
       constexpr uint64_t kFinalVs = 17016073493472753948ull;
       constexpr uint64_t kFinalPs = 8274906060710989791ull;
-      constexpr uint32_t kRadarTarget = 205541376;
-      std::vector<size_t> candidates;
-      for (size_t i = 0; i < commands.size(); ++i) {
-        const auto &command = commands[i];
-        if (command.draw == SIZE_MAX)
-          continue;
-        const auto &draw = draws[command.draw];
-        if (draw.alias_clear_kind == NativeAliasClearKind::kHud1440Pitch200)
-          candidates.push_back(i);
-      }
-      hud03_plan.candidate_commands = candidates;
+      const auto &candidates = job.hud03_candidates;
       if (candidates.empty())
         hud03_plan.rejection = "candidate_missing";
       if (!candidates.empty()) {
         const auto is_producer = [&](const Draw &draw) {
           return draw.vs_key == kProducerVs && draw.ps_key == kProducerPs &&
+                 (draw.color_write_mask & 1) &&
                  draw.guest_msaa == xenos::MSAASamples::k1X && draw.colors[0] &&
-                 draw.colors[0]->base == 1440 &&
                  draw.colors[0]->pitch == 400 &&
                  draw.colors[0]->guest_format == 0 &&
                  draw.colors[0]->width == 400 &&
                  draw.colors[0]->height == 400;
         };
-        std::unordered_set<size_t> used_producers;
-        std::unordered_set<size_t> used_resolves;
         for (size_t candidate_command : candidates) {
           Hud03Operation operation;
           operation.candidate_command = candidate_command;
@@ -5104,132 +5257,160 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 break;
               }
             }
-            if (command.radar_resolve) {
-              operation.rejection = "producer_not_before_candidate";
-              break;
-            }
           }
           if (operation.producer_command == SIZE_MAX &&
               operation.rejection.empty())
             operation.rejection = "producer_not_before_candidate";
-          for (size_t i = candidate_command + 1; i < commands.size(); ++i) {
-            const auto &command = commands[i];
-            if (command.radar_resolve) {
-              operation.resolve_command = i;
-              break;
-            }
-            if (command.draw == SIZE_MAX)
-              continue;
-            const auto &draw = draws[command.draw];
-            if (is_producer(draw) ||
-                draw.alias_clear_kind ==
-                    NativeAliasClearKind::kHud1440Pitch200) {
-              operation.rejection = "radar_resolve_not_after_candidate";
-              break;
-            }
-          }
-          if (operation.resolve_command == SIZE_MAX &&
-              operation.rejection.empty())
-            operation.rejection = "radar_resolve_not_after_candidate";
           if (operation.rejection.empty()) {
             const auto &producer_draw =
                 draws[commands[operation.producer_command].draw];
             operation.target = producer_draw.colors[0];
+            edram::UniqueCommand copy;
+            for (size_t i = operation.producer_command + 1;
+                 i < commands.size(); ++i) {
+              const auto &command = commands[i];
+              if (i > candidate_command && command.draw != SIZE_MAX) {
+                const auto &draw = draws[command.draw];
+                if (is_producer(draw) ||
+                    draw.alias_clear_kind == NativeAliasClearKind::kHud1440Pitch200)
+                  break;
+              }
+              if (command.color_target != operation.target ||
+                  !(command.copy_source_surface || command.clear_color))
+                continue;
+              if (i < candidate_command || !command.copy_source_surface) {
+                operation.rejection = "intervening_source_operation";
+                break;
+              }
+              copy.Consider(i);
+            }
+            if (operation.rejection.empty() && !copy)
+              operation.rejection = copy.ambiguous ? "ambiguous_alias_resolve"
+                                                    : "radar_resolve_not_after_candidate";
+            if (operation.rejection.empty())
+              operation.resolve_command = copy.index;
+          }
+          auto &candidate = draws[commands[candidate_command].draw];
+          std::optional<edram::Rect> mapped;
+          if (operation.rejection.empty()) {
             const auto &resolve = commands[operation.resolve_command];
             operation.resolve_resource = resolve.resolve;
-            operation.resolve_version = resolve.radar_resolve_version;
-            if (!operation.target)
-              operation.rejection = "producer_target_identity_mismatch";
-            else if (operation.target->guest_msaa_conflict)
-              operation.rejection = "target_guest_msaa_conflict";
-            else if (!operation.target->guest_msaa_known ||
-                     operation.target->guest_msaa != xenos::MSAASamples::k1X)
-              operation.rejection = "target_guest_msaa_mismatch";
-            else if (operation.target->format != DXGI_FORMAT_R8G8B8A8_UNORM)
+            operation.resolve_version = resolve.resolve->resolve_generation;
+            const auto &producer = draws[commands[operation.producer_command].draw];
+            const auto color = ColorSurface(*operation.target, producer.guest_msaa);
+            const edram::ColorView source{color, operation.target.get()};
+            const edram::Rect copy{resolve.sx, resolve.sy,
+                                  resolve.sx + resolve.width,
+                                  resolve.sy + resolve.height};
+            if (operation.target->format != DXGI_FORMAT_R8G8B8A8_UNORM)
               operation.rejection = "target_format_mismatch";
             else if (operation.target->width != 400 ||
                      operation.target->height != 400)
               operation.rejection = "target_dimensions_mismatch";
             else if (operation.target->image->GetDesc().SampleDesc.Count != 1)
               operation.rejection = "target_sample_count_mismatch";
-            else if (resolve.radar_source_width != 400 ||
-                     resolve.radar_source_height != 400 ||
-                     resolve.radar_dest_width != 352 ||
-                     resolve.radar_dest_height != 352 ||
-                     resolve.radar_source_format != 0 ||
-                     resolve.radar_dest_format !=
-                         uint32_t(DXGI_FORMAT_R8G8B8A8_UNORM) ||
-                     resolve.radar_source_msaa != xenos::MSAASamples::k1X ||
+            else if (*resolve.copy_source_surface != color ||
                      resolve.sx != 0 || resolve.sy != 0 || resolve.dx != 0 ||
                      resolve.dy != 0 || resolve.width != 352 ||
-                     resolve.height != 352 ||
-                     resolve.radar_extent_start != kRadarTarget ||
-                     resolve.radar_extent_length < 352u * 352u * 4u)
+                     resolve.height != 352 || resolve.exposure != 1)
               operation.rejection = "radar_resolve_layout_mismatch";
-            else if (resolve.color_target != operation.target)
-              operation.rejection = "radar_resolve_target_identity_mismatch";
             else if (!operation.resolve_resource ||
                      operation.resolve_version == 0 ||
-                     operation.resolve_resource->physical_begin != kRadarTarget ||
+                     operation.resolve_resource->physical_begin != resolve.copy_dest_base ||
+                     operation.resolve_resource->physical_end <
+                         uint64_t(resolve.copy_dest_base) + 352u * 352u * 4u ||
                      operation.resolve_resource->width != 352 ||
                      operation.resolve_resource->height != 352 ||
                      operation.resolve_resource->format !=
                          DXGI_FORMAT_R8G8B8A8_UNORM)
               operation.rejection = "radar_resolve_resource_invalid";
-            else if (!used_producers.insert(operation.producer_command).second)
-              operation.rejection = "producer_reused";
-            else if (!used_resolves.insert(operation.resolve_command).second)
-              operation.rejection = "radar_resolve_reused";
-          }
-          auto &candidate = draws[commands[candidate_command].draw];
-          if (operation.rejection.empty() && candidate.alias_clear_rects.empty())
-            operation.rejection = "mapped_rect_empty";
-          if (operation.rejection.empty()) {
-            for (const auto &rect : candidate.alias_clear_rects) {
-              if (rect.left < 0 || rect.top < 0 ||
-                  rect.right > LONG(operation.target->width) ||
-                  rect.bottom > LONG(operation.target->height) ||
-                  rect.right <= rect.left || rect.bottom <= rect.top) {
-                operation.rejection = "mapped_rect_outside_destination";
-                break;
+            else if (candidate.alias_clear_surface) {
+              const auto depth = *candidate.alias_clear_surface;
+              const auto written = edram::Cover(depth, candidate.alias_clear_coverage);
+              const auto read = edram::Cover(color, copy);
+              if (written && read && written->Overlaps(*read)) {
+                mapped = edram::ProjectUniformClear(depth, candidate.alias_clear_coverage,
+                                                    color, operation.target->height);
+                if (mapped && (mapped->left < copy.left || mapped->top < copy.top ||
+                               mapped->right > copy.right || mapped->bottom > copy.bottom))
+                  mapped.reset();
+              }
+              if (mapped) {
+                // Only this alias transition is implemented. Another layout
+                // writing these tiles in the same window would require an
+                // ownership transfer that this RTV path cannot reproduce.
+                const auto touches = [&](edram::Surface surface, edram::Rect rect) {
+                  rect.right = std::min(rect.right, surface.pitch);
+                  if (rect.left >= rect.right || rect.top >= rect.bottom)
+                    return false;
+                  if (const auto tiles = edram::Cover(surface, rect))
+                    return tiles->Overlaps(*read);
+                  return surface.base < read->Row(read->rows - 1).end;
+                };
+                for (size_t i = operation.producer_command + 1;
+                     i < operation.resolve_command; ++i) {
+                  if (i == candidate_command)
+                    continue;
+                  const auto &command = commands[i];
+                  bool conflict = false;
+                  if (command.draw != SIZE_MAX) {
+                    const auto &draw = draws[command.draw];
+                    conflict = draw.depth_write_surface &&
+                               touches(*draw.depth_write_surface, draw.guest_scissor);
+                    for (unsigned slot = 0; !conflict && slot < draw.color_count; ++slot)
+                      conflict = edram::ConflictingColorWrite(
+                          source, *read,
+                          {ColorSurface(*draw.colors[slot], draw.guest_msaa),
+                           draw.colors[slot].get()},
+                          draw.guest_scissor, (draw.color_write_mask & (1u << slot)) != 0);
+                  } else {
+                    if (command.depth_clear_surface)
+                      if (const auto rect = edram::ClipRect(command.clear_region,
+                                                            command.depth_target->width,
+                                                            command.depth_target->height))
+                        conflict = touches(*command.depth_clear_surface, *rect);
+                    if (!conflict && command.clear_color)
+                      if (const auto rect = edram::ClipRect(command.clear_region,
+                                                            command.color_target->width,
+                                                            command.color_target->height))
+                        conflict = touches(ColorSurface(*command.color_target,
+                                                        command.color_samples),
+                                           *rect);
+                  }
+                  if (conflict) {
+                    operation.rejection = "intervening_edram_write";
+                    break;
+                  }
+                }
               }
             }
+            if (operation.rejection.empty() && !mapped)
+              operation.rejection = "alias_tiles_not_representable";
           }
-          std::vector<std::pair<size_t, std::string>> ordered;
-          if (operation.producer_command != SIZE_MAX)
-            ordered.emplace_back(operation.producer_command, "producer");
-          ordered.emplace_back(candidate_command, "candidate");
-          if (operation.resolve_command != SIZE_MAX) {
-            const std::string role = operation.rejection ==
-                                             "radar_resolve_layout_mismatch"
-                                         ? "resolve_layout_mismatch"
-                                         : "resolve";
-            ordered.emplace_back(operation.resolve_command, role);
-          }
-          if (operation.target &&
-              operation.target->guest_msaa_conflict &&
-              operation.target->guest_msaa_conflict_identity_known &&
-              operation.target->guest_msaa_conflict_frame == frame) {
-            for (size_t i = 0; i < commands.size(); ++i) {
-              const auto &command = commands[i];
-              if (command.draw == SIZE_MAX)
-                continue;
-              const auto &draw = draws[command.draw];
-              if (draw.guest_packet ==
-                  operation.target->guest_msaa_conflict_packet)
-                ordered.emplace_back(i, "msaa_conflict");
+          if (hud03_probe) {
+            std::vector<std::pair<size_t, std::string>> ordered;
+            if (operation.producer_command != SIZE_MAX)
+              ordered.emplace_back(operation.producer_command, "producer");
+            ordered.emplace_back(candidate_command, "candidate");
+            if (operation.resolve_command != SIZE_MAX) {
+              const std::string role = operation.rejection == "radar_resolve_layout_mismatch"
+                                           ? "resolve_layout_mismatch"
+                                           : "resolve";
+              ordered.emplace_back(operation.resolve_command, role);
             }
+            std::sort(ordered.begin(), ordered.end());
+            std::ostringstream order;
+            for (size_t i = 0; i < ordered.size(); ++i) {
+              if (i)
+                order << ",";
+              order << ordered[i].second << ":" << ordered[i].first;
+            }
+            operation.order = order.str();
           }
-          std::sort(ordered.begin(), ordered.end());
-          std::ostringstream order;
-          for (size_t i = 0; i < ordered.size(); ++i) {
-            if (i)
-              order << ",";
-            order << ordered[i].second << ":" << ordered[i].first;
-          }
-          operation.order = order.str();
           if (operation.rejection.empty()) {
-            candidate.alias_clear_target = operation.target;
+            candidate.alias_clear_rects.push_back(
+                {LONG(mapped->left), LONG(mapped->top),
+                 LONG(mapped->right), LONG(mapped->bottom)});
             for (unsigned i = 0; i < 4; ++i)
               candidate.alias_clear_color[i] =
                   float((candidate.hud03_packed >> (i * 8)) & 255) / 255.0f;
@@ -5254,11 +5435,26 @@ void main(uint3 thread : SV_DispatchThreadID) {
           const bool final = draw.vs_key == kFinalVs && draw.ps_key == kFinalPs;
           if (!intermediate && !final)
             continue;
-          if (!draw.radar_resolve_resource)
-            continue;
-          consumers.push_back({i, intermediate, final,
-                               draw.radar_resolve_resource,
-                               draw.radar_resolve_version});
+          const CachedResource *binding = nullptr;
+          edram::UniqueCommand matched;
+          for (const auto &texture : draw.textures) {
+            if (!texture || !texture->resolve_generation)
+              continue;
+            for (const auto &operation : hud03_plan.operations) {
+              if (operation.resolve_resource.get() != texture.get() ||
+                  operation.resolve_version != texture->resolve_generation)
+                continue;
+              matched.Consider(operation.resolve_command);
+              binding = texture.get();
+            }
+          }
+          if (matched.ambiguous) {
+            hud03_plan.rejection = "ambiguous_consumer_binding";
+            break;
+          }
+          if (matched)
+            consumers.push_back({i, intermediate, final, binding,
+                                 binding->resolve_generation});
         }
         std::vector<size_t> intermediate_consumers;
         std::vector<size_t> final_consumers;
@@ -5268,12 +5464,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
           if (consumer.final)
             final_consumers.push_back(consumer.command);
         }
-        std::string consumer_rejection;
-        if (intermediate_consumers.empty()) {
+        std::string consumer_rejection = hud03_plan.rejection;
+        if (consumer_rejection.empty() && intermediate_consumers.empty())
           consumer_rejection = "intermediate_consumer_missing";
-        } else if (final_consumers.empty()) {
+        if (consumer_rejection.empty() && final_consumers.empty())
           consumer_rejection = "final_consumer_missing";
-        } else {
+        if (consumer_rejection.empty()) {
           hud03_plan.intermediate_command =
               *std::max_element(intermediate_consumers.begin(),
                                 intermediate_consumers.end());
@@ -5291,15 +5487,30 @@ void main(uint3 thread : SV_DispatchThreadID) {
             for (auto &operation : hud03_plan.operations) {
               if (!operation.rejection.empty())
                 continue;
-              if (operation.resolve_command >= consumer.command)
+              if (!edram::Consumes({operation.resolve_resource.get(),
+                                    operation.resolve_version},
+                                   operation.resolve_command,
+                                   {consumer.resource, consumer.version},
+                                   consumer.command))
                 continue;
-              if (operation.resolve_resource.get() != consumer.resource ||
-                  operation.resolve_version != consumer.version)
-                continue;
-              if (!match ||
-                  operation.resolve_command > match->resolve_command)
-                match = &operation;
+              // Distinct publications at the same guest address may share
+              // one backing. The draw must precede any intervening rewrite.
+              for (size_t i = operation.resolve_command + 1;
+                   i < consumer.command; ++i) {
+                if (commands[i].resolve &&
+                    commands[i].resolve->backing == consumer.resource->backing) {
+                  consumer_rejection = "resolve_backing_overwritten";
+                  break;
+                }
+              }
+              if (match) {
+                consumer_rejection = "ambiguous_resolve_publication";
+                break;
+              }
+              match = &operation;
             }
+            if (!consumer_rejection.empty())
+              break;
             if (!match) {
               consumer_rejection = consumer.intermediate
                                        ? "intermediate_resolve_version_mismatch"
@@ -5349,7 +5560,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
                     ",\"ps\":" + std::to_string(draw.ps_key) +
                     ",\"stage\":\"" +
                     (consumer.intermediate ? "intermediate" : "final") + "\"" +
-                    ",\"target\":205541376" +
+                    ",\"target\":" +
+                    std::to_string(consumer.resource->physical_begin) +
                     ",\"resolve_version\":" + std::to_string(consumer.version));
           }
         }
@@ -5391,11 +5603,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
           if (operation.target) {
             fields << ",\"target_base\":" << operation.target->base
                    << ",\"target_msaa\":"
-                   << uint32_t(operation.target->guest_msaa)
-                   << ",\"target_msaa_known\":"
-                   << (operation.target->guest_msaa_known ? 1 : 0)
-                   << ",\"target_msaa_conflict\":"
-                   << (operation.target->guest_msaa_conflict ? 1 : 0)
+                   << uint32_t(draws[commands[operation.producer_command].draw].guest_msaa)
                    << ",\"target_width\":" << operation.target->width
                    << ",\"target_height\":" << operation.target->height;
           }
@@ -5426,6 +5634,61 @@ void main(uint3 thread : SV_DispatchThreadID) {
     ironman_trace::Stream hud03_images;
     const auto snapshot_folder =
         output / ("manual-frame-" + std::to_string(frame));
+    if (job.snapshot || job.capture_bindings) {
+      const auto binding_path = job.snapshot
+          ? snapshot_folder / "om-bindings.jsonl"
+          : output / ("frame_" + std::to_string(frame) + "-bindings.jsonl");
+      std::ofstream bindings(binding_path);
+      if (job.capture_bindings) {
+        bindings << "{\"kind\":\"presentation\",\"source\":\""
+                 << (job.front ? "resolve" : job.main ? "main" : "none")
+                 << "\",\"generation\":" << (job.front ? job.front->resolve_generation : 0)
+                 << ",\"gamma_red\":[" << job.gamma[0][0] << ',' << job.gamma[64][0]
+                 << ',' << job.gamma[128][0] << ',' << job.gamma[192][0]
+                 << ',' << job.gamma[255][0] << "]}\n";
+      }
+      constexpr size_t kMaxSnapshotCommands = 4096;
+      for (size_t i = 0; i < std::min(commands.size(), kMaxSnapshotCommands); ++i) {
+        const auto &cmd = commands[i];
+        if (cmd.draw == SIZE_MAX) {
+          if (cmd.resolve || cmd.clear_color || cmd.clear_depth)
+            bindings << "{\"command\":" << i << ",\"kind\":\"copy_clear\""
+                     << ",\"base\":" << (cmd.color_target ? cmd.color_target->base : 0)
+                     << ",\"dest\":" << cmd.copy_dest_base
+                     << ",\"generation\":" << (cmd.resolve ? cmd.resolve->resolve_generation : 0)
+                     << ",\"rect\":[" << cmd.sx << ',' << cmd.sy << ',' << cmd.width
+                     << ',' << cmd.height << "],\"clear_color\":" << cmd.clear_color
+                     << ",\"clear_depth\":" << cmd.clear_depth << "}\n";
+          continue;
+        }
+        const auto &d = draws[cmd.draw];
+        bindings << "{\"command\":" << i << ",\"kind\":\"draw\",\"packet\":" << d.guest_packet
+                 << ",\"vs\":" << d.vs_key << ",\"ps\":" << d.ps_key
+                 << ",\"blend0\":" << d.dump_blend_value << ",\"rgba_mask\":" << d.dump_color_mask
+                 << ",\"written\":" << d.color_write_mask << ",\"color_control\":" << d.dump_color_control_value
+                 << ",\"base0\":" << d.colors[0]->base << ",\"pitch0\":" << d.colors[0]->pitch
+                 << ",\"format0\":" << d.colors[0]->guest_format
+                 << ",\"samples\":" << uint32_t(d.guest_msaa)
+                 << ",\"depth_base\":" << d.dump_depth_base
+                 << ",\"depth_control\":" << d.dump_depth_control_value
+                 << ",\"stencil_ref\":" << d.stencil_ref
+                 << ",\"scissor\":[" << d.scissor.left << ',' << d.scissor.top << ','
+                 << d.scissor.right << ',' << d.scissor.bottom << "],\"textures\":[";
+        for (size_t j = 0; j < std::min(d.textures.size(), size_t{16}); ++j) {
+          if (j) bindings << ',';
+          const auto &t = d.textures[j];
+          if (!t) { bindings << "null"; continue; }
+          bindings << "{\"address\":" << t->physical_begin << ",\"format\":" << t->guest_format
+                   << ",\"generation\":" << t->resolve_generation << ",\"width\":" << t->width
+                   << ",\"height\":" << t->height << ",\"swizzle\":" << d.swizzles[j];
+          if (job.capture_bindings)
+            bindings << ",\"native_resolve\":" << t->native_resolve
+                     << ",\"dxgi_format\":" << uint32_t(t->format);
+          bindings << '}';
+        }
+        bindings << "]}\n";
+      }
+    }
     if (job.snapshot) {
       snapshot_images.open(snapshot_folder / "gpu-inputs.csv");
       snapshot_images
@@ -5506,6 +5769,44 @@ void main(uint3 thread : SV_DispatchThreadID) {
                    << capture.footprint.Footprint.RowPitch << ',' << capture.bytes
                    << ',' << point << ",CAPTURED,\n";
       focused_readbacks.push_back(std::move(capture));
+    };
+    // Private one-frame UI probe: track the first shared text surface's
+    // copy pair and the depth writers immediately preceding its producers.
+    const bool ui_capture = job.snapshot && hud03_radar_readback &&
+        GetEnvironmentVariableA("IRONMAN_NATIVE_UI_READBACK", nullptr, 0) != 0;
+    std::array<size_t, 2> ui_copies{SIZE_MAX, SIZE_MAX};
+    std::array<size_t, 2> ui_depth{SIZE_MAX, SIZE_MAX};
+    ColorTarget *ui_target = nullptr;
+    if (ui_capture) {
+      size_t found = 0;
+      for (size_t i = 0; i < commands.size() && found < ui_copies.size(); ++i) {
+        const auto &copy = commands[i];
+        if (!copy.resolve || !copy.color_target ||
+            copy.width != ui_readback_width || copy.height != ui_readback_height ||
+            (ui_target && copy.color_target.get() != ui_target))
+          continue;
+        ui_target = copy.color_target.get();
+        ui_copies[found] = i;
+        for (size_t previous = i; previous-- > 0;) {
+          const auto &packet = commands[previous];
+          if (packet.draw == SIZE_MAX)
+            break;
+          const auto &draw = draws[packet.draw];
+          if (!draw.color_write_mask && draw.depth_write_surface &&
+              draw.depth_write_surface->base == ui_target->base) {
+            ui_depth[found] = previous;
+            break;
+          }
+        }
+        ++found;
+      }
+    }
+    const auto capture_ui_target = [&](size_t index, const char *phase) {
+      if (!ui_target || !ui_target->initialized_frame)
+        return;
+      capture_hud03(ui_target->image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+                    ui_target->state, "ui_" + std::string(phase) + "_" + std::to_string(index),
+                    commands[index].guest_packet, "ui", phase);
     };
     ComPtr<ID3D12QueryHeap> draw_queries, sample_queries;
     ComPtr<ID3D12Resource> draw_statistics;
@@ -5605,7 +5906,14 @@ void main(uint3 thread : SV_DispatchThreadID) {
       auto &command = commands[command_index];
       if (command.draw == SIZE_MAX) {
         const auto resolve_start = Clock::now();
+        const bool ui_copy = command_index == ui_copies[0] || command_index == ui_copies[1];
+        if (ui_copy)
+          capture_ui_target(command_index, "before_copy");
         ExecuteResolve(command, f, view_index);
+        if (ui_copy)
+          capture_hud03(command.resolve->gpu.Get(), D3D12_RESOURCE_STATE_GENERIC_READ,
+                        command.resolve->State(), "ui_resolved_" + std::to_string(command_index),
+                        command.guest_packet, "ui", "resolved");
         ++snapshot_resolve_serial;
         bound_constants.fill(0);
         bound_vertices = 0;
@@ -5624,6 +5932,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
         continue;
       }
       auto &d = draws[command.draw];
+      const bool ui_depth_draw = command_index == ui_depth[0] || command_index == ui_depth[1];
+      if (ui_depth_draw)
+        capture_ui_target(command_index, "before_depth_draw");
       if (hud03_radar_readback && job.snapshot) {
         const bool intermediate_consumer =
             d.vs_key == 16791397917053478853ull &&
@@ -5633,12 +5944,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
             d.ps_key == 8274906060710989791ull;
         const bool producer = d.vs_key == 15127336368909671628ull &&
                               d.ps_key == 17705105005705332572ull &&
-                              d.colors[0] && d.colors[0]->base == 1440 &&
+                              d.colors[0] &&
                               d.colors[0]->pitch == 400 &&
                               d.colors[0]->guest_format == 0 &&
                               d.colors[0]->width == 400 &&
                               d.colors[0]->height == 400 &&
-                              d.colors[0]->guest_msaa ==
+                              d.guest_msaa ==
                                   xenos::MSAASamples::k1X;
         if (producer && d.colors[0]->initialized_frame != 0 &&
             d.colors[0]->state == D3D12_RESOURCE_STATE_RENDER_TARGET) {
@@ -5662,11 +5973,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
               std::string("_") + hud03_run_label + "_" +
               std::to_string(frame) + "_" + std::to_string(d.guest_packet);
           for (const auto &texture : d.textures) {
-            if (!texture || !texture->native_resolve ||
-                texture->physical_begin != 205541376 ||
-                texture->width != 352 || texture->height != 352 ||
-                texture->format != DXGI_FORMAT_R8G8B8A8_UNORM ||
-                !texture->gpu || !texture->backing)
+            if (!texture || !texture->gpu || !texture->backing ||
+                !std::any_of(hud03_plan.operations.begin(),
+                             hud03_plan.operations.end(), [&](const auto &op) {
+                               return edram::Consumes(
+                                   {op.resolve_resource.get(), op.resolve_version},
+                                   op.resolve_command,
+                                   {texture.get(), texture->resolve_generation},
+                                   command_index);
+                             }))
               continue;
             capture_hud03(
                 texture->gpu.Get(), D3D12_RESOURCE_STATE_GENERIC_READ,
@@ -6017,6 +6332,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                  d.alias_clear_rects.empty()))
           rejection = "clear_target_unavailable";
         if (!rejection.empty()) {
+          if (replay_armed.load(std::memory_order_relaxed) && !hud03_operation->rejection.empty())
+            replay_rejects.fetch_add(1, std::memory_order_relaxed);
           if (hud03_probe) {
             g_hud03_probe_log.RecordEvent(
                 frame, d.guest_packet, "execution_rejected",
@@ -6037,7 +6354,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
               hud03_operation->target->rtv->GetCPUDescriptorHandleForHeapStart(),
               d.alias_clear_color, UINT(d.alias_clear_rects.size()),
               d.alias_clear_rects.data());
-          ++native_alias_clears;
+          ++executed_alias_clears;
           if (hud03_probe) {
             g_hud03_probe_log.RecordEvent(
                 frame, d.guest_packet, "executed",
@@ -6065,7 +6382,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
             d.alias_clear_target->rtv->GetCPUDescriptorHandleForHeapStart(),
             d.alias_clear_color, UINT(d.alias_clear_rects.size()),
             d.alias_clear_rects.data());
+        ++executed_alias_clears;
       }
+      if (ui_depth_draw)
+        capture_ui_target(command_index, "after_depth_draw");
       if (audit_frame) {
         list->EndQuery(draw_queries.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS,
                        UINT(command.draw));
@@ -6112,7 +6432,40 @@ void main(uint3 thread : SV_DispatchThreadID) {
             read_f("IRONMAN_TONE_EXPOSURE", 0.90f),
             1.0f};
       }();
-      std::memcpy(f.mapped + cb, tone_params.data(), sizeof(tone_params));
+      std::array<float, 4> tone_settings = tone_params;
+      char gamma_mode[16]{};
+      GetEnvironmentVariableA("IRONMAN_NATIVE_GAMMA_MODE", gamma_mode,
+                              sizeof(gamma_mode));
+      const bool force_gamma = _stricmp(gamma_mode, "on") == 0;
+      const bool bypass_gamma = _stricmp(gamma_mode, "off") == 0;
+      const bool tone_only = _stricmp(gamma_mode, "tone") == 0;
+      if (bypass_gamma)
+        tone_settings[3] = -1.0f;
+      else if (tone_only)
+        tone_settings[3] = 0.0f;
+      else
+        tone_settings[3] =
+            (force_gamma || presented->GetDesc().Format ==
+                                DXGI_FORMAT_R8G8B8A8_UNORM)
+                ? 1.0f
+                : 0.0f;
+      static std::set<std::pair<int, int>> presentation_modes_logged;
+      const int presentation_format = int(presented->GetDesc().Format);
+      const int gamma_branch = int(tone_settings[3]);
+      if (presentation_modes_logged.emplace(presentation_format, gamma_branch).second) {
+        std::ofstream presentation_log(output / "presentation.txt", std::ios::app);
+        const char *mode = bypass_gamma ? "off" : tone_only ? "tone"
+                                     : force_gamma ? "on" : "auto";
+        presentation_log << "mode=" << mode
+                         << " gamma_branch=" << gamma_branch
+                         << " source_format=" << presentation_format
+                         << " lut_r=" << job.gamma[0][0] << ','
+                         << job.gamma[64][0] << ',' << job.gamma[128][0] << ','
+                         << job.gamma[192][0] << ',' << job.gamma[255][0] << '\n';
+      }
+      std::memcpy(f.mapped + cb, tone_settings.data(), sizeof(tone_settings));
+      std::memcpy(f.mapped + cb + sizeof(tone_settings), job.gamma.data(),
+                  sizeof(job.gamma));
       auto target = f.color ? rtv->GetCPUDescriptorHandleForHeapStart()
                   : D3D12_CPU_DESCRIPTOR_HANDLE{};
       target.ptr += slot * rtv_step;
@@ -6147,13 +6500,17 @@ void main(uint3 thread : SV_DispatchThreadID) {
     uint64_t capture_bytes = 0;
     const bool screenshot = job.capture;
     if (screenshot && presented &&
-        presented->GetDesc().Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        (presented->GetDesc().Format == DXGI_FORMAT_R16G16B16A16_FLOAT ||
+         (job.capture_bindings &&
+          presented->GetDesc().Format == DXGI_FORMAT_R8G8B8A8_UNORM))) {
       ImageReadback capture;
       auto desc = presented->GetDesc();
       capture.width = uint32_t(desc.Width);
       capture.height = desc.Height;
       capture.format = desc.Format;
-      capture.name = "pre_tone_linear_" + std::to_string(frame);
+      capture.name = (capture.format == DXGI_FORMAT_R16G16B16A16_FLOAT
+                          ? "pre_tone_linear_" : "pre_present_unorm_") +
+                     std::to_string(frame);
       device->GetCopyableFootprints(&desc, 0, 1, 0, &capture.footprint, nullptr,
                                     nullptr, &capture.bytes);
       capture.data =
@@ -6234,9 +6591,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
     Check(list->Close(), "Close list");
     ID3D12CommandList *submission[] = {list.Get()};
     queue->ExecuteCommandLists(1, submission);
+    Check(queue->Signal(fence.Get(), next_fence), "Signal");
     f.fence = next_fence++;
     f.number = frame;
-    Check(queue->Signal(fence.Get(), f.fence), "Signal");
     double submit_ms =
         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     auto present_start = Clock::now();
@@ -6364,7 +6721,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
     manual_telemetry.GpuSample(last_gpu, last_gpu_frame);
     csv << job.csv_prefix << ',' << submit_ms << ',' << wait_ms << ','
         << present_ms << ',' << last_gpu << ',' << last_gpu_frame
-        << job.csv_suffix << '\n';
+        << job.csv_suffix << ',' << executed_alias_clears;
+    for (const auto metric : job.geometry_stats)
+      csv << ',' << metric;
+    csv << '\n';
     worker_profile << frame << ','
                    << std::chrono::duration<double, std::milli>(Clock::now() -
                                                                 worker_start)
@@ -6594,17 +6954,22 @@ void main(uint3 thread : SV_DispatchThreadID) {
                  (unsigned long long)job.draws.size());
   }
   void Present(uint32_t frontbuffer, const uint32_t *gamma) {
-    if (!initialized)
+    if (!initialized || renderer_failed.load(std::memory_order_acquire))
       return;
+    const bool replay_active = replay_armed.load(std::memory_order_relaxed);
+    const bool replay_requested = replay_active && replay_capture.exchange(false);
     DWORD foreground_pid = 0;
     if (snapshot_enabled)
       GetWindowThreadProcessId(GetForegroundWindow(), &foreground_pid);
     const bool snapshot_down = snapshot_enabled &&
                                foreground_pid == GetCurrentProcessId() &&
                                (GetAsyncKeyState(VK_F10) & 0x8000);
-    if (snapshot_down && !snapshot_key_down) {
+    const bool scheduled_snapshot =
+        snapshot_enabled && hud03_radar_readback &&
+        (replay_requested || (capture_once && frame == capture_once));
+    if ((snapshot_down && !snapshot_key_down) || scheduled_snapshot) {
       snapshot_log.close();
-      snapshot_frame = frame + 1;
+      snapshot_frame = scheduled_snapshot ? frame : frame + 1;
       snapshot_bytes = 0;
       snapshot_truncated = false;
       snapshot_chunks.clear();
@@ -6718,6 +7083,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
     job.commands.clear();
     job.draws.swap(draws);
     job.commands.swap(commands);
+    job.uniform_depth_candidates.clear();
+    job.uniform_depth_candidates.swap(uniform_depth_candidates);
+    job.hud03_candidates.clear();
+    job.hud03_candidates.swap(hud03_candidates);
     job.number = frame;
     for (unsigned i = 0; i < 256; ++i) {
       const uint32_t entry =
@@ -6727,7 +7096,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
                       float(entry & 1023) / 1023.0f, 1};
     }
     job.snapshot = frame == snapshot_frame;
-    job.capture = Capture() || job.snapshot;
+    if (replay_active)
+      replay_frame.store(frame, std::memory_order_relaxed);
+    job.capture_bindings = CaptureWindow();
+    job.capture = Capture() || job.snapshot || job.capture_bindings || replay_requested;
     job.audit = AuditFrame() || job.snapshot;
     if (job.snapshot) {
       snapshot_log << "{\"event\":\"end\",\"source_bytes\":" << snapshot_bytes
@@ -6764,10 +7136,13 @@ void main(uint3 thread : SV_DispatchThreadID) {
            << double(resolve_bytes) / (1024 * 1024) << ','
            << double(texture_bytes) / (1024 * 1024) << ','
            << resolved_images.size() << ',' << alias_invalidations << ','
-           << skipped[2] << ',' << native_alias_clears;
+           << skipped[2];
 
     job.csv_prefix = prefix.str();
     job.csv_suffix = suffix.str();
+    job.geometry_stats = {geometry_arena.LiveBytes(), geometry_arena.Cursor(),
+                          geometry_arena.AllocatedTotal(), geometry_arena.ReusedTotal(),
+                          geometry_arena.RetiredTotal()};
     if (async_submit) {
       submit_state.store(1, std::memory_order_release);
       submit_state.notify_one();
@@ -6820,24 +7195,14 @@ void main(uint3 thread : SV_DispatchThreadID) {
           else
             ++it;
         for (auto it = buffers.begin(); it != buffers.end();)
-          if (frame > it->second->last_frame + 4 &&
-              it->second.use_count() == 1) {
-            free_spans.emplace_back(it->second->offset, it->second->size);
+          if (ironman::CanRetireGeometry(frame, it->second->last_frame, 4,
+                                        it->second.use_count())) {
+            geometry_arena.Retire(it->second->offset, it->second->size);
             auto expired = it++;
             reclaimer.RetireNode(buffers.extract(expired));
           } else
             ++it;
-        std::sort(free_spans.begin(), free_spans.end());
-        size_t merged = 0;
-        for (const auto span : free_spans) {
-          if (merged &&
-              free_spans[merged - 1].first + free_spans[merged - 1].second ==
-                  span.first)
-            free_spans[merged - 1].second += span.second;
-          else
-            free_spans[merged++] = span;
-        }
-        free_spans.resize(merged);
+        geometry_arena.Reclaim();
       }
       if (gc_phase == 1) {
         retire(textures, 256ull * 1024 * 1024);
@@ -6936,7 +7301,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
     texture_decode_ms = texture_allocate_ms = 0;
     offscreen_draws = native_depth_resolves = native_color_conversions =
         alias_invalidations = 0;
-    native_alias_clears = 0;
     previous_gc_ms =
         std::chrono::duration<double, std::milli>(Clock::now() - gc_start)
             .count();
@@ -6948,7 +7312,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     try {
       DrainRecording();
     } catch (const std::exception &e) {
-      std::fprintf(stderr, "NATIVE_FATAL worker: %s\n", e.what());
+      Fail("worker", e.what(), job.number, 0);
     }
     if (submit_worker.joinable()) {
       submit_state.store(3, std::memory_order_release);
@@ -6978,6 +7342,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     worker_profile.close();
     job.draws.clear();
     job.commands.clear();
+    job.uniform_depth_candidates.clear();
+    job.hud03_candidates.clear();
     job.front.reset();
     job.main.reset();
     manual_telemetry.Close();
@@ -7021,6 +7387,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     texture_pool.clear();
     texture_versions.clear();
     commands.clear();
+    uniform_depth_candidates.clear();
+    hud03_candidates.clear();
     resolved_images.clear();
     resolve_pool.clear();
     native_images.clear();
@@ -7072,6 +7440,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
     event = nullptr;
   }
 } renderer;
+extern "C" void IronManReplayArm() { replay_armed.store(true); }
+extern "C" uint64_t IronManReplayFrame() { return replay_frame.load(); }
+extern "C" uint64_t IronManReplayRejects() { return replay_rejects.load(); }
+extern "C" bool IronManReplayFatal() { return renderer_failed.load(); }
+extern "C" void IronManReplayCapture() { replay_capture.store(true); }
+
 extern "C" IRONMAN_BACKEND_API void IronManTestInput(double seconds, uint32_t phase,
                                        uint64_t tick) {
   test_seconds.store(seconds, std::memory_order_relaxed);
@@ -7107,7 +7481,7 @@ extern "C" void IronManPresent(uint32_t address, uint32_t, uint32_t,
   try {
     renderer.Present(address, gamma);
   } catch (const std::exception &e) {
-    std::fprintf(stderr, "NATIVE_FATAL present: %s\n", e.what());
+    renderer.Fail("present", e.what(), renderer.frame, renderer.guest_draws);
   }
 }
 extern "C" bool IronManHudAliasProbeEnabled() {
@@ -7141,14 +7515,20 @@ extern "C" void IronManHud03ClearProbeRecord(
   g_hud03_probe_log.RecordClear(renderer.frame, renderer.guest_draws, *probe);
 }
 extern "C" void IronManDraw(const NativeIronManDraw *draw) {
+  if (renderer_failed.load(std::memory_order_acquire))
+    return;
   try {
     renderer.Add(*draw);
+  } catch (const GeometryArenaExhausted &e) {
+    renderer.Fail("draw", e.what(), renderer.frame, renderer.guest_draws);
   } catch (const std::exception &e) {
     std::fprintf(stderr, "NATIVE_FATAL draw: %s\n", e.what());
     ++renderer.skipped[1];
   }
 }
 extern "C" bool IronManResolve(const NativeIronManResolve *request) {
+  if (renderer_failed.load(std::memory_order_acquire))
+    return false;
   try {
     return renderer.Resolve(*request);
   } catch (const std::exception &e) {
@@ -7225,7 +7605,7 @@ extern "C" void IronManObserveDraw(const IronManDrawInfo *info, const uint32_t *
   ++renderer.guest_draws;
   renderer.indexed_draws += info->indexed;
   ++renderer.primitive_counts[info->primitive];
-  if (renderer.AuditFrame()) {
+  if (renderer.AuditFrame() || renderer.CaptureWindow()) {
     auto value = [&](xenos::Register index) { return r[uint32_t(index)]; };
     renderer.audit_log
         << "{\"event\":\"begin\",\"frame\":" << renderer.frame

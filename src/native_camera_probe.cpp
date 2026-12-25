@@ -1,9 +1,10 @@
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 NitroGear504
 #include "native_camera_probe.h"
+#include "runtime/gameplay_replay.h"
 
 #include "generated/default/IronMan_funcs.h"
 #include "native_camera_control.h"
+#include "runtime/flight_steering.h"
+#include "runtime/tick_clock.h"
 
 #include <rex/logging/log_category.h>
 #include <rex/ppc/call.h>
@@ -74,6 +75,10 @@ bool FlightLookProbeEnabled() {
   static const bool enabled = rex::platform::GetEnvironmentValue(
       "IRONMAN_FLIGHT_LOOK_PROBE").value_or("") == "1";
   return enabled;
+}
+
+ironman::FlightPitch FlightPitchOption() {
+  return ironman::host_flight_pitch.load(std::memory_order_relaxed);
 }
 
 bool MovementProbeEnabled() {
@@ -455,7 +460,9 @@ void OpenFiles(Probe& probe) {
              "request_epoch,request_age_us,input_x,input_y,input_z,invert_x,invert_z,"
              "native_x,native_z,final_x,final_z,adapted,target_damp_calls,manual_damp_calls,"
              "relative_before_x,relative_before_z,relative_after_x,relative_after_z,"
-             "look2240,look2241,look2242,look2243,look2244,look2245,look2246,look2247,look2248\n";
+             "look2240,look2241,look2242,look2243,look2244,look2245,look2246,look2247,look2248,"
+             "steer_z,steer_invert_z,body_forward_y_before,body_forward_y_after,"
+             "guest_tick,steer_override,steer_damper_z\n";
       probe.flight.flush();
     }
   }
@@ -1105,8 +1112,9 @@ uint32_t ResolveChestBeamBehavior(const uint8_t* base, const char* name, size_t 
     uint32_t hash = 0, slot = 0, text = 0, id = UINT32_MAX;
     std::array<uint32_t, 8> path{};
   };
-  static thread_local std::array<Entry, 2> entries;
-  auto& cache = entries[std::string_view(name) == "Beam Charging Done" ? 0 : 1];
+  static thread_local std::array<Entry, 3> entries;
+  auto& cache = entries[std::string_view(name) == "Beam Charging Done" ? 0
+      : std::string_view(name) == "Chest Beam Ground" ? 2 : 1];
   using namespace ironman::camera_probe;
   const uint32_t actor = PlayerActor(), manager = g_player_manager.load(std::memory_order_acquire);
   const uint64_t revision = PlayerIdentityRevision();
@@ -1298,10 +1306,18 @@ class FlightObservationScope {
     for (unsigned i = 0; i < 3; ++i) input[i] = LoadGuestFloat(base, actor + 48 + i * 4);
     invert_x = LoadGuestU32(base, character + 48);
     invert_z = LoadGuestU32(base, character + 52);
+    if (FlightLookProbeEnabled() || FlightPitchOption() != ironman::FlightPitch::Guest) {
+      // The guest's flight steering is independent of relative look (input
+      // +56 and character +52). Sample it without changing either path.
+      steer_z = LoadGuestFloat(base, actor + 40);
+      steer_invert_z = LoadGuestU32(base, character + 56);
+      body_forward_y = LoadGuestFloat(base, actor + 196);
+    }
     relative_x = LoadGuestFloat(base, actor + 80);
     relative_z = LoadGuestFloat(base, actor + 88);
     generation = ironman::camera_control::GetNativeYawIntent().generation;
     time_us = ironman::camera_probe::NowMicroseconds();
+    tick = ironman_tick::sequence.load(std::memory_order_relaxed) / 2;
     active = true;
     g_flight_observation = this;
   }
@@ -1326,7 +1342,9 @@ class FlightObservationScope {
         << ',' << LoadGuestFloat(base, actor + 88);
     for (unsigned i = 0; i < 9; ++i)
       probe.flight << ',' << LoadGuestFloat(base, actor + 224 + (i / 3) * 16 + (i % 3) * 4);
-    probe.flight << '\n';
+    probe.flight << ',' << steer_z << ',' << steer_invert_z << ','
+                 << body_forward_y << ',' << LoadGuestFloat(base, actor + 196)
+                 << ',' << tick << ',' << steer_override << ',' << steer_damper_z << '\n';
     if (++probe.flight_rows % 128 == 0) probe.flight.flush();
   }
   bool Boundary(const PPCContext& c) const {
@@ -1377,6 +1395,11 @@ class FlightObservationScope {
   uint64_t generation = 0, time_us = 0;
   double dt = 0, scale = 0;
   float input[3] = {}, relative_x = 0, relative_z = 0, final_x = 0, final_z = 0;
+  float steer_z = 0, body_forward_y = 0;
+  float steer_damper_z = 0;
+  uint64_t tick = 0;
+  bool steer_override = false;
+  uint32_t steer_invert_z = 0;
   bool active = false, seen = false, callee_preserved = false, abi_valid = false;
   bool request_seen = false, adapted = false;
   unsigned target_calls = 0, manual_calls = 0;
@@ -1816,6 +1839,13 @@ class PitchObservationScope {
 
 namespace ironman::camera_probe {
 
+// A charge in progress runs one of two behaviors, in the air or on the ground.
+bool ChargingBeamBehavior(const uint8_t* base, uint32_t behavior) {
+  constexpr char hover[] = "Chest Beam Hover", ground[] = "Chest Beam Ground";
+  return behavior == ResolveChestBeamBehavior(base, hover, sizeof(hover)) ||
+      behavior == ResolveChestBeamBehavior(base, ground, sizeof(ground));
+}
+
 bool ChestBeamChargeSource(const uint8_t* base, uint32_t actor) {
   BeamTimer timing(BeamCost::Source);
   const uint32_t manager = g_player_manager.load(std::memory_order_acquire);
@@ -1834,11 +1864,10 @@ bool ChestBeamChargeSource(const uint8_t* base, uint32_t actor) {
     tick = chest_beam_tick;
   }
   const uint64_t now = NowMicroseconds();
-  constexpr char hover[] = "Chest Beam Hover";
   return tick.actor == actor && tick.manager == manager &&
       tick.entity == LoadGuestU32(base, manager + 28) && tick.revision == PlayerIdentityRevision() &&
       tick.time_us && now >= tick.time_us && now - tick.time_us <= 100000 &&
-      behavior == ResolveChestBeamBehavior(base, hover, sizeof(hover));
+      ChargingBeamBehavior(base, behavior);
 }
 bool Enabled() {
   static std::once_flag flag;
@@ -2521,6 +2550,24 @@ void RecordActorState(const uint8_t* base, uint32_t actor) {
   // the world, so the first actor row is the readiness of the game.
   g_character_ready.store(true, std::memory_order_release);
   g_actor_updates.fetch_add(1, std::memory_order_relaxed);
+  // Sample on the actor update thread; the recording/marker thread never
+  // dereferences guest pointers. Invalid transforms age out of the checkpoint.
+  if (identity_matches && replay::Active()) {
+    uint32_t getter = 0;
+    const uint32_t position = MovementEntityField(base, player_entity, 72, getter);
+    if (position) {
+      const float x = -LoadGuestFloat(base, kCameraMatrixAddress + 32);
+      const float y = -LoadGuestFloat(base, kCameraMatrixAddress + 36);
+      const float z = -LoadGuestFloat(base, kCameraMatrixAddress + 40);
+      const float length = x * x + y * y + z * z;
+      if (length > 0.5f && length < 1.5f && x * x + z * z > 0.01f)
+        replay::ObserveActor({LoadGuestFloat(base, position),
+                              LoadGuestFloat(base, position + 4),
+                              LoadGuestFloat(base, position + 8)},
+                             LoadGuestU32(base, actor + 16), std::atan2(x, z),
+                             PlayerIdentityRevision());
+    }
+  }
   // Identity is runtime state; the field/vtable dump is diagnostic only.
   if (!Enabled()) return;
   ActorEvent event;
@@ -2713,7 +2760,8 @@ REX_HOOK_RAW(sub_825B7050) {
 extern "C" REX_FUNC(__imp__sub_822C0370);
 REX_HOOK_RAW(sub_822C0370) {
   std::optional<FlightObservationScope> flight;
-  if (FlightLookProbeEnabled() || ironman::camera_control::FlightLookEnabled())
+  if (FlightLookProbeEnabled() || ironman::camera_control::FlightLookEnabled() ||
+      FlightPitchOption() != ironman::FlightPitch::Guest)
     flight.emplace(ctx, base);
   if (ironman::camera_probe::CameraContextProbeEnabled() &&
       ironman::camera_probe::PlayerIdentityReady() &&
@@ -2725,6 +2773,28 @@ REX_HOOK_RAW(sub_822C0370) {
 
 extern "C" REX_FUNC(__imp__sub_8229D3F0);
 REX_HOOK_RAW(sub_8229D3F0) {
+  if (auto* o = g_flight_observation;
+      o && uint32_t(ctx.lr) == 0x822C04EC && ctx.r4.u32 == o->actor + 64 &&
+      ctx.r1.u32 == o->sp - 400 && ctx.r5.u32 == ctx.r1.u32 + 80) {
+    const uint32_t field = ctx.r5.u32 + 8;
+    const float original = LoadGuestFloat(base, field);
+    o->steer_damper_z = original;
+    if (auto steer = ironman::FlightSteeringOverride(
+            FlightPitchOption(), float(double(o->steer_z) * o->scale),
+            o->steer_invert_z != 0, original)) {
+      // Only the caller-owned scratch vector is changed, not an actor,
+      // character preference, input device, or relative-look vector.
+      auto* slot = const_cast<uint8_t*>(base) + field;
+      const uint32_t encoded = std::byteswap(std::bit_cast<uint32_t>(*steer));
+      const uint32_t saved = std::byteswap(std::bit_cast<uint32_t>(original));
+      std::memcpy(slot, &encoded, sizeof(encoded));
+      o->steer_damper_z = *steer;
+      o->steer_override = true;
+      __imp__sub_8229D3F0(ctx, base);
+      std::memcpy(slot, &saved, sizeof(saved));
+      return;
+    }
+  }
   if (auto* o = g_flight_observation; o && ctx.r4.u32 == o->actor + 80) {
     if (uint32_t(ctx.lr) == 0x822C09BC) ++o->target_calls;
     if (uint32_t(ctx.lr) == 0x822C0A0C) ++o->manual_calls;
@@ -3200,13 +3270,12 @@ REX_HOOK_RAW(sub_822A9758) {
   if (ChestBeamProbeEnabled())
     RecordChestBeam(base, "charge_variable_return", actor, manager, caller, charge, entry,
                     behavior, value, revision, result);
-  constexpr char hover[] = "Chest Beam Hover";
   if (!ironman::camera_control::ChestBeamSyncEnabled() || result == UINT32_MAX ||
       !std::isfinite(value) || value <= 0.0 || value >= 1.0 || !entity ||
       entity != LoadGuestU32(base, manager + 28) || LoadGuestU32(base, actor + 16) != 4 ||
       LoadGuestU32(base, actor + 20) != 2 || LoadGuestU32(base, actor + 460) != UINT32_MAX ||
       behavior == UINT32_MAX || behavior != LoadGuestU32(base, manager + 4516) ||
-      behavior != ResolveChestBeamBehavior(base, hover, sizeof(hover))) return;
+      !ironman::camera_probe::ChargingBeamBehavior(base, behavior)) return;
   std::lock_guard lock(chest_beam_tick_mutex);
   chest_beam_tick = {actor, manager, entity, revision, NowMicroseconds()};
 }

@@ -1,0 +1,3 @@
+[submodule "external/rexglue"]
+	path = external/rexglue
+	url = https://github.com/NitroGear504-1/rexglue-sdk.git

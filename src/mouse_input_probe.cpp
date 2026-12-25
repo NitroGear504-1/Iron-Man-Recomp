@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 NitroGear504
 #include "mouse_input_probe.h"
 
 #include "native_camera_control.h"

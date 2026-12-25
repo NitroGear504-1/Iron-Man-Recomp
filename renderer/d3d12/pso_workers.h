@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 NitroGear504
 #pragma once
 #include <future>
 // Compile first-use pipelines while the PM4 thread prepares the rest of the

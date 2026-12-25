@@ -1,5 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 NitroGear504
 param(
     [Parameter(Mandatory)][string]$OriginalTimeline,
     [Parameter(Mandatory)][string]$OptimizedTimeline,

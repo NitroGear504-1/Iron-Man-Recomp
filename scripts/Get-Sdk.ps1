@@ -2,24 +2,58 @@
 # Copyright (C) 2026 NitroGear504
 #Requires -Version 7.4
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Destination)
+param([string]$Destination)
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Local-Environment.ps1" -IgnoreLocalSettings
+
+if (!$Destination) { $Destination = 'external/rexglue' }
+$Destination = [IO.Path]::GetFullPath($Destination, $workspace)
+
 $repository = 'https://github.com/NitroGear504-1/rexglue-sdk.git'
-# Fetch the exact commit, never a floating branch head. This checkout is a new
-# unpublished SDK slot; interrupted retrieval is not used on the next run.
-git -c core.longpaths=true init --quiet $Destination
-if ($LASTEXITCODE) { throw 'Could not initialize the managed SDK checkout.' }
-git -c core.longpaths=true -C $Destination remote add origin $repository
-if ($LASTEXITCODE) { throw 'Could not configure the SDK source remote.' }
+$upstream = 'https://github.com/rexglue/rexglue-sdk.git'
+$versionTag = 'v0.13.0'
+$versionTagSha = 'c6a2915b67f2d62103a896cb5f8ff17c50dd185e'
+
+# Initialize or reuse an existing Git submodule checkout.
+if (!(git -c core.longpaths=true -C $Destination rev-parse --is-inside-work-tree 2>$null)) {
+    git -c core.longpaths=true init --quiet $Destination
+    if ($LASTEXITCODE) { throw 'Could not initialize the managed SDK checkout.' }
+}
+
+# Configure the SDK source remote idempotently.
+$remotes = @(git -c core.longpaths=true -C $Destination remote)
+if ($remotes -notcontains 'origin') {
+    git -c core.longpaths=true -C $Destination remote add origin $repository
+    if ($LASTEXITCODE) { throw 'Could not configure the SDK source remote.' }
+} else {
+    $currentUrl = @(git -c core.longpaths=true -C $Destination remote get-url origin)
+    if ($currentUrl -ne $repository) {
+        git -c core.longpaths=true -C $Destination remote set-url origin $repository
+        if ($LASTEXITCODE) { throw 'Could not update the SDK source remote.' }
+    }
+}
+
+# Fetch the exact commit, never a floating branch head.
 git -c core.longpaths=true -C $Destination fetch --no-tags origin $guestSdkPin
 if ($LASTEXITCODE) { throw "Could not fetch SDK $guestSdkPin. Check network access to GitHub or supply a verified prebuilt checkout with -SdkSource." }
+
 git -c core.longpaths=true -C $Destination checkout --quiet --detach $guestSdkPin
 if ($LASTEXITCODE) { throw 'Could not select the exact SDK revision.' }
-git -c core.longpaths=true -C $Destination fetch --no-tags https://github.com/rexglue/rexglue-sdk.git refs/tags/v0.13.0:refs/tags/v0.13.0
-if ($LASTEXITCODE) { throw 'Could not fetch the SDK version tag from upstream. Check network access to GitHub and retry.' }
+
+# Ensure the upstream v0.13.0 tag is present locally (idempotent: skip when
+# already recorded at the expected SHA, try the fork first, then upstream).
+$tagSha = git -c core.longpaths=true -C $Destination rev-parse refs/tags/$versionTag 2>$null
+if ($LASTEXITCODE -or $tagSha -cne $versionTagSha) {
+    git -c core.longpaths=true -C $Destination fetch --no-tags origin refs/tags/$versionTag:refs/tags/$versionTag 2>$null
+    if ($LASTEXITCODE) {
+        git -c core.longpaths=true -C $Destination fetch --no-tags $upstream refs/tags/$versionTag:refs/tags/$versionTag
+        if ($LASTEXITCODE) { throw 'Could not fetch the SDK version tag from the SDK fork or upstream. Check network access to GitHub and retry.' }
+    }
+}
+
 git -c core.longpaths=true -C $Destination submodule update --init --recursive
 if ($LASTEXITCODE) { throw 'Could not obtain the pinned SDK dependencies. Check GitHub access and retry.' }
+
 Assert-PinnedSdk $Destination
 "Verified SDK source $guestSdkPin."

@@ -1,5 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 NitroGear504
 # Shared paths for the PowerShell entry points. Dot-source from scripts/.
 param([switch]$IgnoreLocalSettings)
 $workspace = Split-Path -Parent $PSScriptRoot

@@ -1,5 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 NitroGear504
 # Dot-source to configure the current PowerShell process for ReXGlue.
 param([switch]$NativeOnly)
 $ErrorActionPreference = 'Stop'

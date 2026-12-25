@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 NitroGear504
 #include "simulation_trace.h"
 #include <rex/ppc/hook.h>
 #include <unordered_map>

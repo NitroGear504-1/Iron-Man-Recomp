@@ -1,5 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 NitroGear504
 #Requires -Version 7.4
 param([string]$SchemaPath)
 $ErrorActionPreference = 'Stop'

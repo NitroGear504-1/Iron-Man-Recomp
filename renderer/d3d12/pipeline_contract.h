@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 NitroGear504
 #pragma once
 // Bump when native PSO construction, root bindings, or generated native GS/PS
 // semantics change. CMake also fingerprints guest shader translation and draw

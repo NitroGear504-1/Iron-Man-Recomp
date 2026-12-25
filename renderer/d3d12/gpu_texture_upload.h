@@ -1,7 +1,3 @@
-// The tiled_offset helper below is an HLSL adaptation of the ReXGlue/Xenia
-// SDK helper GetTiledOffset2D (src/xenos/texture_layout.cpp), BSD-3-Clause.
-// See THIRD-PARTY-NOTICES.md for the applicable upstream notice,
-// the credited components and the modification description.
 #pragma once
 // GPU texture untile and format conversion.
 // Addressing matches rex::xenos::GetTiledOffset2D (BSD-3-Clause SDK source);

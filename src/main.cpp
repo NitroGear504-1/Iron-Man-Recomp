@@ -1,7 +1,3 @@
-// Portions of this file are derived from the ReXGlue SDK
-// (https://github.com/NitroGear504-1/rexglue-sdk), BSD-3-Clause.
-// See THIRD-PARTY-NOTICES.md for the applicable upstream notice,
-// the credited components and the modification description.
 // IronMan - ReXGlue Recompiled Project
 
 #include <rex/app/title_app.h>
@@ -30,6 +26,8 @@
 #include "native_camera_probe.h"
 #include "native_camera_control.h"
 #include "native_mouse_camera.h"
+#include "runtime/gameplay_replay.h"
+#include "runtime/flight_steering.h"
 
 namespace {
 
@@ -39,6 +37,14 @@ bool EnvironmentFlag(const char* name) {
   return rex::platform::GetEnvironmentValue(name).value_or("0") == "1";
 }
 
+class FlightSettings final : public rex::SettingOwner {
+ public:
+  FlightSettings() : SettingOwner("ironman") {}
+  REX_SETTING(bool, flight_down_ascends, false,
+              "Opt into down-to-ascend forward-flight steering without changing guest saves",
+              rex::kRequiresRestart);
+};
+
 }
 
 class IronmanApp : public rex::app::TitleApp {
@@ -46,7 +52,14 @@ class IronmanApp : public rex::app::TitleApp {
   IronmanApp() : TitleApp("IronMan", kPPCImageConfig) {}
 
  protected:
+  rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
+    if (auto configured = TitleApp::OnConfigure(settings); !configured)
+      return configured;
+    return settings.Register(flight_settings_);
+  }
+
   void OnRun() override {
+    auto gameplay_replay = ironman::replay::Start();
     // Exercise the real graceful shutdown path in unattended diagnostics. Zero
     // (the default) leaves ordinary play unlimited; this never kills a process.
     const auto duration = rex::platform::GetEnvironmentValue("IRONMAN_TEST_SECONDS").value_or("");
@@ -531,11 +544,17 @@ class IronmanApp : public rex::app::TitleApp {
           std::this_thread::sleep_for(std::chrono::milliseconds(50));
         if (!stop.stop_requested()) {
           std::fprintf(stderr, "IronMan: diagnostic timer requesting graceful shutdown.\n");
+          ironman::replay::Timeout();
           rex::app::RequestShutdown(0);
         }
       });
     }
     TitleApp::OnRun();
+    if (gameplay_replay.joinable()) {
+      gameplay_replay.request_stop();
+      gameplay_replay.join();
+      ironman::replay::Finish();
+    }
     frame_monitor.request_stop();
     shutdown_timer.request_stop();
     keyboard_mouse.request_stop();
@@ -544,6 +563,12 @@ class IronmanApp : public rex::app::TitleApp {
   }
 
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    const auto pitch = ironman::ResolveFlightPitch(
+        rex::platform::GetEnvironmentValue("IRONMAN_PC_FLIGHT_PITCH").value_or(""),
+        flight_settings_.flight_down_ascends.Get());
+    ironman::host_flight_pitch.store(pitch, std::memory_order_relaxed);
+    REXLOG_INFO("IronMan: host flight pitch {}", pitch == ironman::FlightPitch::DownAscends
+                    ? "DownAscends" : "Guest");
     if (const auto dump = rex::platform::GetEnvironmentValue("IRONMAN_RDATA_DUMP"); dump && !dump->empty()) {
       // Optional local RE aid: read-only decoded image data, never the source XEX.
       std::ofstream output(*dump, std::ios::binary);
@@ -554,6 +579,8 @@ class IronmanApp : public rex::app::TitleApp {
     std::fflush(stderr);
     return TitleApp::OnTitleLaunch(title);
   }
+
+  FlightSettings flight_settings_;
 
   // This diagnostic host reports failures to the captured log rather than a
   // modal dialog that would block the controlled first-boot timeout.

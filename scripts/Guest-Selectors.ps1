@@ -1,5 +1,3 @@
-# SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 NitroGear504
 # Narrow reader for the pinned SDK's DEFINE_REX_FUNC output. A disassembly
 # comment starts an instruction even when codegen fuses its C++ with a
 # neighbor (BuilderContext::ConsumeNext still emits the second comment).

@@ -1,9 +1,10 @@
-# Third-party terms for the alpha.2 preparation package
+# Third-party terms and proposed license scope
 
-See [the project notices](../THIRD-PARTY-NOTICES.md) and
-[LICENSE](../LICENSE) for the applicable source terms. These do not
-license the original game, generated guest code or third-party tools.
-The package ships no prebuilt SDK or guest-linked executable.
+This candidate does not select a license for original project contributions.
+GPL-3.0-only is a proposal for code the project owner can license, subject
+to explicit approval, file-level provenance and compatibility review.
+It would not override existing terms or grant rights to original game
+executables, assets or generated game code.
 
 - ReXGlue SDK runtime: BSD-3-Clause at the exact
   [current pin 64cf64ec](https://github.com/NitroGear504-1/rexglue-sdk/tree/64cf64ec7db94f1c0aa8b42944bd7565a4756c26),

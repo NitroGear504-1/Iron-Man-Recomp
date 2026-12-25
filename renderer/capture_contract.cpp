@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 NitroGear504
 #include <ironman_renderer/capture_contract.h>
 namespace ironman::renderer {
 std::string_view BackendName() {

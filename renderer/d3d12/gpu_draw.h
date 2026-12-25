@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 NitroGear504
 #pragma once
 #include <rex/guest.h>
 #include <rex/xenos/register.h>
@@ -17,7 +15,10 @@ enum class NativeAliasClearKind : uint8_t {
   kNone,
   kBase720,
   kHud1440,
-  kHud1440Pitch200
+  kHud1440Pitch200,
+  kUniformDepth,
+  kUi1440,
+  kUi1440Strip
 };
 enum class NativeAliasClearReject : uint8_t {
   kNone,
@@ -35,8 +36,12 @@ enum class NativeAliasClearReject : uint8_t {
 struct NativeStream {
   uint32_t fetch, address, size;
   const uint8_t *data;
+  // Leading bytes this draw reads; dynamic buffers are bound much longer.
+  uint32_t used = 0;
 };
 struct NativeTexture {
+  uint64_t fetch_key = 0;
+  uint8_t swizzled_signs = 0;
   rex::gpu::DXBCShader::TextureBinding binding;
   rex::xenos::TextureFetch fetch;
   rex::xenos::TextureInfo info;

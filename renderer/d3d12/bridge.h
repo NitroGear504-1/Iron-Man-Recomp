@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 NitroGear504
 #pragma once
 #include <chrono>
 #include <cstddef>
@@ -33,6 +31,11 @@ IRONMAN_BACKEND_API void IronManGuestTiming(uint32_t address, double millisecond
 IRONMAN_BACKEND_API void IronManCpuMetric(uint32_t stage, double milliseconds);
 IRONMAN_BACKEND_API bool IronManMetadataEnabled();
 IRONMAN_BACKEND_API void IronManTestInput(double seconds, uint32_t phase, uint64_t tick);
+IRONMAN_BACKEND_API void IronManReplayArm();
+IRONMAN_BACKEND_API uint64_t IronManReplayFrame();
+IRONMAN_BACKEND_API uint64_t IronManReplayRejects();
+IRONMAN_BACKEND_API bool IronManReplayFatal();
+IRONMAN_BACKEND_API void IronManReplayCapture();
 IRONMAN_BACKEND_API bool IronManManualTelemetryActive();
 IRONMAN_BACKEND_API void IronManManualCall(uint32_t site, uint32_t target, uint32_t object,
                              uint32_t depth, double milliseconds);
