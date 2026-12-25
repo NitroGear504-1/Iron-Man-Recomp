@@ -1112,8 +1112,9 @@ uint32_t ResolveChestBeamBehavior(const uint8_t* base, const char* name, size_t 
     uint32_t hash = 0, slot = 0, text = 0, id = UINT32_MAX;
     std::array<uint32_t, 8> path{};
   };
-  static thread_local std::array<Entry, 2> entries;
-  auto& cache = entries[std::string_view(name) == "Beam Charging Done" ? 0 : 1];
+  static thread_local std::array<Entry, 3> entries;
+  auto& cache = entries[std::string_view(name) == "Beam Charging Done" ? 0
+      : std::string_view(name) == "Chest Beam Ground" ? 2 : 1];
   using namespace ironman::camera_probe;
   const uint32_t actor = PlayerActor(), manager = g_player_manager.load(std::memory_order_acquire);
   const uint64_t revision = PlayerIdentityRevision();
@@ -1838,6 +1839,13 @@ class PitchObservationScope {
 
 namespace ironman::camera_probe {
 
+// A charge in progress runs one of two behaviors, in the air or on the ground.
+bool ChargingBeamBehavior(const uint8_t* base, uint32_t behavior) {
+  constexpr char hover[] = "Chest Beam Hover", ground[] = "Chest Beam Ground";
+  return behavior == ResolveChestBeamBehavior(base, hover, sizeof(hover)) ||
+      behavior == ResolveChestBeamBehavior(base, ground, sizeof(ground));
+}
+
 bool ChestBeamChargeSource(const uint8_t* base, uint32_t actor) {
   BeamTimer timing(BeamCost::Source);
   const uint32_t manager = g_player_manager.load(std::memory_order_acquire);
@@ -1856,11 +1864,10 @@ bool ChestBeamChargeSource(const uint8_t* base, uint32_t actor) {
     tick = chest_beam_tick;
   }
   const uint64_t now = NowMicroseconds();
-  constexpr char hover[] = "Chest Beam Hover";
   return tick.actor == actor && tick.manager == manager &&
       tick.entity == LoadGuestU32(base, manager + 28) && tick.revision == PlayerIdentityRevision() &&
       tick.time_us && now >= tick.time_us && now - tick.time_us <= 100000 &&
-      behavior == ResolveChestBeamBehavior(base, hover, sizeof(hover));
+      ChargingBeamBehavior(base, behavior);
 }
 bool Enabled() {
   static std::once_flag flag;
@@ -3263,13 +3270,12 @@ REX_HOOK_RAW(sub_822A9758) {
   if (ChestBeamProbeEnabled())
     RecordChestBeam(base, "charge_variable_return", actor, manager, caller, charge, entry,
                     behavior, value, revision, result);
-  constexpr char hover[] = "Chest Beam Hover";
   if (!ironman::camera_control::ChestBeamSyncEnabled() || result == UINT32_MAX ||
       !std::isfinite(value) || value <= 0.0 || value >= 1.0 || !entity ||
       entity != LoadGuestU32(base, manager + 28) || LoadGuestU32(base, actor + 16) != 4 ||
       LoadGuestU32(base, actor + 20) != 2 || LoadGuestU32(base, actor + 460) != UINT32_MAX ||
       behavior == UINT32_MAX || behavior != LoadGuestU32(base, manager + 4516) ||
-      behavior != ResolveChestBeamBehavior(base, hover, sizeof(hover))) return;
+      !ironman::camera_probe::ChargingBeamBehavior(base, behavior)) return;
   std::lock_guard lock(chest_beam_tick_mutex);
   chest_beam_tick = {actor, manager, entity, revision, NowMicroseconds()};
 }

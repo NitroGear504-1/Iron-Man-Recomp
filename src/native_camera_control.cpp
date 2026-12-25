@@ -491,8 +491,17 @@ void SuspendAuthority(State& state, uint32_t reason) {
   ObserveReferenceLifecycle(state, "authority_suspend", "after");
 }
 
+// The grabbed launcher (actor state 10) calls the ordinary camera
+// helper from its own site.
+bool GrabCameraEnabled() {
+  static const bool enabled = rex::platform::GetEnvironmentValue(
+      "IRONMAN_NATIVE_GRAB_CAMERA").value_or("1") != "0";
+  return enabled;
+}
+
 bool NormalAuthorityState(uint32_t state) {
   return state == 0 || (state == 1 && ironman::camera_control::HoverSyncEnabled()) ||
+      (state == 10 && GrabCameraEnabled()) ||
       (state == 4 && ironman::camera_control::ChestBeamSyncEnabled()) ||
       (state == 3 && ironman::camera_control::BoostSyncEnabled());
 }
@@ -524,6 +533,9 @@ bool NormalSinkValid(const uint8_t* base, uint32_t actor, uint32_t caller, uint3
     return ironman::camera_control::BoostSyncEnabled() && source_qualified &&
         ironman::camera_control::BoostSourceValid(base, actor) &&
         mode == 2 && flags == 0 && scale == 1.0 && std::isfinite(dt) && dt > 0 && dt <= 0.05;
+  if (caller == 0x822C1048)
+    return GrabCameraEnabled() && LoadGuestU32(base, actor + 16) == 10 &&
+        std::isfinite(dt) && dt > 0 && dt <= 0.05;
   if (caller == 0x822BEB50 && ironman::camera_control::ChestBeamSyncEnabled() &&
       LoadGuestU32(base, actor + 16) == 4)
     return source_qualified && ironman::camera_probe::ChestBeamChargeSource(base, actor) &&
@@ -548,6 +560,8 @@ bool NormalSinkValid(const uint8_t* base, uint32_t actor, uint32_t caller, uint3
 bool NormalReferenceValid(const uint8_t* base, uint32_t actor, uint32_t caller) {
   if (caller == 0x822BE828)
     return ironman::camera_control::BoostSyncEnabled() && ironman::camera_control::BoostSourceValid(base, actor);
+  if (caller == 0x822C1048)
+    return GrabCameraEnabled() && LoadGuestU32(base, actor + 16) == 10;
   if (ironman::camera_control::ChestBeamSyncEnabled() && LoadGuestU32(base, actor + 16) == 4)
     return caller == 0x822BEB50 && ironman::camera_probe::ChestBeamChargeSource(base, actor);
   if (caller == 0x822BEB50 || caller == 0x822C1864)
@@ -900,7 +914,7 @@ void ObserveAuthorityGroundSink(const uint8_t* base, uint32_t actor, uint32_t ca
   a.sink_epoch = a.epoch;
   a.sink_time = camera_probe::NowMicroseconds();
   a.sink_ready = true;
-  a.sink_state = caller == 0x822BE828 ? 3 : caller == 0x822BE404 ? 1 :
+  a.sink_state = caller == 0x822C1048 ? 10 : caller == 0x822BE828 ? 3 : caller == 0x822BE404 ? 1 :
       (caller == 0x822BEB50 && LoadGuestU32(base, actor + 16) == 4 ? 4 : 0);
   a.sink_caller = caller;
 }
