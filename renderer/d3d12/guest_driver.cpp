@@ -1427,11 +1427,11 @@ protected:
       }
     }
     // Offscreen UI targets are cleared through a 4x D24S8 view of their color
-    // tiles at base 1440. Pitch 80 and 200 belong to the HUD paths above.
+    // tiles at base 1440. Pitch 80 belongs to the HUD path above. At pitch 200
+    // only the 512-row menu card is cleared; shorter radar clears are left alone.
     if (draw.alias_clear_kind == NativeAliasClearKind::kNone &&
         vs->GetUcodeDataHash() == 751289524084006695ull && !ps &&
         draw.streams.size() == 1 && surface.surface_pitch != 80 &&
-        surface.surface_pitch != 200 &&
         surface.msaa_samples == xenos::MSAASamples::k4X &&
         clear_info.depth_base == 1440 &&
         uint32_t(clear_info.depth_format) == 0 && clear_state && clear_shape) {
@@ -1439,6 +1439,7 @@ protected:
       float x0 = 0, y0 = 0, x1 = 0, y1 = 0, z = 0;
       if (extract_clear_geometry(positions, x0, y0, x1, y1, z) &&
           x0 >= -0.5f && y0 >= -0.5f &&
+          (surface.surface_pitch != 200 || y1 >= 255.0f) &&
           x1 <= float(surface.surface_pitch) - 0.5f && y1 <= 359.5f) {
         draw.alias_clear = true;
         draw.alias_clear_kind = NativeAliasClearKind::kUi1440;
