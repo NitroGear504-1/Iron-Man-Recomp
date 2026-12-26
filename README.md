@@ -97,11 +97,12 @@ Iron Man Recomp is under active development, with the following areas of improve
 | Development Area | Objectives | Status |
 |---|---|---|
 | SDK Modernization | Integrate upstream ReXGlue improvements while preserving project-specific functionality | Integrated |
-| Rendering Accuracy | Resolve graphical issues involving shadows, lighting, reflections, textures, and visual effects | Ongoing |
-| HUD and User Interface | Fix radar, briefing screens, text rendering, and interface composition issues | Planned |
-| Input and Controls | Revalidate and refine native keyboard and mouse controls, camera behavior, and controller support | Ongoing |
+| Rendering Accuracy | Resolve graphical issues involving shadows, lighting, reflections, textures, and visual effects | Completed — alpha.3 |
+| HUD and User Interface | Fix radar, briefing screens, text rendering, and interface composition issues | Completed — alpha.3 |
+| Input and Controls | Revalidate and refine native keyboard and mouse controls, camera behavior, and controller support | Completed — alpha.3 |
 | Performance | Reduce CPU and GPU overhead, optimize VRAM usage, and improve frame pacing on modest hardware | Ongoing |
-| Gameplay Compatibility | Improve stability, mission transitions, and full campaign compatibility | Ongoing |
+| Gameplay Compatibility | Improve stability and full campaign compatibility | Planned |
+| Features | Achievements support for RecompLauncher, widescreen and ultrawide support, higher FPS unlock without slowdown (beyond the 60 FPS default), mod support, and in-game upscaling | Ongoing |
 | Accessibility | Simplify the setup, build, and configuration process | Planned |
 
 Development priorities may evolve as improvements are implemented and new technical challenges are discovered. The project prioritizes accuracy, performance, stability, and maintainability.
