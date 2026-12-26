@@ -297,7 +297,7 @@ function Select-IronManVulkanSdk {
         $detail = if (!$result.Exists) { 'directory does not exist' }
                   elseif ($result.Missing.Count -eq 0) { 'incomplete' }
                   else { 'missing: ' + ($result.Missing -join ', ') }
-        $diagnostics += "  [$($candidate.Source)] $($candidate.Path) — $detail"
+        $diagnostics += "  [$($candidate.Source)] $($candidate.Path) | $detail"
     }
 
     throw (
