@@ -43,11 +43,14 @@ if ($LASTEXITCODE) { throw 'Could not select the exact SDK revision.' }
 
 # Ensure the upstream v0.13.0 tag is present locally (idempotent: skip when
 # already recorded at the expected SHA, try the fork first, then upstream).
-$tagSha = git -c core.longpaths=true -C $Destination rev-parse refs/tags/$versionTag 2>$null
+# Use ${versionTag} (braced) so PowerShell does not interpret the trailing ':'
+# as a drive/scope qualifier, which would mangle the Git refspec.
+$tagRef = "refs/tags/${versionTag}"
+$tagSha = git -c core.longpaths=true -C $Destination rev-parse refs/tags/${versionTag} 2>$null
 if ($LASTEXITCODE -or $tagSha -cne $versionTagSha) {
-    git -c core.longpaths=true -C $Destination fetch --no-tags origin refs/tags/$versionTag:refs/tags/$versionTag 2>$null
+    git -c core.longpaths=true -C $Destination fetch --no-tags origin "${tagRef}:${tagRef}" 2>$null
     if ($LASTEXITCODE) {
-        git -c core.longpaths=true -C $Destination fetch --no-tags $upstream refs/tags/$versionTag:refs/tags/$versionTag
+        git -c core.longpaths=true -C $Destination fetch --no-tags $upstream "${tagRef}:${tagRef}"
         if ($LASTEXITCODE) { throw 'Could not fetch the SDK version tag from the SDK fork or upstream. Check network access to GitHub and retry.' }
     }
 }
