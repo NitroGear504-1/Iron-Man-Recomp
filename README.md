@@ -8,7 +8,7 @@ This is a fork of NitroGear504-1's original recomp project, with several enhance
 >
 - You can now use other suits without finishing the mission first.
 - Hulkbuster armor unlocked by default.
-- If you have the PS3 version of the game, the Ultimate Iron Man Armour can be converted and added to the suits list. Details in ps3-files\README.txt. No game files are provided. You must provide your own.
+- If you have the PS3 version of the game, the Ultimate Iron Man Armor can be converted and added to the suits list. Details in ps3-files\README.txt. No game files are provided. You must provide your own.
 >
 [InGame Graphics Menu]
 >
@@ -28,6 +28,7 @@ This is a fork of NitroGear504-1's original recomp project, with several enhance
 
 
 =================================ORIGINAL README.md=================================
+
 >
 <div align="center">
 
