@@ -37,4 +37,15 @@ struct MeshCheck {
   }
 };
 
+// How much of a vertex buffer to upload for a draw that reads the first `used` of
+// its `size` bytes. `known` is what was uploaded for the same buffer before.
+inline uint32_t UploadExtent(uint32_t used, uint32_t size, uint64_t known) {
+  uint64_t extent = used;
+  // Several draws can each read further than the last. Doubling keeps them from
+  // uploading the start again and again.
+  if (known) extent = std::max(extent, known < used ? known * 2 : known);
+  extent = (extent + 4095) & ~uint64_t{4095};
+  return extent * 2 >= size ? size : uint32_t(extent);
+}
+
 }  // namespace ironman::d3d12

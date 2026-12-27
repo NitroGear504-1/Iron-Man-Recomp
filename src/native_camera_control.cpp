@@ -2,6 +2,7 @@
 
 #include "runtime/gameplay_replay.h"
 #include "runtime/stick_freshness.h"
+#include "camera_guard.h"
 #include "camera_player_identity.h"
 #include "generated/default/IronMan_funcs.h"
 #include "native_camera_probe.h"
@@ -1735,6 +1736,17 @@ REX_HOOK_RAW(sub_822EEC88) {
   std::optional<AuthorityCameraUpdate> authority;
   if (ironman::camera_control::CameraAuthorityEnabled()) authority.emplace(base, main_object);
   __imp__sub_822EEC88(ctx, base);
+  // Only this thread updates the camera.
+  static ironman::CameraGuard guard;
+  static uint32_t guard_reports = 0;
+  if (const auto report =
+          guard.Check(base, ironman::camera_control::ResolveCameraEntity(base, main_object));
+      !report.empty() && (guard_reports < 20 || guard_reports % 600 == 0)) {
+    ++guard_reports;
+    REXLOG_WARN("IronMan: {}", report);
+  } else if (!report.empty()) {
+    ++guard_reports;
+  }
   authority.reset();
   g_update_active = false;
   if (watch) {

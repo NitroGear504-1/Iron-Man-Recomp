@@ -30,6 +30,14 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, video_draw_distance, "ultra",
               "How far away objects and ground keep their detail. standard is the title's own",
               rex::Allowed("standard", "high", "ultra"));
+  REX_SETTING(bool, cheat_health, false, "Settings > Cheats: hits take no health");
+  REX_SETTING(bool, cheat_energy, false, "Settings > Cheats: energy is always full");
+  // The save game of the title has no place for these.
+  REX_SETTING(std::string, suit, "none",
+              "The boss suit that is worn in place of the suit that the save game names",
+              rex::Allowed("none", "mongersuit", "titaniumsuit"));
+  REX_SETTING(bool, unlocked_mongersuit, false, "Iron Monger is unlocked, by the Long Beach mission");
+  REX_SETTING(bool, unlocked_titaniumsuit, false, "Titanium Man is unlocked, by the mission On Defense");
   REX_SETTING(rex::i32, video_brightness, 100, "Brightness in percent", rex::Range{50, 200});
 };
 

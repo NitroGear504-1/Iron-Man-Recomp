@@ -6,17 +6,22 @@
 //  - The screen is there from the third mission on, not only after the story.
 //  - The Ultimate suit is there when the player gave its PlayStation 3 file. The
 //    title has all its data, but the Xbox 360 disc has no model. See added_files.h.
+//  - Iron Monger and Titanium Man are suits, unlocked by a mission each. To the
+//    title and in the save game they are the Hulkbuster and the Classic Mark I,
+//    whose package is replaced by one with the model of the boss. Titanium Man
+//    has the weapons and the armor of the Ultimate suit. See suit_converter.h.
 #pragma once
 
 #include <array>
 #include <string_view>
 
 #include "long_beach_script.h"
+#include "cheat_script.h"
 #include "script_edit.h"
 
 namespace ironman::suits {
 
-inline constexpr std::array<Label, 6> kLabels = {{
+inline constexpr std::array<Label, 18> kLabels = {{
     {"sPC_SUIT_MARK1",
      "The first suit, built in a cave from whatever was at hand. This one has been refitted with "
      "repulsors and flight stabilizers, so it can take on any mission."},
@@ -27,6 +32,22 @@ inline constexpr std::array<Label, 6> kLabels = {{
     {"sPC_SUIT_MARK1_SpecialWeapon", "Mark II auxiliary weapon on the Mark I frame."},
     {"sPC_SUIT_MARK1_Thrusters",
      "Boot jets that stay lit. The Mark I flies, but it is heavier and slower than later suits."},
+    {"sPC_SUIT_MONGER",
+     "Obadiah Stane's answer to Iron Man, built by Stark Industries from the salvaged Mark I. It has "
+     "been brought back from the last battle and answers to a new pilot."},
+    {"sPC_SUIT_MONGER_Armor", "Heavy industrial plating, made to take punishment rather than avoid it."},
+    {"sPC_SUIT_MONGER_MainWeapon", "Hulkbuster repulsors in the arms of the Iron Monger."},
+    {"sPC_SUIT_MONGER_PowerPlant", "A full-size arc reactor in the chest."},
+    {"sPC_SUIT_MONGER_SpecialWeapon", "Hulkbuster auxiliary weapon on the Iron Monger frame."},
+    {"sPC_SUIT_MONGER_Thrusters", "Jets that can just about lift a machine of this weight."},
+    {"sPC_SUIT_TITANIUM",
+     "The armor of Boris Bullski, sent against Stark Industries. Captured after the attack and "
+     "rebuilt to fight for the other side."},
+    {"sPC_SUIT_TITANIUM_Armor", "Thick titanium plating with an armored power pack on the back."},
+    {"sPC_SUIT_TITANIUM_MainWeapon", "Rapid repulsors in the arms of the Titanium Man."},
+    {"sPC_SUIT_TITANIUM_PowerPlant", "The reactor in the pack drives everything in the armor."},
+    {"sPC_SUIT_TITANIUM_SpecialWeapon", "Missiles from the Ultimate armor on the Titanium Man frame."},
+    {"sPC_SUIT_TITANIUM_Thrusters", "Powerful jets that hide how much this armor weighs."},
 }};
 
 // ---- Suit selection screen --------------------------------------------------
@@ -63,8 +84,51 @@ function PC_mark1Tree:getChildAsString(key)
 	return _G.director.self.sidecarMgr.self.suitRegTree:getChildAsString("tinsuit/" .. key)
 end
 
+-- The bosses have the pictures and the film of the suit in "look", which are on
+-- every disc, and the stats of the one in "stats".
+local PC_BOSSES = {}
+local function PC_AddBoss(key, label, name, look, stats)
+	local names = {
+		["DisplayName"] = name,
+		["Slots/Armor/DisplayName"] = name .. " Armor",
+		["Slots/MainWeapon/DisplayName"] = name .. " Repulsors",
+		["Slots/PowerPlant/DisplayName"] = name .. " Power System",
+		["Slots/SpecialWeapon/DisplayName"] = name .. " Auxiliary Weapon",
+		["Slots/Thrusters/DisplayName"] = name .. " Thrusters",
+	}
+	local tree = { stats = stats }
+	function tree:getChildFromStringTable(key)
+		return names[key]
+	end
+	function tree:getChildAsStringId(key)
+		local _, _, slotName = string.find(key, "^Slots/(%a+)/")
+		if slotName then
+			return label .. "_" .. slotName
+		end
+		return label
+	end
+	function tree:getChildAsString(key)
+		return _G.director.self.sidecarMgr.self.suitRegTree:getChildAsString(look .. "/" .. key)
+	end
+	PC_BOSSES[key] = tree
+end
+PC_AddBoss("mongersuit", "sPC_SUIT_MONGER", "Iron Monger", "hulksuit", "hulksuit")
+PC_AddBoss("titaniumsuit", "sPC_SUIT_TITANIUM", "Titanium Man", "tinsuit", "ultimatesuit")
+
+local function PC_SplitBoss(path)
+	local _, _, key, rest = string.find(path, "^(%a+)/(.*)$")
+	return key and PC_BOSSES[key], rest
+end
+
 _G.PC_suitRegTree = {}
 function _G.PC_suitRegTree:getChild(path)
+	if PC_BOSSES[path] then
+		return PC_BOSSES[path]
+	end
+	local boss, rest = PC_SplitBoss(path)
+	if boss then
+		path = boss.stats .. "/" .. rest
+	end
 	if path == PC_MARK1 then
 		return PC_mark1Tree
 	end
@@ -74,6 +138,10 @@ function _G.PC_suitRegTree:getChild(path)
 	return _G.director.self.sidecarMgr.self.suitRegTree:getChild(path)
 end
 function _G.PC_suitRegTree:getChildAsString(path)
+	local boss, rest = PC_SplitBoss(path)
+	if boss then
+		return boss:getChildAsString(rest)
+	end
 	if string.sub(path, 1, 11) == PC_MARK1 .. "/" then
 		return PC_mark1Tree:getChildAsString(string.sub(path, 12))
 	end
@@ -113,7 +181,16 @@ inline constexpr std::array kSuitScreen = {
 		end
 	end
 )lua"},
-    // There can be nine suits now. The menu has eight buttons, but the panel is
+    Edit{"					_G.director.self.ProfileMgr.self:GetCurrentSuitRegTree():setValue( suitKeyName )\n",
+         R"lua(					if suitKeyName == "mongersuit" or suitKeyName == "titaniumsuit" then
+						stringTable.lookup("pcvideo:suit set " .. suitKeyName)
+						suitKeyName = suitKeyName == "mongersuit" and "hulksuit" or "tinsuit"
+					else
+						stringTable.lookup("pcvideo:suit set none")
+					end
+					_G.director.self.ProfileMgr.self:GetCurrentSuitRegTree():setValue( suitKeyName )
+)lua"},
+    // There can be eleven suits now. The menu has eight buttons, but the panel is
     // cut off below the seventh, so the list scrolls through seven.
     Edit{R"lua(	for i = 1, self.totalNumSuits do
 		local suitKeyName = self.suits[i]
@@ -157,7 +234,31 @@ inline constexpr std::array kSuitScreen = {
 	if place then
 		table.insert(self.suits, place, PC_MARK1)
 	end
+	-- Also for a mission that was completed before there was this suit.
+	if _G.director.self.ProfileMgr.self:GetCurrentProfile():getChildAsBool("Missions/StarkIndustriesBattle/DefaultMission/Completed", false) then
+		stringTable.lookup("pcvideo:suit unlock titaniumsuit")
+	end
+	if stringTable.lookup("pcvideo:suit has titaniumsuit") == "1" then
+		table.insert(self.suits, "titaniumsuit")
+	end
+	if stringTable.lookup("pcvideo:suit has mongersuit") == "1" then
+		table.insert(self.suits, "mongersuit")
+	end
 	self.totalNumSuits = table.getn(self.suits)
+)lua"},
+};
+
+// The popup for a new suit looks it up in the registry of the title.
+inline constexpr std::array kReward = {
+    Edit{R"lua(	local suitNode = regTree:findChild(rewardSuit[1]);
+)lua",
+         R"lua(	if rewardSuit[1] == "mongersuit" or rewardSuit[1] == "titaniumsuit" then
+		self.suitText.properties.String = rewardSuit[1] == "mongersuit" and "Iron Monger" or "Titanium Man"
+		self.suitImage.properties.Color = SidecarUI_INVISIBLE
+		return
+	end
+
+	local suitNode = regTree:findChild(rewardSuit[1]);
 )lua"},
 };
 
@@ -219,11 +320,22 @@ inline constexpr std::array kPackageLoader = {
 // The Ultimate suit's package is not in the folder of the title. A save game can
 // still name the suit when the package is gone.
 inline constexpr std::array kDirector = {
+    // For the log, so that a report can be matched to a level.
+    Edit{R"lua(	self.ironMan.self:IronManSetup( id, m, suitRegTree:getValueAsString() )
+)lua",
+         R"lua(	self.ironMan.self:IronManSetup( id, m, suitRegTree:getValueAsString() )
+	stringTable.lookup("pcvideo:note level " .. tostring(self.CurrentLevelLoadEvent.LevelName) .. " " .. tostring(self.CurrentLevelLoadEvent.MissionName) .. ", suit " .. tostring(suitRegTree:getValueAsString()) .. ", start " .. tostring(m.position.x) .. " " .. tostring(m.position.y) .. " " .. tostring(m.position.z))
+)lua"},
     Edit{R"lua(	if suitName == "" then
 		suitName = "Base"
 	elseif not IMRsrcRegTree)lua",
          R"lua(	if suitName == "ultimatesuit" and stringTable.lookup("pcvideo:ultimate") ~= "1" then
 		suitName = ""
+	end
+	-- Titanium Man was the Hulkbuster at first.
+	local boss = stringTable.lookup("pcvideo:suit get")
+	if suitName == "hulksuit" and boss == "titaniumsuit" then
+		suitName = "tinsuit"
 	end
 	if suitName == "" then
 		suitName = "Base"
@@ -233,11 +345,109 @@ inline constexpr std::array kDirector = {
          R"lua(	event.Properties.PackageName = IMRsrcRegTree:getChildAsString( suitName .. "/PackageName" )
 	if suitName == "ultimatesuit" then
 		event.Properties.PackageName = "pc\\IronMan_Ultimate"
+	elseif suitName == "hulksuit" and boss == "mongersuit" then
+		event.Properties.PackageName = "pc\\IronMan_Monger"
+	elseif suitName == "tinsuit" and boss == "titaniumsuit" then
+		event.Properties.PackageName = "pc\\IronMan_Titanium"
 	end
+	stringTable.lookup("pcvideo:suit worn " .. (event.Properties.PackageName == "pc\\IronMan_Titanium" and "titaniumsuit" or "none"))
 )lua"},
 };
 
-inline constexpr std::array kBody = {
+// The camera asks for the player's place here in every frame. A place that is
+// not a number would end up in the camera, see camera_guard.h.
+inline constexpr std::string_view kPlayerGuard = R"lua(local function PC_IsGood( v )
+	local sum = v.x + v.y + v.z
+	return sum - sum == 0 and sum > -1000000 and sum < 1000000
+end
+
+local function PC_Text( v )
+	return tostring(v.x) .. " " .. tostring(v.y) .. " " .. tostring(v.z)
+end
+
+local function PC_IsGoodMatrix( m )
+	return PC_IsGood( m.xAxis ) and PC_IsGood( m.yAxis ) and PC_IsGood( m.zAxis )
+end
+
+function IronManBody:PC_Report( what )
+	self.pcReports = (self.pcReports or 0) + 1
+	if self.pcReports <= 10 then
+		stringTable.lookup("pcvideo:note " .. what .. ", last good place " .. (self.pcPosition and PC_Text(self.pcPosition) or "none") .. ", speed " .. (self.pcVelocity and PC_Text(self.pcVelocity) or "none"))
+	end
+end
+
+function IronManBody:OnCameraRequestEntityParameters( event )
+	local place, speed = self.physicsHook.position, self.physicsHook.velocity
+	if PC_IsGood( place ) and PC_IsGood( speed ) then
+		self.pcPosition = vector.new( place.x, place.y, place.z )
+		self.pcVelocity = vector.new( speed.x, speed.y, speed.z )
+	else
+		self:PC_Report( "player is at " .. PC_Text( place ) .. " with speed " .. PC_Text( speed ) )
+		self.physicsHook.velocity = vector.new( 0, 0, 0 )
+		if self.pcPosition then
+			self.physicsHook.position = self.pcPosition
+		end
+	end
+	if not PC_IsGoodMatrix( self.aiHook.desiredFacing ) then
+		self:PC_Report( "player faces " .. PC_Text( self.aiHook.desiredFacing.zAxis ) )
+		self.aiHook.desiredFacing = matrix.new( self.physicsHook.position )
+	end
+)lua";
+
+// The unibeam of Titanium Man. The disc has it in green: the same effects as the
+// ones of the suits, but for the colors. Only the look changes, and it is put back
+// for another suit, since the Classic suit fires the same weapon.
+inline constexpr std::string_view kGreenBeam = R"lua(local function PC_IsTitanium()
+	return stringTable.lookup("pcvideo:suit worn") == "titaniumsuit"
+end
+
+local function PC_ColorBeam( weaponNum )
+	local weapons = _G.director.self.weaponManager.self
+	local titanium = PC_IsTitanium()
+	local function Color( weapon, part, effect )
+		if weapon == nil then
+			return
+		end
+		local visual = weapon.fx.visual
+		if visual.pcOriginal == nil then
+			visual.pcOriginal = visual[part]
+		end
+		visual[part] = titanium and effect or visual.pcOriginal
+	end
+	local beam = weapons:GetWeaponFromEnum( weaponNum )
+	Color( beam, "beam", "TitaniumMan_RT_Chestbeam_Beam_VFX" )
+	if beam ~= nil and beam.explosion ~= nil then
+		Color( weapons:GetWeaponFromEnum( beam.explosion ), "impact", "TitaniumMan_Beam_Main_Impact_VFX" )
+	end
+end
+
+function IronManBody:SetupChestBeamEvolution( regTree )
+)lua";
+
+inline constexpr std::array kSuitBody = {
+    Edit{"function IronManBody:OnCameraRequestEntityParameters( event )\n", kPlayerGuard},
+    Edit{"function IronManBody:SetupChestBeamEvolution( regTree )\n", kGreenBeam},
+    Edit{R"lua(regTree:getChildAsString("ChestBeam\\FX\\Charging"))lua",
+         R"lua(PC_IsTitanium() and "TitaniumMan_RT_Chestbeam_Charging_VFX" or regTree:getChildAsString("ChestBeam\\FX\\Charging"))lua"},
+    Edit{R"lua(regTree:getChildAsString("ChestBeam\\FX\\Buildup"))lua",
+         R"lua(PC_IsTitanium() and "TitaniumMan_RT_Chestbeam_Charging_Hold_VFX" or regTree:getChildAsString("ChestBeam\\FX\\Buildup"))lua"},
+    Edit{"	weaponFireParams.weaponNum = self.RTBeam.type\n",
+         "	PC_ColorBeam( self.RTBeam.type )\n	weaponFireParams.weaponNum = self.RTBeam.type\n"},
+    Edit{R"lua(	event.Facing = desiredFacing 
+	event.Override = overrideFacing
+)lua",
+         R"lua(	if not PC_IsGoodMatrix( desiredFacing ) then
+		self:PC_Report( "camera faces " .. PC_Text( desiredFacing.zAxis ) )
+		desiredFacing = matrix.new( self.aiHook.desiredFacing )
+	end
+	if not PC_IsGoodMatrix( overrideFacing ) or not PC_IsGood( overrideFacing.position ) then
+		self:PC_Report( "camera bone is at " .. PC_Text( overrideFacing.position ) )
+		overrideFacing = matrix.new( desiredFacing )
+		overrideFacing.position = self.physicsHook.position
+	end
+	event.Facing = desiredFacing 
+	event.Override = overrideFacing
+)lua"},
     Edit{R"lua(	self.havokAnimationHook = _G.havokAnimationHook.new( self.__entity, 
 										suitRsrcTree:getChildAsResource("Character"),
 										suitRsrcTree:getChildAsResource("Behavior"),
@@ -257,6 +467,31 @@ inline constexpr std::array kBody = {
 // The title has armor and thrusters, flight included, for a Mark I at every
 // tech level, but no weapons. Those are the Mark II's.
 inline constexpr std::array kSuitProfile = {
+    Edit{R"lua(	local suit = self:GetCurrentSuitRegTree():getValueAsString( )
+	local levelName)lua",
+         R"lua(	local suit = self:GetCurrentSuitRegTree():getValueAsString( )
+	if suit == "tinsuit" and stringTable.lookup("pcvideo:suit get") == "titaniumsuit" then
+		suit = "ultimatesuit"
+	end
+	local levelName)lua"},
+    // The rewards of the mission that was just completed.
+    Edit{R"lua(				self.suitsUnlocked[#self.suitsUnlocked + 1] = suitsToUnlock[i]
+			end
+		end
+	end
+)lua",
+         R"lua(				self.suitsUnlocked[#self.suitsUnlocked + 1] = suitsToUnlock[i]
+			end
+		end
+	end
+	local load = _G.director.self.CurrentLevelLoadEvent
+	if load.LevelName == "StarkIndustriesBattle" then
+		local boss = load.MissionName == "OMA1" and "mongersuit" or "titaniumsuit"
+		if stringTable.lookup("pcvideo:suit unlock " .. boss) == "1" then
+			self.suitsUnlocked[#self.suitsUnlocked + 1] = boss
+		end
+	end
+)lua"},
     Edit{R"lua(					ironman.self:EvolutionSetup( slot, moduleName )
 )lua",
          R"lua(					if suit == "escapesuit" and slot ~= _G.aiPlayerHook.EvolutionType.Armor and slot ~= _G.aiPlayerHook.EvolutionType.Thrusters then
@@ -266,11 +501,12 @@ inline constexpr std::array kSuitProfile = {
 )lua"},
 };
 
-// One script takes one list of edits, and these two have some for Long Beach.
+// One script takes one list of edits, and these have some for other features.
+inline constexpr auto kBody = Join(kSuitBody, cheats::kBody);
 inline constexpr auto kScreen = Join(kSuitScreen, long_beach::kBriefing);
 inline constexpr auto kProfile = Join(kSuitProfile, long_beach::kProfile);
 
-inline constexpr std::array<Script, 8> kScripts = {{
+inline constexpr std::array<Script, 9> kScripts = {{
     {"local Evolution = {", kScreen},
     {"local Evolution_panelStatsModule = {", kPanel},
     {"local Evolution_panelSuitDescription = {", kPanel},
@@ -279,6 +515,7 @@ inline constexpr std::array<Script, 8> kScripts = {{
     {"local Director = {", kDirector},
     {"local IronManBody = {", kBody},
     {"local ProfileMgr = {", kProfile},
+    {"local UI_Reward_Suit = {", kReward},
 }};
 
 }  // namespace ironman::suits

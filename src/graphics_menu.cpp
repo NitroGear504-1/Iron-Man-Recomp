@@ -27,7 +27,9 @@
 #include <rex/settings_registry.h>
 
 #include "added_files.h"
+#include "cheat_script.h"
 #include "long_beach_script.h"
+#include "popup_script.h"
 #include "suit_script.h"
 #include "video_menu_script.h"
 
@@ -35,9 +37,11 @@ namespace ironman {
 namespace {
 
 constexpr auto kLabels =
-    Join(Join(video_menu::kLabels, suits::kLabels), long_beach::kLabels);
+    Join(Join(Join(video_menu::kLabels, suits::kLabels), long_beach::kLabels),
+         cheats::kLabels);
 constexpr auto kScripts =
-    Join(Join(video_menu::kScripts, suits::kScripts), long_beach::kScripts);
+    Join(Join(Join(video_menu::kScripts, suits::kScripts), long_beach::kScripts),
+         popup::kScripts);
 
 struct Choice {
   std::string_view value;  // As in IronMan.toml.
@@ -58,6 +62,8 @@ constexpr std::array kAnisotropy = {
 constexpr std::array kDetail = {
     Choice{"standard", "STANDARD"}, Choice{"high", "HIGH"}, Choice{"ultra", "ULTRA"},
 };
+
+constexpr std::array kSwitch = {Choice{"false", "OFF"}, Choice{"true", "ON"}};
 
 std::atomic<GameSettings*> game_settings{nullptr};
 std::atomic<bool> restart_notice{false};
@@ -110,27 +116,79 @@ std::string_view NextWord(std::string_view& text) {
   return word;
 }
 
+// The suit of the level that was loaded last, which can differ from the setting:
+// some levels bring their own.
+std::atomic<bool> titanium_worn{false};
+
+// The two bosses as suits: "suit get", "suit set <name>|none", "suit has <name>"
+// and "suit unlock <name>", which answers 1 when it was locked until now.
+// "suit worn <name>|none" tells what the level is loaded with, "suit worn" asks.
+std::string AnswerSuit(GameSettings& settings, std::string_view request) {
+  const std::string_view verb = NextWord(request), name = NextWord(request);
+  const auto made = [](std::string_view suit) {
+    return suit == "mongersuit" ? HasBossSuit(0) : suit == "titaniumsuit" && HasBossSuit(1);
+  };
+  if (verb == "get") {
+    const std::string suit(settings.suit.Get());
+    return made(suit) ? suit : "none";
+  }
+  if (verb == "worn") {
+    if (name.empty()) return titanium_worn ? "titaniumsuit" : "none";
+    titanium_worn = name == "titaniumsuit";
+    return "1";
+  }
+  if (verb == "set") {
+    if (settings.suit.Get() == name) return "1";
+    if (!settings.suit.Set(rex::SettingLayer::kRuntime, std::string(name))) return "0";
+    Save();
+    return "1";
+  }
+  if (name != "mongersuit" && name != "titaniumsuit") return "0";
+  auto& unlocked =
+      name == "mongersuit" ? settings.unlocked_mongersuit : settings.unlocked_titaniumsuit;
+  if (verb == "has") return made(name) && unlocked.Get() ? "1" : "0";
+  if (verb != "unlock" || unlocked.Get()) return "0";
+  if (!unlocked.Set(rex::SettingLayer::kRuntime, true)) return "0";
+  Save();
+  REXLOG_INFO("IronMan: {} unlocked", name);
+  return made(name) ? "1" : "0";
+}
+
 // Answers "get|default|count <row>", "label|set|preview <row> <index>",
-// "notice", "ultimate" and "ultimatefilm".
+// "cheat Health|Energy", "notice", "ultimate", "ultimatefilm" and "suit ...". "note <text>" writes to the log.
 std::string Answer(std::string_view request) {
   GameSettings* settings = game_settings.load(std::memory_order_acquire);
   const std::string_view verb = NextWord(request);
   if (verb == "notice") return restart_notice.exchange(false) ? "1" : "0";
+  if (verb == "note") {
+    REXLOG_INFO("IronMan: {}", request);
+    return "1";
+  }
   if (verb == "ultimate") return HasUltimateSuit() ? "1" : "0";
   if (verb == "ultimatefilm") return HasUltimateFilm() ? "1" : "0";
+  if (verb == "suit") return settings ? AnswerSuit(*settings, request) : "none";
   const std::string_view row = NextWord(request);
   const bool resolution = row == "Resolution", shadows = row == "Shadows",
-             distance = row == "Distance";
+             distance = row == "Distance", health = row == "Health", energy = row == "Energy";
+  if (verb == "cheat") {
+    const bool on = settings && ((health && settings->cheat_health.Get()) ||
+                                 (energy && settings->cheat_energy.Get()));
+    return on ? "1" : "0";
+  }
   const bool at_start = resolution || shadows;
-  if (!settings || (!at_start && !distance && row != "Anisotropy")) return "0";
+  if (!settings || (!at_start && !distance && !health && !energy && row != "Anisotropy")) return "0";
   const std::span<const Choice> choices = resolution ? std::span<const Choice>(kResolutions)
                                           : shadows || distance
                                               ? std::span<const Choice>(kDetail)
+                                          : health || energy
+                                              ? std::span<const Choice>(kSwitch)
                                               : std::span<const Choice>(kAnisotropy);
   rex::SettingBase& setting =
       resolution ? static_cast<rex::SettingBase&>(settings->video_resolution)
       : shadows  ? static_cast<rex::SettingBase&>(settings->video_shadows)
       : distance ? static_cast<rex::SettingBase&>(settings->video_draw_distance)
+      : health   ? static_cast<rex::SettingBase&>(settings->cheat_health)
+      : energy   ? static_cast<rex::SettingBase&>(settings->cheat_energy)
                  : static_cast<rex::SettingBase&>(settings->video_anisotropy);
   if (verb == "count") return std::to_string(choices.size());
   if (verb == "get") return std::to_string(IndexOf(choices, setting.GetText()));
@@ -152,6 +210,8 @@ std::string Answer(std::string_view request) {
           resolution ? settings->video_resolution.Set(rex::SettingLayer::kRuntime, text)
           : shadows  ? settings->video_shadows.Set(rex::SettingLayer::kRuntime, text)
           : distance ? settings->video_draw_distance.Set(rex::SettingLayer::kRuntime, text)
+          : health   ? settings->cheat_health.Set(rex::SettingLayer::kRuntime, index == 1)
+          : energy   ? settings->cheat_energy.Set(rex::SettingLayer::kRuntime, index == 1)
                      : settings->video_anisotropy.Set(rex::SettingLayer::kRuntime,
                                                       rex::i32(std::stoi(text)));
       if (!stored) {
@@ -163,7 +223,7 @@ std::string Answer(std::string_view request) {
       if (at_start && setting.IsRestartPending()) restart_notice = true;
     }
     if (verb == "set") {
-      REXLOG_INFO("IronMan: video menu set {} to {}", row, choice.value);
+      REXLOG_INFO("IronMan: settings menu set {} to {}", row, choice.value);
       Save();
     }
   }
@@ -290,6 +350,24 @@ REX_HOOK_RAW(sub_822715C8) {
       return;
     }
   }
+}
+
+// snprintf(text, size, format, ...). The player's thrusters are effects with
+// names made from the suit's thruster type, and the call is the one that makes
+// them. Titanium Man gets the ones that he has as a boss, which the title puts on
+// the same four points.
+extern "C" REX_FUNC(__imp__sub_8210F9C8);
+REX_HOOK_RAW(sub_8210F9C8) {
+  const bool thruster = uint32_t(ctx.lr) == 0x822BAE74 && ironman::titanium_worn;
+  const uint32_t text = ctx.r3.u32, size = ctx.r4.u32, part = ctx.r7.u32, level = ctx.r8.u32;
+  __imp__sub_8210F9C8(ctx, base);
+  if (!thruster || !text || !part) return;
+  const bool hand = *ironman::Host(base, part) == 'H';
+  const std::string name = std::string("TitaniumMan_Thruster_Default_") +
+                           (hand ? "Hand" : "Foot") + "_Level" + std::to_string(level) + "_VFX";
+  if (level < 1 || level > 5 || name.size() >= size) return;
+  std::memcpy(ironman::Host(base, text), name.c_str(), name.size() + 1);
+  ctx.r3.u64 = name.size();
 }
 
 // lua_pushstring(L, text).

@@ -6,6 +6,7 @@
 #include <array>
 #include <string_view>
 
+#include "cheat_script.h"
 #include "script_edit.h"
 
 namespace ironman::video_menu {
@@ -90,7 +91,7 @@ inline constexpr std::array kPauseRow = {IRONMAN_ROW_EDITS("IGSettings_menuItem"
 // The brightness test picture is off screen until the Brightness row is
 // selected. It fits between that row and the button prompts at 42% size, or at
 // 35% in the pause menu. That one has five rows, and the front end only four.
-inline constexpr std::array kFrontEndMenu = {
+inline constexpr std::array kFrontEndVideo = {
     Edit{R"lua(				self.settingsCalloutChild.properties.ButtonName1 = "sUI_SETTINGS_VideoMenu_ButtonName1"
 				for i = 2, 4 do
 					self.settingsCalloutChild.properties["ButtonName" .. i] = "sUI_GLOBALS_Empty"
@@ -111,28 +112,36 @@ inline constexpr std::array kFrontEndMenu = {
          "				brightnessChild.properties.Scale = vector2.new(0.42,0.42)\n"},
 };
 
-inline constexpr std::array kPauseMenu = {
+inline constexpr std::array kPauseVideo = {
     Edit{R"lua(		self.settingsMenu.properties.ButtonName1 = "sUI_SETTINGS_VideoMenu_ButtonName1"
 		self.settingsMenu:findChild("menuItem1").self:EnableMenuItem()
 		for i = 2, 5 do
 )lua",
-         R"lua(		self.settingsMenu.properties.ButtonName1 = "sPC_VIDEO_RESOLUTION"
-		self.settingsMenu.properties.ButtonName2 = "sPC_VIDEO_DISTANCE"
-		self.settingsMenu.properties.ButtonName3 = "sPC_VIDEO_ANISOTROPY"
-		self.settingsMenu.properties.ButtonName4 = "sPC_VIDEO_SHADOWS"
-		self.settingsMenu.properties.ButtonName5 = "sUI_SETTINGS_VideoMenu_ButtonName1"
-		for i = 1, 5 do
+         R"lua(		local rows = {
+			{"sPC_VIDEO_RESOLUTION", "PC/Resolution"},
+			{"sPC_VIDEO_DISTANCE", "PC/Distance"},
+			{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
+			{"sPC_VIDEO_SHADOWS", "PC/Shadows"},
+			{"sUI_SETTINGS_VideoMenu_ButtonName1", "Video/Brightness"},
+		}
+		if _G.PC_cheatsPage then
+			self.settingsMenu.properties.MenuName = "sPC_CHEATS"
+			rows = {
+				{"sPC_CHEAT_HEALTH", "PC/Health"},
+				{"sPC_CHEAT_ENERGY", "PC/Energy"},
+			}
+		end
+		for i = 1, #rows do
+			self.settingsMenu.properties["ButtonName" .. i] = rows[i][1]
 			self.settingsMenu:findChild("menuItem" .. i).self:EnableMenuItem()
 		end
-		for i = 6, 5 do
+		for i = #rows + 1, 5 do
 )lua"},
     Edit{R"lua(self.settingsMenu:findChild("menuItem1"):SetSettingsWidget("Video/Brightness")
 )lua",
-         R"lua(self.settingsMenu:findChild("menuItem1"):SetSettingsWidget("PC/Resolution")
-		self.settingsMenu:findChild("menuItem2"):SetSettingsWidget("PC/Distance")
-		self.settingsMenu:findChild("menuItem3"):SetSettingsWidget("PC/Anisotropy")
-		self.settingsMenu:findChild("menuItem4"):SetSettingsWidget("PC/Shadows")
-		self.settingsMenu:findChild("menuItem5"):SetSettingsWidget("Video/Brightness")
+         R"lua(for i = 1, #rows do
+			self.settingsMenu:findChild("menuItem" .. i):SetSettingsWidget(rows[i][2])
+		end
 )lua"},
     Edit{"brightnessChild.properties.Position = vector2.new(500,198)\n",
          "brightnessChild.properties.Position = vector2.new(500,-1000)\n"
@@ -260,7 +269,7 @@ function Settings_callout:ResetMenuItem()
 )lua"},
 };
 
-inline constexpr std::array kPausePage = {
+inline constexpr std::array kPauseCallout = {
     Edit{R"lua(	self.menuChild:findChild("menuItem" .. self.currentMenuItem).properties.State = 1
 )lua",
          R"lua(	self.menuChild:findChild("menuItem" .. self.currentMenuItem).properties.State = 1
@@ -295,6 +304,11 @@ inline constexpr std::array kPausePage = {
 	elseif self.popup == 1 then
 )lua"},
 };
+
+// One script takes one list of edits, and these have some for Settings > Cheats.
+inline constexpr auto kFrontEndMenu = Join(kFrontEndVideo, cheats::kFrontEndMenu);
+inline constexpr auto kPauseMenu = Join(kPauseVideo, cheats::kPauseMenu);
+inline constexpr auto kPausePage = Join(kPauseCallout, cheats::kPauseList);
 
 inline constexpr std::array<Script, 6> kScripts = {{
     {"local Settings_menuItem = {", kFrontEndRow},

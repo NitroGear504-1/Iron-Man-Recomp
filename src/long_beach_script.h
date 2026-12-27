@@ -11,15 +11,16 @@
 #include <array>
 #include <string_view>
 
+#include "cheat_script.h"
 #include "script_edit.h"
 
 namespace ironman::long_beach {
 
 inline constexpr std::array<Label, 2> kLabels = {{
-    {"sPC_OMA_LONGBEACH_NAME", "One Man Army: Long Beach"},
+    {"sPC_OMA_LONGBEACH_NAME", "One Man Army vs. Home Defense"},
     {"sPC_OMA_LONGBEACH",
      "Stand as a one man army over Long Beach. Defeat 80 Advanced Idea Mechanics enemies within "
-     "10 minutes."},
+     "10 minutes to unlock the Iron Monger suit."},
 }};
 
 // ---- The mission ------------------------------------------------------------
@@ -94,8 +95,9 @@ inline constexpr std::array kSpawner = {
 // ---- The profile ------------------------------------------------------------
 
 // The save game has no place for the mission, and gets none, so that it stays
-// one of the title. The mission is there once "On Defense" is completed. A new
-// game forgets that, but keeps the later One Man Army mission, which tells too.
+// one of the title. The mission is there once the last one of the story is
+// completed. A new game forgets that, but keeps that the story was completed.
+// It is the last one in the list, as it is the last one to unlock.
 inline constexpr std::array kProfile = {
     Edit{R"lua(function ProfileMgr:GetUnlockedOMALevels()
 )lua",
@@ -105,22 +107,40 @@ end
 
 function ProfileMgr:PC_IsLongBeachUnlocked()
 	local profile = self:GetCurrentProfile()
-	return profile:getChildAsBool("Missions/StarkIndustriesBattle/DefaultMission/Completed", false) == true or profile:getChildAsBool("Missions/GreekMeltdown/OMA1/Unlocked", false) == true
+	return profile:getChildAsBool("Missions/IronMonger/DefaultMission/Completed", false) == true or profile:getChildAsBool("StoryModeCompleted", false) == true
 end
 
 function ProfileMgr:GetUnlockedOMALevels()
 )lua"},
     Edit{R"lua(		if currentProfile:hasChild(omaKeyPath) then
 )lua",
-         R"lua(		if missionName == "StarkIndustriesBattle" then
-			if self:PC_IsLongBeachUnlocked() then
-				completedLevels[#completedLevels + 1] = missionName;
-			end
-		elseif currentProfile:hasChild(omaKeyPath) then
+         R"lua(		if missionName ~= "StarkIndustriesBattle" and currentProfile:hasChild(omaKeyPath) then
 )lua"},
-    Edit{R"lua(		if currentProfile:hasChild("Missions/" .. missionName .. "/OMA1") then
+    Edit{R"lua(	end	
+	
+	return completedLevels;
+
+end
+
+-- ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+-- SetSettings)lua",
+         R"lua(	end	
+	if self:PC_IsLongBeachUnlocked() then
+		completedLevels[#completedLevels + 1] = "StarkIndustriesBattle";
+	end
+	
+	return completedLevels;
+
+end
+
+-- ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+-- SetSettings)lua"},
+    Edit{R"lua(function ProfileMgr:GetOMAIndex(levelName)
 )lua",
-         R"lua(		if currentProfile:hasChild("Missions/" .. missionName .. "/OMA1") or (missionName == "StarkIndustriesBattle" and self:PC_IsLongBeachUnlocked()) then
+         R"lua(function ProfileMgr:GetOMAIndex(levelName)
+	if levelName == "StarkIndustriesBattle" then
+		return math.max(#self:GetUnlockedOMALevels(), 1)
+	end
 )lua"},
     Edit{R"lua(	local key = self:GetCurrentProfile():getChild( "Missions\\" .. levelName .. "\\" .. missionName )
 
@@ -145,7 +165,7 @@ function ProfileMgr:GetUnlockedOMALevels()
 		local key = self:GetCurrentProfile():getChild("Missions\\" .. levelName .. "\\OMA1\\Unlocked")
 )lua",
          R"lua(	if missionName == "DefaultMission" then
-		if levelName == "StarkIndustriesBattle" and not self.oldValueForAAR.completed then
+		if levelName == "IronMonger" and not self.oldValueForAAR.completed then
 			self.omaUnlocked = true
 		end
 		local key = self:GetCurrentProfile():getChild("Missions\\" .. levelName .. "\\OMA1\\Unlocked")
@@ -161,7 +181,7 @@ function ProfileMgr:GetUnlockedOMALevels()
 inline constexpr std::array kReward = {
     Edit{R"lua(		elseif currentLevel == "FrozenShip" then
 )lua",
-         R"lua(		elseif currentLevel == "StarkIndustriesBattle" then
+         R"lua(		elseif currentLevel == "IronMonger" then
 			msgID = "sPC_OMA_LONGBEACH_NAME"
 		elseif currentLevel == "FrozenShip" then
 )lua"},
@@ -180,10 +200,12 @@ inline constexpr std::array kBriefing = {
 };
 
 // X in the main menu turns "Mission Archive" into "Debug Archive".
-inline constexpr std::array kMainMenu = {
+inline constexpr std::array kDebugArchive = {
     Edit{"	self.allowDebug = (debugTool.isBuildFinalDVD() == false)\n",
          "	self.allowDebug = true\n"},
 };
+// The same script draws the list of settings.
+inline constexpr auto kMainMenu = Join(kDebugArchive, cheats::kFrontEndList);
 
 inline constexpr std::array kArchive = {
     // The menu sends one of the two and leaves the other out.

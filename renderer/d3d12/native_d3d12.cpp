@@ -167,6 +167,53 @@ struct NativeImageBacking {
   ComPtr<ID3D12DescriptorHeap> clear_uav;
   D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COPY_DEST;
 };
+// Copies of the vertices that were uploaded, to compare with guest memory. A
+// level can replace over 100 of them in each frame, and the first write to newly
+// allocated memory takes longer than the copy, so the memory is used again.
+class ShadowMemory {
+  std::mutex mutex_;
+  std::vector<std::vector<uint8_t>> free_;
+  size_t bytes_ = 0;
+  static constexpr size_t kLimit = size_t{64} << 20;
+
+public:
+  // Never destroyed: resources return their memory at any time until exit.
+  static ShadowMemory &Get() {
+    static auto *memory = new ShadowMemory;
+    return *memory;
+  }
+  std::vector<uint8_t> Copy(const uint8_t *data, size_t size) {
+    std::vector<uint8_t> result;
+    {
+      std::scoped_lock lock(mutex_);
+      for (size_t i = free_.size(); i-- > 0;) {
+        const size_t capacity = free_[i].capacity();
+        if (capacity < size || capacity / 4 > size)
+          continue;
+        result = std::move(free_[i]);
+        free_[i] = std::move(free_.back());
+        free_.pop_back();
+        bytes_ -= capacity;
+        break;
+      }
+    }
+    result.assign(data, data + size);
+    return result;
+  }
+  void Return(std::vector<uint8_t> &&memory) noexcept {
+    const size_t capacity = memory.capacity();
+    if (capacity < 4096)
+      return;
+    std::scoped_lock lock(mutex_);
+    if (free_.size() >= 512 || bytes_ + capacity > kLimit)
+      return;
+    try {
+      free_.push_back(std::move(memory));
+      bytes_ += capacity;
+    } catch (...) {
+    }
+  }
+};
 struct CachedResource {
   std::shared_ptr<NativeImageBacking> backing;
   std::shared_ptr<NativeTextureHeaps::Block> texture_heap, staging_heap;
@@ -184,6 +231,7 @@ struct CachedResource {
   ~CachedResource() {
     if (staging_mapped)
       staging->Unmap(0, nullptr);
+    ShadowMemory::Get().Return(std::move(shadow));
   }
   D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
@@ -3790,6 +3838,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
       const uint64_t region_epoch =
           texture_watch.RangeEpoch(stream.address, stream.size);
       const auto found = buffer_versions.find(identity);
+      // A dynamic buffer is bound to its end, but the draw reads only the start.
+      const uint32_t used =
+          stream.used ? std::min(stream.used, stream.size) : stream.size;
+      const size_t known = found != buffer_versions.end()
+                               ? found->second.resource->shadow.size()
+                               : 0;
       bool version_hit = false;
       if (buffer_watch && texture_watch.watch) {
         // No write near a mesh that was compared not long ago.
@@ -3829,18 +3883,18 @@ void main(uint3 thread : SV_DispatchThreadID) {
         for (auto &range : frame_streams) {
           const uint64_t delta = uint64_t(stream.address) - range.address;
           if (stream.address < range.address ||
-              delta + stream.size > range.size)
+              delta + used > range.size)
             continue;
           bool same =
               buffer_watch && texture_watch.watch && version <= range.version &&
               !std::memcmp(range.resource->shadow.data() + delta, stream.data,
-                           stream.used);
+                           used);
           if (same)
             ++buffer_version_hits;
           else {
-            compare_bytes += stream.size;
+            compare_bytes += used;
             same = std::memcmp(range.resource->shadow.data() + delta,
-                               stream.data, stream.size) == 0;
+                               stream.data, used) == 0;
           }
           if (same) {
             d.vertices = range.resource;
@@ -3850,14 +3904,17 @@ void main(uint3 thread : SV_DispatchThreadID) {
           }
         }
       if (!d.vertices) {
-        hash_bytes += stream.size;
-        vkey = Mix(0, Mix(Mix(stream.address, stream.size),
-                          Hash(stream.data, std::min<size_t>(stream.size, 65536))));
-        d.vertices = GetBuffer(vkey, stream.data, stream.size, "single_vertex_stream");
+        // Only that start is copied. The whole buffers were 24 MB in each frame
+        // of a large level.
+        const uint32_t extent =
+            ironman::d3d12::UploadExtent(used, stream.size, known);
+        hash_bytes += extent;
+        vkey = Mix(0, Mix(Mix(Mix(stream.address, stream.size), extent),
+                          Hash(stream.data, std::min<size_t>(extent, 65536))));
+        d.vertices = GetBuffer(vkey, stream.data, extent, "single_vertex_stream");
         if (d.vertices->shadow.empty())
-          d.vertices->shadow.assign(stream.data, stream.data + stream.size);
-        frame_streams.push_back(
-            {stream.address, stream.size, d.vertices, version});
+          d.vertices->shadow = ShadowMemory::Get().Copy(stream.data, extent);
+        frame_streams.push_back({stream.address, extent, d.vertices, version});
       }
       if (buffer_watch && texture_watch.watch && !d.vertex_offset && !version_hit)
         buffer_versions[identity] = {{version, d.vertices}};
