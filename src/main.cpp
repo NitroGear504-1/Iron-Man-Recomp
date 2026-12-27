@@ -29,6 +29,7 @@
 #include "added_files.h"
 #include "graphics_menu.h"
 #include "portable.h"
+#include "slow_frames.h"
 #include "video_settings.h"
 #include "runtime/gameplay_replay.h"
 #include "runtime/flight_steering.h"
@@ -72,6 +73,7 @@ class IronmanApp : public rex::app::TitleApp {
       seconds = 0;
     std::jthread shutdown_timer;
     std::jthread frame_monitor;
+    std::jthread slow_frames([](std::stop_token stop) { ironman::WatchSlowFrames(stop); });
     std::jthread keyboard_mouse;
     std::jthread mouse_probe;
     std::jthread mouse_inject;

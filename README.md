@@ -3,6 +3,8 @@ This is a fork of NitroGear504-1's original recomp project, with several enhance
 [Cut content restored]
 >
 - The Iron Man Mark I suit is now playable in other missions, with flight and repulsors. The game's data suggests this was always planned, but removed. Uses Tin Can Armor icons as placeholders.
+- One Man Army: Long Beach, a mission left unfinished on the disc, unlocks after "On Defense". It uses the objectives of the Maggia mission, and replaces four enemy types that have no model in that level. Completing it is not recorded in the save.
+- The developers' Debug Archive: press X in the main menu to switch "Mission Archive" to it.
 
 [Enhancements]
 >

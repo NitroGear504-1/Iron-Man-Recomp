@@ -27,22 +27,17 @@
 #include <rex/settings_registry.h>
 
 #include "added_files.h"
+#include "long_beach_script.h"
 #include "suit_script.h"
 #include "video_menu_script.h"
 
 namespace ironman {
 namespace {
 
-template <typename T, size_t A, size_t B>
-constexpr std::array<T, A + B> Join(const std::array<T, A>& a, const std::array<T, B>& b) {
-  std::array<T, A + B> out{};
-  std::copy(a.begin(), a.end(), out.begin());
-  std::copy(b.begin(), b.end(), out.begin() + A);
-  return out;
-}
-
-constexpr auto kLabels = Join(video_menu::kLabels, suits::kLabels);
-constexpr auto kScripts = Join(video_menu::kScripts, suits::kScripts);
+constexpr auto kLabels =
+    Join(Join(video_menu::kLabels, suits::kLabels), long_beach::kLabels);
+constexpr auto kScripts =
+    Join(Join(video_menu::kScripts, suits::kScripts), long_beach::kScripts);
 
 struct Choice {
   std::string_view value;  // As in IronMan.toml.

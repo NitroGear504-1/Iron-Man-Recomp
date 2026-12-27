@@ -11,6 +11,7 @@
 #include <array>
 #include <string_view>
 
+#include "long_beach_script.h"
 #include "script_edit.h"
 
 namespace ironman::suits {
@@ -36,6 +37,7 @@ inline constexpr std::array<Label, 6> kLabels = {{
 // whose weapons it has.
 inline constexpr std::string_view kSuitRegistry = R"lua(local SUIT_DEFAULT = "defaultsuit"
 
+local PC_SUIT_ROWS = 7
 local PC_MARK1 = "escapesuit"
 local PC_MARK1_NAMES = {
 	["DisplayName"] = "Mark I",
@@ -82,7 +84,7 @@ end
 inline constexpr Edit kUseSuitRegistry = {"_G.director.self.sidecarMgr.self.suitRegTree",
                                           "_G.PC_suitRegTree", true};
 
-inline constexpr std::array kScreen = {
+inline constexpr std::array kSuitScreen = {
     kUseSuitRegistry,  // First, so that it does not change the text added below.
     Edit{"local SUIT_DEFAULT = \"defaultsuit\"\n", kSuitRegistry},
     // The story kept the default suit until it was completed.
@@ -111,17 +113,26 @@ inline constexpr std::array kScreen = {
 		end
 	end
 )lua"},
-    // There can be nine suits now, and the menu has eight buttons.
+    // There can be nine suits now. The menu has eight buttons, but the panel is
+    // cut off below the seventh, so the list scrolls through seven.
     Edit{R"lua(	for i = 1, self.totalNumSuits do
 		local suitKeyName = self.suits[i]
 )lua",
-         R"lua(	self.suitsAbove = math.max(math.min(self.suitsAbove or 0, self.CurrentSuit - 1), self.CurrentSuit - self.maxButtons)
-	for i = 1, math.min(self.totalNumSuits, self.maxButtons) do
+         R"lua(	local rows = math.min(self.totalNumSuits, PC_SUIT_ROWS)
+	self.suitsAbove = math.max(math.min(self.suitsAbove or 0, self.CurrentSuit - 1), self.CurrentSuit - rows)
+	if self.totalNumSuits > PC_SUIT_ROWS then
+		menuChild.properties.MenuName = stringTable.lookup("sUI_EVOLUTION_SUIT_SELECTION") .. " " .. self.CurrentSuit .. "/" .. self.totalNumSuits
+	end
+	for i = 1, rows do
 		local suitKeyName = self.suits[self.suitsAbove + i]
+)lua"},
+    Edit{R"lua(	for i =  self.totalNumSuits + 1, self.maxButtons do
+)lua",
+         R"lua(	for i = rows + 1, self.maxButtons do
 )lua"},
     Edit{R"lua(						self.screenMenu[self.SCREENS.Suit]:SetSelection(self.CurrentSuit)
 )lua",
-         R"lua(						if self.totalNumSuits > self.maxButtons then
+         R"lua(						if self.totalNumSuits > PC_SUIT_ROWS then
 							self:DisplaySuits()
 						end
 						self.screenMenu[self.SCREENS.Suit]:SetSelection(self.CurrentSuit - (self.suitsAbove or 0))
@@ -245,7 +256,7 @@ inline constexpr std::array kBody = {
 
 // The title has armor and thrusters, flight included, for a Mark I at every
 // tech level, but no weapons. Those are the Mark II's.
-inline constexpr std::array kProfile = {
+inline constexpr std::array kSuitProfile = {
     Edit{R"lua(					ironman.self:EvolutionSetup( slot, moduleName )
 )lua",
          R"lua(					if suit == "escapesuit" and slot ~= _G.aiPlayerHook.EvolutionType.Armor and slot ~= _G.aiPlayerHook.EvolutionType.Thrusters then
@@ -254,6 +265,10 @@ inline constexpr std::array kProfile = {
 					ironman.self:EvolutionSetup( slot, moduleName )
 )lua"},
 };
+
+// One script takes one list of edits, and these two have some for Long Beach.
+inline constexpr auto kScreen = Join(kSuitScreen, long_beach::kBriefing);
+inline constexpr auto kProfile = Join(kSuitProfile, long_beach::kProfile);
 
 inline constexpr std::array<Script, 8> kScripts = {{
     {"local Evolution = {", kScreen},

@@ -4,6 +4,8 @@
 // never changed.
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -66,6 +68,15 @@ struct Script {
   std::string_view start;  // The first text of the script.
   std::span<const Edit> edits;
 };
+
+// Lists of edits, scripts or labels, one after the other.
+template <typename T, size_t A, size_t B>
+constexpr std::array<T, A + B> Join(const std::array<T, A>& a, const std::array<T, B>& b) {
+  std::array<T, A + B> out{};
+  std::copy(a.begin(), a.end(), out.begin());
+  std::copy(b.begin(), b.end(), out.begin() + A);
+  return out;
+}
 
 // Applies every edit, or returns nothing when the text is not the expected one.
 inline std::optional<std::string> EditScript(const Script& script, std::string_view source) {

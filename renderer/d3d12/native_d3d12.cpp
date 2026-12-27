@@ -41,6 +41,7 @@
 #include "async_trace.h"
 #include "edram_layout.h"
 #include "geometry_arena.h"
+#include "mesh_check.h"
 #include "gpu_draw.h"
 #include "frame_store.h"
 #include "gpu_texture_upload.h"
@@ -59,6 +60,7 @@ namespace edram = ironman::edram;
 using Clock = std::chrono::steady_clock;
 std::atomic<bool> replay_armed{false}, replay_capture{false};
 std::atomic<uint64_t> replay_frame{0}, replay_rejects{0};
+std::atomic<uint64_t> frames_ended{0};
 std::atomic<bool> renderer_failed{false};
 // Host pixels per guest pixel on each axis. Guest coordinates, EDRAM layout and
 // CachedResource/target sizes stay in guest pixels everywhere; only host
@@ -1086,13 +1088,12 @@ struct Renderer {
   };
   std::unordered_map<uint64_t, TextureVersion> texture_versions;
   // Vertices are also compared with guest memory, since a page version can miss
-  // a write. A mesh that did not change in many frames is compared once in a
-  // frame, not in each of its draws. Dynamic vertices never get there.
+  // a write. A mesh that did not change in many frames is not compared in each
+  // of its draws. Dynamic vertices never get there. See mesh_check.h.
   struct BufferVersion : TextureVersion {
-    uint64_t compared_frame = 0, region_epoch = 0;
-    uint32_t compared_bytes = 0, unchanged_frames = 0;
+    uint64_t region_epoch = 0;
+    ironman::d3d12::MeshCheck check;
   };
-  static constexpr uint32_t kSteadyFrames = 30;
   std::unordered_map<uint64_t, BufferVersion> buffer_versions;
   std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> pipelines;
   struct PipelineSlot {
@@ -3791,12 +3792,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
       const auto found = buffer_versions.find(identity);
       bool version_hit = false;
       if (buffer_watch && texture_watch.watch) {
-        // No write near a mesh compared before in this frame.
+        // No write near a mesh that was compared not long ago.
         if (found != buffer_versions.end() &&
             found->second.region_epoch == region_epoch &&
-            found->second.compared_frame == frame &&
-            found->second.compared_bytes >= stream.used &&
-            found->second.unchanged_frames >= kSteadyFrames) {
+            found->second.check.Holds(frame, stream.address, stream.used)) {
           version_hit = true;
           d.vertices = found->second.resource;
           d.vertices->last_frame = frame;
@@ -3810,19 +3809,14 @@ void main(uint3 thread : SV_DispatchThreadID) {
           auto &cached = found->second;
           // A page version can miss a guest write, so also compare what
           // this draw reads (the saving popup froze on stale vertices).
-          const bool compared = cached.compared_frame == frame &&
-                                cached.compared_bytes >= stream.used &&
-                                cached.unchanged_frames >= kSteadyFrames;
+          const bool compared =
+              cached.check.Holds(frame, stream.address, stream.used);
           version_hit = compared ||
                         !std::memcmp(cached.resource->shadow.data(), stream.data,
                                      stream.used);
           if (version_hit) {
-            if (cached.compared_frame != frame) {
-              cached.compared_frame = frame;
-              cached.compared_bytes = 0;
-              ++cached.unchanged_frames;
-            }
-            cached.compared_bytes = std::max(cached.compared_bytes, stream.used);
+            if (!compared)
+              cached.check.Matched(frame, stream.used);
             cached.region_epoch = region_epoch;
             d.vertices = cached.resource;
             d.vertices->last_frame = frame;
@@ -7551,6 +7545,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                       float(entry & 1023) / 1023.0f, 1};
     }
     job.snapshot = frame == snapshot_frame;
+    frames_ended.fetch_add(1, std::memory_order_relaxed);
     if (replay_active)
       replay_frame.store(frame, std::memory_order_relaxed);
     job.capture_bindings = CaptureWindow();
@@ -7902,6 +7897,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
   }
 } renderer;
 extern "C" void IronManReplayArm() { replay_armed.store(true); }
+extern "C" uint64_t IronManFramesEnded() {
+  return frames_ended.load(std::memory_order_relaxed);
+}
 extern "C" uint64_t IronManReplayFrame() { return replay_frame.load(); }
 extern "C" uint64_t IronManReplayRejects() { return replay_rejects.load(); }
 extern "C" bool IronManReplayFatal() { return renderer_failed.load(); }

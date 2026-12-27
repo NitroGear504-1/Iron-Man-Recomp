@@ -79,6 +79,8 @@ IRONMAN_BACKEND_API void IronManCpuMetric(uint32_t stage, double milliseconds);
 IRONMAN_BACKEND_API bool IronManMetadataEnabled();
 IRONMAN_BACKEND_API void IronManTestInput(double seconds, uint32_t phase, uint64_t tick);
 IRONMAN_BACKEND_API void IronManReplayArm();
+// Frames the title has finished since the start.
+IRONMAN_BACKEND_API uint64_t IronManFramesEnded();
 IRONMAN_BACKEND_API uint64_t IronManReplayFrame();
 IRONMAN_BACKEND_API uint64_t IronManReplayRejects();
 IRONMAN_BACKEND_API bool IronManReplayFatal();
