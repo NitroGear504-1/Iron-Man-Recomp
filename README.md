@@ -1,3 +1,30 @@
+This is a recomp of NitroGear504-1's original project, with several enhancements.
+
+[Cut content restored]
+>
+- The Iron Man Mark I suit is now playable in other missions, with flight and repulsors. The game's data suggests this was always planned, but removed. Uses Tin Can Armor icons as placeholders.
+
+[Enhancements]
+>
+- You can now use other suits without finishing the mission first.
+- Hulkbuster armor unlocked by default.
+>
+[InGame Graphics Menu]
+>
+- Resolution options
+- Aniso Filtering up to 16x
+- Draw Distance
+- Shadow Resolution
+
+[Bug fixes]
+>
+- Fixed draw distance
+- Fixed several performance issues (issues are being fixed per level, could take some time)
+- Fixed overexposure
+- Fixed low res blocks when using high resolutions
+
+=================================ORIGINAL README.md=================================
+>
 <div align="center">
 
 <img src="docs/assets/iron-man-recomp-banner.svg" alt="Iron Man Recomp — unofficial work in progress, Windows x64, no game files or binaries; abstract project banner" width="100%">
