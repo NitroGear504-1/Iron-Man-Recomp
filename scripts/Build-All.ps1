@@ -121,6 +121,9 @@ try {
     $arguments = @('-SdkSource', $sdk, '-GameRoot', $GameRoot, '-Jobs', "$Jobs")
     if ($Clean) { $arguments += '-Clean' }
     Invoke-Stage 'Build.ps1' $arguments
+    # Play.bat does not need this part, so a problem with it is no failed build.
+    try { Invoke-Stage 'Make-Portable.ps1' @('-InPlace') }
+    catch { Write-Warning "The build is fine, but IronMan.exe cannot be started directly yet: $($_.Exception.Message)" }
 
     $exe = Join-Path $workspace 'out/native-release/runtime/IronMan.exe'
     Write-Step "BUILD SUCCEEDED: $exe"

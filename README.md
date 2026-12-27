@@ -142,17 +142,20 @@ If a build fails, the full log is in `.local\logs`.
 
 ### Optional: portable folder
 
-After a build, run `Make-Portable.bat`. It makes `dist\IronMan-Portable`, which runs on its own without this project:
+After a build, `out\native-release\runtime` runs on its own, without this project and from any place you move it to:
 
 ```
-IronMan-Portable\
+runtime\
   IronMan.exe and its .dll files
-  game\        your extracted game, with game\Default.xex
-  user\        saves and settings
-  ps3-files\   optional, for the Ultimate suit
+  disc_path.txt  the folder with the game, normally just: game
+  game\          your extracted game, with game\Default.xex
+  user\          saves and settings
+  ps3-files\     optional, for the Ultimate suit
 ```
 
-Put your game into `game` and start `IronMan.exe`. To keep the saves you made with `Play.bat`, copy the contents of `runtime\user` into `user`. After a new build, run `Make-Portable.bat` again: it replaces only the program files. The folder is meant for your own use, because `IronMan.exe` contains code translated from the game.
+Put your game into `game` and start `IronMan.exe`. A path in `disc_path.txt` without a drive starts at the folder of `IronMan.exe`, so it stays right when the folder moves. A full path works too. To keep the saves you made with `Play.bat`, copy the contents of `runtime\user` in the project into this `user` folder.
+
+`Make-Portable.bat` makes the same folder without the debug files in `dist\IronMan-Portable`. Run it again after a new build: it replaces only the program files. The folder is meant for your own use, because `IronMan.exe` contains code translated from the game.
 
 ### Optional: Ultimate suit
 

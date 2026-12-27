@@ -10,12 +10,13 @@ if($RawMouse -and !$KeyboardMouse){throw '-RawMouse requires -KeyboardMouse'}
 . "$PSScriptRoot/Local-Environment.ps1" -IgnoreLocalSettings:([bool]$RuntimeRoot)
 $taskRoot=$workspace
 # -PortableFile starts nothing. It writes the settings below to that file for the
-# portable build, whose executable reads them itself. {app} is its own folder.
+# portable build, whose executable reads them itself. {app} is its own folder and
+# {game} is the folder that its disc_path.txt names.
 if ($PortableFile) {
   if ($DeveloperMission -or $ListDeveloperMissions -or $RuntimeRoot -or $UserRoot -or $CacheRoot -or $CaptureRoot -or $GameRoot) {
     throw '-PortableFile uses its own folders and starts the normal game.'
   }
-  $GameRoot = '{app}\game'
+  $GameRoot = '{game}'
 } elseif (!$ListDeveloperMissions) {
   $GameRoot = Get-LocalPath GameRoot $GameRoot 'extracted_game'
   if (!(Test-Path -LiteralPath (Join-Path $GameRoot 'Default.xex') -PathType Leaf)) {
@@ -201,7 +202,7 @@ foreach($taskName in $taskPC.csvFlags){$taskInfo.Environment[$taskName]='0'}
 # even if a developer command line was left in the SDK settings or environment.
 $taskInfo.ArgumentList.Add("--kernel.command_line=$TitleArguments")
 if ($PortableFile) {
-  $taskLines = @('# Written by scripts/Make-Portable.ps1. {app} is the folder of IronMan.exe.')
+  $taskLines = @('# Written by scripts/Make-Portable.ps1. {app} is the folder of IronMan.exe, {game} the one in disc_path.txt.')
   $taskLines += $taskInfo.Environment.Keys | Where-Object { $_ -like 'IRONMAN_*' } | Sort-Object |
     ForEach-Object { "env $_=$($taskInfo.Environment[$_])" }
   $taskLines += $taskInfo.ArgumentList | ForEach-Object { "arg $_" }

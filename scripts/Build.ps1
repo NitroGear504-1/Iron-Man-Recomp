@@ -29,6 +29,14 @@ if ($Clean -and (Test-Path -LiteralPath $buildDirectory)) {
             throw "Cannot clean through a redirected directory: $directory"
         }
     }
+    # The build folder can also be played from, so it can hold saves and a game.
+    foreach ($name in 'game', 'user', 'ps3-files') {
+        $kept = Join-Path $buildDirectory "runtime/$name"
+        if (Get-ChildItem -LiteralPath $kept -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object Name -ne 'README.txt' | Select-Object -First 1) {
+            throw "-Clean would delete your files in '$kept'. Move that folder away first."
+        }
+    }
     Remove-Item -LiteralPath $buildDirectory -Recurse -Force
 }
 Assert-IronManCompilerCache `
