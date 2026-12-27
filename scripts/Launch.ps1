@@ -1,4 +1,4 @@
-param([ValidateSet('auto','on','off','tone')][string]$TitleGammaMode='auto',[ValidateRange(0,600)][int]$TestSeconds=0,[string]$TitleArguments,[switch]$Synchronous,[switch]$Metadata,[switch]$Capture,[switch]$Diagnostics,[switch]$OriginalTone,[switch]$HDR,[switch]$Telemetry,[switch]$VisualSnapshot,[double]$ShadowLift=0.72,[double]$HighlightRoll=0.42,[double]$Exposure=1.16,[ValidateRange(0.1,2.0)][double]$GuestMaterialScale=1.0,[switch]$DumpDraws,[switch]$GuestShaderDump,[switch]$ClearCache,[switch]$KeyboardMouse,[ValidateRange(0.01,100.0)][double]$MouseSensitivity=1.0,[switch]$InvertMouseY,[switch]$MouseProbe,[switch]$MouseProbeInject,[switch]$RawMouse,[switch]$MouseSteps,[switch]$MouseTrace,[switch]$MouseAxisTrace,[switch]$CameraProbe,[switch]$ActorProbe,[switch]$NativeCamera,[switch]$AxisMouse,[switch]$CameraTrace,[switch]$InputProbe,[switch]$ContinuousMouse,[ValidateSet('horizontal','vertical','diagonal','circle','eight','reverse','alternating','small')][string]$MousePattern='horizontal',[ValidateRange(-1,7)][int]$MouseDirection=-1,[ValidateSet('constant','ramp','sinus')][string]$MouseProfile='constant',[ValidateRange(1,4000)][int]$MouseRate=500,[ValidateRange(1,300)][int]$MouseSeconds=10,[ValidateRange(0.1,64.0)][double]$MouseStep=2.0,[switch]$ForceInputCapture,[string]$DeveloperMission,[switch]$ListDeveloperMissions,[string]$GameRoot,[switch]$Wait,[ValidateSet("Legacy","PC")][string]$ControlProfile="PC",[string]$RuntimeRoot,[string]$UserRoot,[string]$CacheRoot,[string]$CaptureRoot,[switch]$BriefingReadback,[switch]$MarkerReadback)
+param([ValidateSet('auto','on','off','tone')][string]$TitleGammaMode='auto',[ValidateRange(0,600)][int]$TestSeconds=0,[string]$TitleArguments,[switch]$Synchronous,[switch]$Metadata,[switch]$Capture,[switch]$Diagnostics,[switch]$OriginalTone,[switch]$HDR,[switch]$Telemetry,[switch]$VisualSnapshot,[double]$ShadowLift=0.72,[double]$HighlightRoll=0.42,[double]$Exposure=1.16,[ValidateRange(0.1,2.0)][double]$GuestMaterialScale=1.0,[switch]$DumpDraws,[switch]$GuestShaderDump,[switch]$ClearCache,[switch]$KeyboardMouse,[ValidateRange(0.01,100.0)][double]$MouseSensitivity=1.0,[switch]$InvertMouseY,[switch]$MouseProbe,[switch]$MouseProbeInject,[switch]$RawMouse,[switch]$MouseSteps,[switch]$MouseTrace,[switch]$MouseAxisTrace,[switch]$CameraProbe,[switch]$ActorProbe,[switch]$NativeCamera,[switch]$AxisMouse,[switch]$CameraTrace,[switch]$InputProbe,[switch]$ContinuousMouse,[ValidateSet('horizontal','vertical','diagonal','circle','eight','reverse','alternating','small')][string]$MousePattern='horizontal',[ValidateRange(-1,7)][int]$MouseDirection=-1,[ValidateSet('constant','ramp','sinus')][string]$MouseProfile='constant',[ValidateRange(1,4000)][int]$MouseRate=500,[ValidateRange(1,300)][int]$MouseSeconds=10,[ValidateRange(0.1,64.0)][double]$MouseStep=2.0,[switch]$ForceInputCapture,[string]$DeveloperMission,[switch]$ListDeveloperMissions,[string]$GameRoot,[switch]$Wait,[ValidateSet("Legacy","PC")][string]$ControlProfile="PC",[string]$RuntimeRoot,[string]$UserRoot,[string]$CacheRoot,[string]$CaptureRoot,[switch]$BriefingReadback,[switch]$MarkerReadback,[string]$PortableFile)
 $ErrorActionPreference='Stop'
 if($HDR){throw 'Custom HDR was removed; this build uses the original color path.'}
 if($Telemetry -and ($Diagnostics -or $Metadata -or $Capture -or $TestSeconds)) {throw '-Telemetry uses real controls with no debug layer, captures, metadata dump or automatic exit. Press F6 in gameplay.'}
@@ -9,7 +9,14 @@ if($ControlProfile -eq 'PC'){
 if($RawMouse -and !$KeyboardMouse){throw '-RawMouse requires -KeyboardMouse'}
 . "$PSScriptRoot/Local-Environment.ps1" -IgnoreLocalSettings:([bool]$RuntimeRoot)
 $taskRoot=$workspace
-if (!$ListDeveloperMissions) {
+# -PortableFile starts nothing. It writes the settings below to that file for the
+# portable build, whose executable reads them itself. {app} is its own folder.
+if ($PortableFile) {
+  if ($DeveloperMission -or $ListDeveloperMissions -or $RuntimeRoot -or $UserRoot -or $CacheRoot -or $CaptureRoot -or $GameRoot) {
+    throw '-PortableFile uses its own folders and starts the normal game.'
+  }
+  $GameRoot = '{app}\game'
+} elseif (!$ListDeveloperMissions) {
   $GameRoot = Get-LocalPath GameRoot $GameRoot 'extracted_game'
   if (!(Test-Path -LiteralPath (Join-Path $GameRoot 'Default.xex') -PathType Leaf)) {
     throw 'Missing Default.xex. Set GameRoot or pass -GameRoot with your local extracted game.'
@@ -35,14 +42,24 @@ if($DeveloperMission -or $ListDeveloperMissions){
 }
 if(!$PSBoundParameters.ContainsKey('HDR')){$HDR=[bool](Get-Content (Join-Path $taskRoot 'config/IronMan-native.json') -Raw|ConvertFrom-Json).hdr}
 $taskRuntime=if($RuntimeRoot){$RuntimeRoot}else{Join-Path $taskRoot 'out/native-release/runtime'}
-if(Get-Process IronMan,ironman_recomp,ironman_native_stage* -ErrorAction SilentlyContinue){throw 'Close the running title first'}
+if(!$PortableFile -and (Get-Process IronMan,ironman_recomp,ironman_native_stage* -ErrorAction SilentlyContinue)){throw 'Close the running title first'}
 if (!(Test-Path -LiteralPath (Join-Path $taskRuntime 'IronMan.exe') -PathType Leaf)) {
   throw 'Run Build.ps1 before launching.'
 }
-$taskCacheRoot = Get-LocalPath CacheRoot $CacheRoot 'out/cache'
-$taskCaptureRoot = Get-LocalPath CaptureRoot $CaptureRoot 'captures'
-$taskOutput = Join-Path $taskCaptureRoot (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
-if ($ClearCache) {
+if ($PortableFile) {
+  $taskRuntime = '{app}'
+  $taskCacheRoot = '{app}\cache'
+  $taskOutput = '{app}\logs\latest'
+  $taskUserRoot = '{app}\user'
+  $taskPs3Files = '{app}\ps3-files'
+} else {
+  $taskCacheRoot = Get-LocalPath CacheRoot $CacheRoot 'out/cache'
+  $taskCaptureRoot = Get-LocalPath CaptureRoot $CaptureRoot 'captures'
+  $taskOutput = Join-Path $taskCaptureRoot (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
+  $taskUserRoot = Get-LocalPath UserRoot $UserRoot 'runtime/user'
+  $taskPs3Files = Get-LocalPath Ps3Files '' 'ps3-files'
+}
+if ($ClearCache -and !$PortableFile) {
   $cacheDir = Join-Path $taskCacheRoot 'pipelines'
   if (Test-Path -LiteralPath $cacheDir) {
     if ((Get-Item -LiteralPath $cacheDir).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -51,8 +68,7 @@ if ($ClearCache) {
     Remove-Item -LiteralPath $cacheDir -Recurse -Force
   }
 }
-New-Item -ItemType Directory -Force -Path $taskOutput | Out-Null
-$taskUserRoot = Get-LocalPath UserRoot $UserRoot 'runtime/user'
+if (!$PortableFile) { New-Item -ItemType Directory -Force -Path $taskOutput | Out-Null }
 # Settings changed in the game's menus. Kept out of the build tree, which a clean
 # build deletes, and shared with developer mission runs, which isolate saves only.
 $taskConfigFile = Join-Path $taskUserRoot 'IronMan.toml'
@@ -70,6 +86,12 @@ $taskRecordStatus = $Wait -and $env:IRONMAN_GRD_MODE -eq 'record'
 $taskInfo.RedirectStandardError = $taskRecordStatus
 if ($RuntimeRoot) {
   $taskInfo.WorkingDirectory = $taskOutput
+}
+if ($PortableFile) {
+  # Only what this script sets goes into the file, not what this window has set.
+  foreach ($taskName in @($taskInfo.Environment.Keys | Where-Object { $_ -like 'IRONMAN_*' })) {
+    $null = $taskInfo.Environment.Remove($taskName)
+  }
 }
 $taskInfo.ArgumentList.Add("--app.config_file=$taskConfigFile")
 $taskInfo.Environment['IRONMAN_VISUAL_SNAPSHOT']=$(if($VisualSnapshot){'1'}else{'0'})
@@ -117,7 +139,7 @@ $taskInfo.Environment['IRONMAN_TEST_MOVEMENT_ONLY']=if (
 $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE']='1'
 # The Ultimate suit, from the player's own PlayStation 3 file in ps3-files. The
 # game converts it into the cache. The game folder itself is never changed.
-$taskInfo.Environment['IRONMAN_PS3_FILES']=Get-LocalPath Ps3Files '' 'ps3-files'
+$taskInfo.Environment['IRONMAN_PS3_FILES']=$taskPs3Files
 $taskInfo.Environment['IRONMAN_GAME_FILES']=$GameRoot
 $taskInfo.Environment['IRONMAN_ADDED_FILES']=Join-Path $taskCacheRoot 'converted-suits'
 $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE_PROBE']='0'
@@ -178,6 +200,14 @@ foreach($taskName in $taskPC.csvFlags){$taskInfo.Environment[$taskName]='0'}
 # An explicit empty value keeps normal boot on the guest's own menu path,
 # even if a developer command line was left in the SDK settings or environment.
 $taskInfo.ArgumentList.Add("--kernel.command_line=$TitleArguments")
+if ($PortableFile) {
+  $taskLines = @('# Written by scripts/Make-Portable.ps1. {app} is the folder of IronMan.exe.')
+  $taskLines += $taskInfo.Environment.Keys | Where-Object { $_ -like 'IRONMAN_*' } | Sort-Object |
+    ForEach-Object { "env $_=$($taskInfo.Environment[$_])" }
+  $taskLines += $taskInfo.ArgumentList | ForEach-Object { "arg $_" }
+  Set-Content -LiteralPath $PortableFile -Value $taskLines -Encoding utf8NoBOM
+  return
+}
 if($Telemetry){
  $taskMonitor=[Diagnostics.ProcessStartInfo]::new()
  $taskMonitor.FileName=Join-Path $PSHOME 'pwsh.exe'

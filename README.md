@@ -140,6 +140,20 @@ If your game is in another folder, create the file `.local\development.psd1` wit
 
 If a build fails, the full log is in `.local\logs`.
 
+### Optional: portable folder
+
+After a build, run `Make-Portable.bat`. It makes `dist\IronMan-Portable`, which runs on its own without this project:
+
+```
+IronMan-Portable\
+  IronMan.exe and its .dll files
+  game\        your extracted game, with game\Default.xex
+  user\        saves and settings
+  ps3-files\   optional, for the Ultimate suit
+```
+
+Put your game into `game` and start `IronMan.exe`. To keep the saves you made with `Play.bat`, copy the contents of `runtime\user` into `user`. After a new build, run `Make-Portable.bat` again: it replaces only the program files. The folder is meant for your own use, because `IronMan.exe` contains code translated from the game.
+
 ### Optional: Ultimate suit
 
 The Ultimate suit is only on the PlayStation 3 version. If you own that version, copy `IronMan_Ultimate.pkg` from `PS3_GAME/USRDIR` of your own disc into the [`ps3-files`](ps3-files/README.txt) folder. The game converts it at the next start and adds the suit to the suit selection menu. Without the file the suit is not listed. This project does not include any part of it.

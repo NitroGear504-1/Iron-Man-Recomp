@@ -28,6 +28,7 @@
 #include "native_mouse_camera.h"
 #include "added_files.h"
 #include "graphics_menu.h"
+#include "portable.h"
 #include "video_settings.h"
 #include "runtime/gameplay_replay.h"
 #include "runtime/flight_steering.h"
@@ -608,4 +609,15 @@ class IronmanApp : public rex::app::TitleApp {
   }
 };
 
-REX_TITLE_APP(IronmanApp)
+static int IronmanEntry(const rex::CLIArgList& args) {
+  // First, because the libraries read their settings as they start.
+  const auto prepared = ironman::PreparePortable(args);
+  if (!prepared)
+    return 1;
+  IronmanApp app;
+  if (app.Init(*prepared) && app.LaunchTitle())
+    app.Run();
+  return app.Shutdown();
+}
+
+REX_DETAIL_ENTRY_POINTS(IronmanEntry)

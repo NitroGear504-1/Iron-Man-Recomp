@@ -20,8 +20,8 @@ that version, you can use the suit here. This project does not include it.
 To take the suit out again, delete the files from this folder. Your PlayStation 3
 files and your game folder are never changed.
 
-If the suit does not show up, look for "Ultimate suit" in IronMan_001.log in the
-newest folder in captures.
+If the suit does not show up, look for "Ultimate suit" in IronMan_001.log. It is
+in the newest folder in captures, or in logs\latest in the portable version.
 
 SPDX-FileCopyrightText: Copyright (C) 2026 NitroGear504
 SPDX-License-Identifier: GPL-3.0-only
