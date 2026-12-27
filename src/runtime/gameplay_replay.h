@@ -3,10 +3,15 @@
 #include <rex/hid/input_system.h>
 #include <rex/xam/input.h>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <thread>
 
 namespace ironman::replay {
+
+// Set while an in-game menu owns the mouse, so moving over it does not turn the
+// camera behind it.
+inline std::atomic<bool> menu_owns_pointer{false};
 
 bool Active();
 bool Playback();

@@ -12,7 +12,54 @@ struct IronManDrawInfo {
   uint64_t vs_hash, ps_hash;
   uint32_t indexed, vertex_format_mask, memexport;
 };
+// Player video options that apply while the game runs.
+struct IronManVideoOptions {
+  bool vsync = false, keep_aspect = true;
+  uint32_t anisotropy = 1;
+  float brightness = 1;
+};
+struct IronManVideoStatus {
+  uint32_t render_width = 0, render_height = 0, output_width = 0,
+           output_height = 0;
+};
+// One frame of the in-game menus. Pointers are only read during the call.
+struct IronManOverlayVertex {
+  float x, y, u, v;
+  uint32_t color;
+};
+struct IronManOverlayDraw {
+  uint32_t index_count, first_index;
+  int32_t base_vertex;
+  uint64_t texture;
+  float clip[4];
+};
+struct IronManOverlayTexture {
+  uint64_t id;
+  uint32_t width, height;
+  const uint8_t *rgba;
+};
+struct IronManOverlayFrame {
+  const IronManOverlayVertex *vertices;
+  const uint16_t *indices;
+  const IronManOverlayDraw *draws;
+  const IronManOverlayTexture *created;
+  const uint64_t *destroyed;
+  uint32_t vertex_count, index_count, draw_count, created_count,
+      destroyed_count;
+  float width, height;
+};
 extern "C" {
+// Chooses the rendering scale over 1280x720, or 0 to fit the window's display.
+// Call before IronManInitialize; the scale is fixed for the process.
+IRONMAN_BACKEND_API void IronManSelectRenderScale(void *hwnd, uint32_t scale);
+IRONMAN_BACKEND_API uint32_t IronManRenderScale();
+// The mean color, 0 to 1, of the image the title measures its exposure from.
+// False until a frame has one.
+IRONMAN_BACKEND_API bool IronManSceneMeter(float mean[4]);
+IRONMAN_BACKEND_API void IronManSetVideoOptions(const IronManVideoOptions *options);
+IRONMAN_BACKEND_API void IronManGetVideoStatus(IronManVideoStatus *status);
+// A null frame hides the menus.
+IRONMAN_BACKEND_API void IronManSubmitOverlay(const IronManOverlayFrame *frame);
 IRONMAN_BACKEND_API bool IronManInitialize(void *hwnd);
 IRONMAN_BACKEND_API void IronManShutdown();
 IRONMAN_BACKEND_API void IronManHook(uint32_t address, const uint32_t *args, uint32_t lr,
@@ -45,11 +92,30 @@ struct IronManCpuScope {
   uint32_t stage;
   std::chrono::steady_clock::time_point start =
       std::chrono::steady_clock::now();
+  // Reading the clock for each part of thousands of draws takes longer than
+  // some of the parts. Sampled measures one draw of 16 and counts it 16 times.
+  struct Sampled {};
+  uint32_t weight = 1;
   explicit IronManCpuScope(uint32_t value) : stage(value) {}
+  IronManCpuScope(uint32_t value, Sampled) : stage(value), start{} {
+    static thread_local uint32_t draw = 0;
+    weight = draw++ % 16 ? 0 : 16;
+    if (weight) start = std::chrono::steady_clock::now();
+  }
+  // From here on the time is measured whether this draw is sampled or not.
+  void Exact(uint32_t value) {
+    Next(value);
+    weight = 1;
+    start = std::chrono::steady_clock::now();
+  }
   void Next(uint32_t value) {
+    if (!weight) {
+      stage = value;
+      return;
+    }
     const auto now = std::chrono::steady_clock::now();
     IronManCpuMetric(
-        stage, std::chrono::duration<double, std::milli>(now - start).count());
+        stage, weight * std::chrono::duration<double, std::milli>(now - start).count());
     start = now;
     stage = value;
   }

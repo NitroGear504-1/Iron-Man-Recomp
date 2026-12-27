@@ -53,6 +53,9 @@ if ($ClearCache) {
 }
 New-Item -ItemType Directory -Force -Path $taskOutput | Out-Null
 $taskUserRoot = Get-LocalPath UserRoot $UserRoot 'runtime/user'
+# Settings changed in the game's menus. Kept out of the build tree, which a clean
+# build deletes, and shared with developer mission runs, which isolate saves only.
+$taskConfigFile = Join-Path $taskUserRoot 'IronMan.toml'
 if($DeveloperMission){
   # A direct level boot can update the guest profile. Give each developer run
   # a fresh XAM content/profile root; never copy or open the campaign saves.
@@ -67,8 +70,8 @@ $taskRecordStatus = $Wait -and $env:IRONMAN_GRD_MODE -eq 'record'
 $taskInfo.RedirectStandardError = $taskRecordStatus
 if ($RuntimeRoot) {
   $taskInfo.WorkingDirectory = $taskOutput
-  $taskInfo.ArgumentList.Add("--app.config_file=$(Join-Path $taskUserRoot 'IronMan.toml')")
 }
+$taskInfo.ArgumentList.Add("--app.config_file=$taskConfigFile")
 $taskInfo.Environment['IRONMAN_VISUAL_SNAPSHOT']=$(if($VisualSnapshot){'1'}else{'0'})
 $taskInfo.Environment['IRONMAN_MANUAL_TELEMETRY']='0'
 $taskInfo.Environment['IRONMAN_NATIVE_PIPELINE_CACHE']=Join-Path $taskCacheRoot $(if($HDR){'hdr-pipelines'}else{'pipelines'})
@@ -112,6 +115,11 @@ $taskInfo.Environment['IRONMAN_TEST_MOVEMENT_ONLY']=if (
     $env:IRONMAN_GRD_MODE -eq 'record' -and $env:IRONMAN_GRD_FIXTURE -eq '1'
 ) { '1' } else { '0' }
 $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE']='1'
+# The Ultimate suit, from the player's own PlayStation 3 file in ps3-files. The
+# game converts it into the cache. The game folder itself is never changed.
+$taskInfo.Environment['IRONMAN_PS3_FILES']=Get-LocalPath Ps3Files '' 'ps3-files'
+$taskInfo.Environment['IRONMAN_GAME_FILES']=$GameRoot
+$taskInfo.Environment['IRONMAN_ADDED_FILES']=Join-Path $taskCacheRoot 'converted-suits'
 $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE_PROBE']='0'
 $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE_PROBE_INJECT']='0'
 $taskInfo.Environment['IRONMAN_NATIVE_MOUSE']='1'
@@ -138,7 +146,7 @@ $taskInfo.Environment['IRONMAN_MOUSE_INJECT_PROFILE']=$MouseProfile
 $taskInfo.Environment['IRONMAN_MOUSE_INJECT_SECONDS']=[string]$MouseSeconds
 $taskInfo.Environment['IRONMAN_MOUSE_INJECT_STEP']=[string]$MouseStep
 foreach($taskArg in @(
- '--gpu.driver=null','--gpu.vsync=false','--gpu.frame_limit=0','--ui.window_width=1280','--ui.window_height=720',
+ '--gpu.driver=null','--gpu.vsync=false','--gpu.frame_limit=0',
  '--ui.video_mode_width=1280','--ui.video_mode_height=720','--ui.video_mode_refresh_rate=60',
  '--title.game_writable=false','--runtime.writable_code_segments=false','--apu.max_queued_frames=32',
  "--title.game_root=$GameRoot",
@@ -147,6 +155,9 @@ foreach($taskArg in @(
  "--app.log_root=$taskOutput",
  "--hid.sdl.mappings_file=$(Join-Path $taskRuntime 'gamecontrollerdb.txt')"
 )){$taskInfo.ArgumentList.Add($taskArg)}
+# The SDK stops the title at the 480 MiB of the console. Larger shadow maps and
+# the added suits need more, and the title only prints how much is free.
+$taskInfo.ArgumentList.Add('--runtime.title_memory_mb=0')
 # Keyboard+mouse profile (PC control profile is the only supported option)
 $taskProfile=Import-PowerShellDataFile (Join-Path $taskRoot 'config/keyboard-mouse-profile.psd1')
 foreach($taskName in $taskProfile.settings.Keys){

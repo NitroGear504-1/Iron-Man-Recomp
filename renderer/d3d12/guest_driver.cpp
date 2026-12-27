@@ -10,6 +10,8 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <charconv>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -17,14 +19,18 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <imgui.h>
+#include <rex/settings_registry.h>
+
 #include "bridge.h"
 #include "gpu/xenos/command_processor.h"
 #include "gpu/xenos/diagnostic_timing.h"
 #include "gpu/xenos/host/fixed_point.h"
-#include "gpu/xenos/null/null_xenos_graphics_driver.h"
+#include "ironman_graphics_driver.h"
 #include "gpu/xenos/physical_memory.h"
 #include "gpu/xenos/pipeline/shader/shader.h"
 #include "gpu_draw.h"
+#include "index_range.h"
 #include "shader_constants.h"
 #include "uniform_depth_shader.h"
 
@@ -46,6 +52,19 @@ public:
                    IPhysicalMemory &m, IPhysicalWriteWatch &w,
                    IGuestInterrupts &i)
       : CommandProcessor(g, t, m, w, i) {}
+  // Shader and fetch constants are most of what the title writes, and nothing
+  // acts on them. They are taken as a block, not one register at a time.
+  void WriteRegistersFromMem(u32 start_index, u32 *base,
+                             u32 num_registers) override {
+    constexpr u32 kFirst = 0x4000, kEnd = 0x48C0;
+    if (start_index < kFirst || start_index > kEnd ||
+        num_registers > kEnd - start_index) {
+      CommandProcessor::WriteRegistersFromMem(start_index, base, num_registers);
+      return;
+    }
+    memory::copy_and_swap_32_unaligned(&register_file_->values[start_index],
+                                       base, num_registers);
+  }
   void IssueSwap(u32 address, u32 w, u32 h) override {
     diagnostic::Report();
     if ((++swap_count_ % 300) == 0) {
@@ -158,7 +177,7 @@ protected:
   }
   bool IssueDraw(xenos::PrimitiveType primitive, u32 count, IndexBuffer *ib,
                  bool major) override {
-    IronManCpuScope profile(0);
+    IronManCpuScope profile(0, IronManCpuScope::Sampled{});
     const auto &regs = *register_file_;
     // Diagnostic: log all draw calls when IRONMAN_GUEST_MATERIAL_SCALE is set.
     static const float guest_material_scale_dbg = [] {
@@ -185,7 +204,7 @@ protected:
     }
     if (regs.Get<xenos::reg::RB_MODECONTROL>().edram_mode ==
         xenos::EDRAMMode::kCopy) {
-      profile.Next(6);
+      profile.Exact(6);
       const auto copy_start =
           std::to_underlying(xenos::Register::RB_COPY_CONTROL);
       IronManResource(6, 0, 0, &regs.values[copy_start], 16, nullptr, 0);
@@ -293,18 +312,26 @@ protected:
         }
     }
     profile.Next(1);
-    auto prepare_start = std::chrono::steady_clock::now();
+    // One draw of 16 is measured and counted 16 times.
+    static uint32_t prepared = 0;
+    const bool timed = prepared++ % 16 == 0;
+    const auto prepare_start = timed ? std::chrono::steady_clock::now()
+                                     : std::chrono::steady_clock::time_point{};
     double translation_ms = 0;
     struct Time {
       std::chrono::steady_clock::time_point start;
       double &translation;
+      bool timed;
       ~Time() {
-        IronManPreparationTime(std::chrono::duration<double, std::milli>(
-                                  std::chrono::steady_clock::now() - start)
-                                  .count(),
-                              translation);
+        if (timed || translation)
+          IronManPreparationTime(
+              timed ? 16 * std::chrono::duration<double, std::milli>(
+                               std::chrono::steady_clock::now() - start)
+                               .count()
+                    : 0,
+              translation);
       }
-    } time{prepare_start, translation_ms};
+    } time{prepare_start, translation_ms, timed};
     const bool polygonal = draw_state::IsPrimitivePolygonal(regs);
     if (!info.memexport &&
         !draw_state::IsRasterizationDone(regs, polygonal, false)) {
@@ -747,6 +774,14 @@ protected:
     ironman::d3d12::PackShaderConstants(
         regs, ps ? &ps->GetConstantRegisterMap() : nullptr,
         xenos::ShaderType::kPixel, draw.ps_constants);
+    // screenFx_Swizzle. The title draws particles at half size with 4x MSAA
+    // into the full-size scene, and before and after that it swaps the middle
+    // two of every four pixels on each axis to match the sample order of EDRAM.
+    // Here particles go straight into the scene (direct_particle), so both
+    // passes must leave the pixels in place. c42.xy is one pixel of offset.
+    if (ps && ps->GetUcodeDataHash() == 11455884218694628412ull &&
+        std::countr_zero(ps->GetConstantRegisterMap().float_bitmap[0]) == 42)
+      draw.ps_constants[0] = draw.ps_constants[1] = 0.0f;
     for (const auto &b : vs->Bindings()) {
       auto f = regs.GetVertexFetch(b.fetch_constant);
       if (f.type != xenos::FetchConstantType::kVertex || !f.size ||
@@ -778,9 +813,10 @@ protected:
                    (uint64_t(uint32_t(ib->endianness)) << 56) ^
                    (uint64_t(stride) << 48);
     index_key ^= uint64_t(reset) * 0x517cc1b727220a95ull;
+    const ironman::d3d12::ConvertedIndices *converted = nullptr;
     if (auto found = converted_indices_.find(index_key);
         found != converted_indices_.end())
-      draw.indices = found->second;
+      converted = &found->second;
     else {
       static thread_local std::vector<uint32_t> index_storage;
       static thread_local std::vector<uint32_t> run;
@@ -843,19 +879,20 @@ protected:
       // burst invalidated otherwise reusable HUD/world index buffers at once.
       if (converted_indices_.size() >= 4096)
         converted_indices_.erase(converted_indices_.begin());
-      draw.indices =
-          converted_indices_.emplace(index_key, index_storage)
-              .first->second;
+      converted =
+          &converted_indices_
+               .emplace(index_key,
+                        ironman::d3d12::ConvertedIndices{
+                            index_storage,
+                            ironman::d3d12::HighestIndex(index_storage)})
+               .first->second;
     }
+    draw.indices = converted->list;
     draw.index_key = index_key;
     {
-      uint32_t last_vertex = 0;
-      for (const uint32_t index : draw.indices)
-        last_vertex = std::max<uint32_t>(
-            last_vertex,
-            std::clamp((index + sys.vertex_index_offset) &
-                           xenos::kVertexIndexMask,
-                       sys.vertex_index_min, sys.vertex_index_max));
+      const uint32_t last_vertex = ironman::d3d12::LastVertex(
+          *converted, sys.vertex_index_offset, xenos::kVertexIndexMask,
+          sys.vertex_index_min, sys.vertex_index_max);
       size_t slot = 0;
       for (const auto &b : vs->Bindings()) {
         if (slot >= draw.streams.size())
@@ -1552,9 +1589,11 @@ private:
   DXBCOptions options_;
   DXBCShaderTranslator translator_{
       settings_, options_, GraphicsProvider::GPUVendorID::kNvidia,
-      false,     false,    true};
+      false,     false,    true, true,
+      // Keeps the title's pixel coordinates in guest pixels at any scale.
+      IronManRenderScale(), IronManRenderScale()};
   std::unordered_map<u64, std::unique_ptr<CaptureShader>> shaders_;
-  std::unordered_map<u64, std::vector<uint32_t>> converted_indices_;
+  std::unordered_map<u64, ironman::d3d12::ConvertedIndices> converted_indices_;
   struct TextureMetadata {
     xenos::TextureInfo info{};
     u32 size = 0;
@@ -1563,17 +1602,148 @@ private:
   string::StringBuffer disassembly_;
 };
 } // namespace
-NullXenosGraphicsDriver::NullXenosGraphicsDriver() = default;
-NullXenosGraphicsDriver::~NullXenosGraphicsDriver() = default;
-Result<void> NullXenosGraphicsDriver::SetSurface(const NativeWindow &w) {
-  if (w.type != NativeWindow::Type::kWin32 || !IronManInitialize(w.window))
+IronManGraphicsDriver::IronManGraphicsDriver() = default;
+IronManGraphicsDriver::~IronManGraphicsDriver() = default;
+std::string IronManGraphicsDriver::ReadSetting(std::string_view name) const {
+  if (settings_ == nullptr)
+    return {};
+  const auto setting = settings_->Find(name);
+  return setting ? (*setting)->GetText() : std::string{};
+}
+void IronManGraphicsDriver::ApplyVideoSettings() {
+  const auto number = [this](std::string_view name, int fallback) {
+    const std::string text = ReadSetting(name);
+    int value = fallback;
+    std::from_chars(text.data(), text.data() + text.size(), value);
+    return value;
+  };
+  IronManVideoOptions options;
+  options.vsync = ReadSetting("ironman.video_vsync") == "true";
+  options.keep_aspect = ReadSetting("ironman.video_aspect") != "stretch";
+  options.anisotropy =
+      uint32_t(std::clamp(number("ironman.video_anisotropy", 1), 1, 16));
+  options.brightness =
+      float(std::clamp(number("ironman.video_brightness", 100), 50, 200)) /
+      100.0f;
+  IronManSetVideoOptions(&options);
+}
+Result<void> IronManGraphicsDriver::SetSurface(const NativeWindow &w) {
+  if (w.type != NativeWindow::Type::kWin32)
+    return Err(ErrorCategory::kRuntime, "Native D3D12 needs a Win32 window");
+  // "auto" becomes 0, which fits the display. Heights are multiples of 720.
+  const std::string resolution = ReadSetting("ironman.video_resolution");
+  uint32_t height = 720;
+  if (resolution == "auto")
+    height = 0;
+  else
+    std::from_chars(resolution.data(), resolution.data() + resolution.size(),
+                    height);
+  IronManSelectRenderScale(w.window, height / 720);
+  ApplyVideoSettings();
+  if (!IronManInitialize(w.window))
     return Err(ErrorCategory::kRuntime,
                "Native D3D12 initialization failed");
+  IronManVideoStatus status;
+  IronManGetVideoStatus(&status);
+  REXGPU_INFO("IRONMAN_VIDEO setting={} render={}x{} output={}x{}", resolution,
+              status.render_width, status.render_height, status.output_width,
+              status.output_height);
+  ready_ = true;
   return Ok();
 }
-void NullXenosGraphicsDriver::CreateProvider(bool) {}
+bool IronManGraphicsDriver::BeginPresent() {
+  if (!ready_)
+    return false;
+  ApplyVideoSettings();
+  overlay_drawn_ = false;
+  return true;
+}
+void IronManGraphicsDriver::RenderOverlays(ImDrawData &data) {
+  static_assert(sizeof(ImDrawVert) == sizeof(IronManOverlayVertex) &&
+                offsetof(ImDrawVert, uv) == offsetof(IronManOverlayVertex, u) &&
+                offsetof(ImDrawVert, col) ==
+                    offsetof(IronManOverlayVertex, color));
+  static_assert(sizeof(ImDrawIdx) == sizeof(uint16_t));
+  std::vector<std::vector<uint8_t>> pixels;
+  std::vector<IronManOverlayTexture> created;
+  std::vector<uint64_t> destroyed;
+  if (data.Textures)
+    for (ImTextureData *texture : *data.Textures) {
+      const auto old = uint64_t(texture->TexID);
+      if (texture->Status == ImTextureStatus_WantCreate ||
+          texture->Status == ImTextureStatus_WantUpdates) {
+        if (!texture->Pixels || texture->Width <= 0 || texture->Height <= 0)
+          continue;
+        const size_t count = size_t(texture->Width) * size_t(texture->Height);
+        const auto *source = static_cast<const uint8_t *>(texture->GetPixels());
+        auto &rgba = pixels.emplace_back(count * 4, uint8_t(255));
+        if (texture->Format == ImTextureFormat_Alpha8)
+          for (size_t i = 0; i < count; ++i)
+            rgba[i * 4 + 3] = source[i];
+        else
+          std::memcpy(rgba.data(), source, count * 4);
+        if (texture->Status == ImTextureStatus_WantUpdates && old)
+          destroyed.push_back(old);
+        const u64 id = next_texture_++;
+        created.push_back({id, uint32_t(texture->Width),
+                           uint32_t(texture->Height), rgba.data()});
+        texture->SetTexID(ImTextureID(id));
+        texture->SetStatus(ImTextureStatus_OK);
+      } else if (texture->Status == ImTextureStatus_WantDestroy) {
+        if (old)
+          destroyed.push_back(old);
+        texture->SetTexID(ImTextureID_Invalid);
+        texture->SetStatus(ImTextureStatus_Destroyed);
+      }
+    }
+  std::vector<IronManOverlayVertex> vertices;
+  std::vector<uint16_t> indices;
+  std::vector<IronManOverlayDraw> draws;
+  vertices.reserve(size_t(std::max(data.TotalVtxCount, 0)));
+  indices.reserve(size_t(std::max(data.TotalIdxCount, 0)));
+  for (const ImDrawList *list : data.CmdLists) {
+    const auto vertex_base = int32_t(vertices.size());
+    const auto index_base = uint32_t(indices.size());
+    const auto *first =
+        reinterpret_cast<const IronManOverlayVertex *>(list->VtxBuffer.Data);
+    vertices.insert(vertices.end(), first, first + list->VtxBuffer.Size);
+    for (size_t i = size_t(vertex_base); i < vertices.size(); ++i) {
+      vertices[i].x -= data.DisplayPos.x;
+      vertices[i].y -= data.DisplayPos.y;
+    }
+    indices.insert(indices.end(), list->IdxBuffer.Data,
+                   list->IdxBuffer.Data + list->IdxBuffer.Size);
+    for (const ImDrawCmd &command : list->CmdBuffer) {
+      if (command.UserCallback || !command.ElemCount)
+        continue;
+      draws.push_back({command.ElemCount, index_base + command.IdxOffset,
+                       vertex_base + int32_t(command.VtxOffset),
+                       uint64_t(command.GetTexID()),
+                       {command.ClipRect.x - data.DisplayPos.x,
+                        command.ClipRect.y - data.DisplayPos.y,
+                        command.ClipRect.z - data.DisplayPos.x,
+                        command.ClipRect.w - data.DisplayPos.y}});
+    }
+  }
+  const IronManOverlayFrame frame{
+      vertices.data(),           indices.data(),
+      draws.data(),              created.data(),
+      destroyed.data(),          uint32_t(vertices.size()),
+      uint32_t(indices.size()),  uint32_t(draws.size()),
+      uint32_t(created.size()),  uint32_t(destroyed.size()),
+      data.DisplaySize.x,        data.DisplaySize.y};
+  IronManSubmitOverlay(&frame);
+  overlay_drawn_ = overlay_visible_ = true;
+}
+void IronManGraphicsDriver::EndPresent() {
+  if (!overlay_drawn_ && overlay_visible_) {
+    IronManSubmitOverlay(nullptr);
+    overlay_visible_ = false;
+  }
+}
+void IronManGraphicsDriver::CreateProvider(bool) {}
 std::unique_ptr<CommandProcessor>
-NullXenosGraphicsDriver::CreateCommandProcessor() {
+IronManGraphicsDriver::CreateCommandProcessor() {
   return std::make_unique<CaptureProcessor>(
       this, title_info_, *physical_memory_, *write_watch_, *guest_interrupts_);
 }

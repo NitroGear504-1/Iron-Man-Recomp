@@ -14,3 +14,7 @@ CMakeUserPresets.json
 /generated/
 /captures/
 /recompdata/
+
+# Only the instructions. Players put files of their own PS3 disc here.
+/ps3-files/*
+!/ps3-files/README.txt

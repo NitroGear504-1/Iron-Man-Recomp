@@ -30,12 +30,16 @@ function Get-HostToolchain {
 }
 
 function Get-SdkBuildTools {
-    [ordered]@{
-        glslc = Get-ToolIdentity 'glslc.exe'
-        vulkanHeader = (Get-FileHash -LiteralPath (Join-Path $env:VULKAN_SDK 'Include/vulkan/vulkan_core.h')).Hash
-        vulkanImport = (Get-FileHash -LiteralPath (Join-Path $env:VULKAN_SDK 'Lib/vulkan-1.lib')).Hash
-        vmaHeader = (Get-FileHash -LiteralPath (Join-Path $env:VULKAN_SDK 'Include/vma/vk_mem_alloc.h')).Hash
+    # Optional: the pinned SDK builds from its own Vulkan and VMA submodules.
+    $tools = [ordered]@{}
+    if (!$env:VULKAN_SDK) { return $tools }
+    foreach ($relative in 'Bin/glslc.exe', 'Include/vulkan/vulkan_core.h', 'Lib/vulkan-1.lib') {
+        $file = Join-Path $env:VULKAN_SDK $relative
+        if (Test-Path -LiteralPath $file -PathType Leaf) {
+            $tools[$relative] = (Get-FileHash -LiteralPath $file).Hash
+        }
     }
+    $tools
 }
 
 function Get-VerifiedSdkIdentity([string]$Source) {
