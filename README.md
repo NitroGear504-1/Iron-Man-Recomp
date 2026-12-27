@@ -1,4 +1,4 @@
-This is a recomp of NitroGear504-1's original project, with several enhancements.
+This is a fork of NitroGear504-1's original recomp project, with several enhancements.
 
 [Cut content restored]
 >
