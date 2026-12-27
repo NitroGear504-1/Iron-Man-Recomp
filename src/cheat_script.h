@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Settings > Cheats, in the front end and in the pause menu, with Unlimited Health
-// and Unlimited Energy.
+// Settings > Cheats, in the front end and in the pause menu, with Unlimited Health,
+// Unlimited Energy and No Missile Reload.
 // The title's menu flow has a fixed set of pages, so this one is the Video page
 // with other rows: _G.PC_cheatsPage tells which of the two was chosen. The rows are
 // "PC/" ones, see video_menu_script.h.
@@ -12,10 +12,11 @@
 
 namespace ironman::cheats {
 
-inline constexpr std::array<Label, 3> kLabels = {{
+inline constexpr std::array<Label, 4> kLabels = {{
     {"sPC_CHEATS", "CHEATS"},
     {"sPC_CHEAT_HEALTH", "UNLIMITED HEALTH"},
     {"sPC_CHEAT_ENERGY", "UNLIMITED ENERGY"},
+    {"sPC_CHEAT_RELOAD", "NO MISSILE RELOAD"},
 }};
 
 // The list of settings in the front end. It is the main menu's too, which has six
@@ -47,10 +48,11 @@ inline constexpr std::array kFrontEndMenu = {
          R"lua(			elseif screenID == self.SCREENS.SettingsVideo and _G.PC_cheatsPage then
 				self.settingsCalloutChild.properties.ButtonName1 = "sPC_CHEAT_HEALTH"
 				self.settingsCalloutChild.properties.ButtonName2 = "sPC_CHEAT_ENERGY"
-				self.settingsCalloutChild.properties.ButtonName3 = "sUI_GLOBALS_Empty"
+				self.settingsCalloutChild.properties.ButtonName3 = "sPC_CHEAT_RELOAD"
 				self.settingsCalloutChild.properties.ButtonName4 = "sUI_GLOBALS_Empty"
 				self.settingsCalloutChild.self.menuItem1Child:SetSettingsWidget("PC/Health")
 				self.settingsCalloutChild.self.menuItem2Child:SetSettingsWidget("PC/Energy")
+				self.settingsCalloutChild.self.menuItem3Child:SetSettingsWidget("PC/Reload")
 				self.settingsCalloutChild:findChild("settings_brightness").properties.Position = vector2.new(640,-1000)
 
 			elseif screenID == self.SCREENS.SettingsVideo then
@@ -98,7 +100,36 @@ inline constexpr std::array kPauseList = {
 // Hits still push and stagger the player, but take no health. What other ways
 // there are to lose it, and all energy, are made up for in each frame. Nothing is
 // given back while the player is dead, so that a scripted death goes on.
+//
+// The missiles wait up to 6 seconds after a volley. The cheat leaves 0.15, so that
+// a held button does not fire in every frame. The gauge then has nothing to show.
 inline constexpr std::array kBody = {
+    Edit{R"lua(		_G.director.self.HUDMgr.self:AuxiliaryWeaponUsed()
+		self.attacks.special.burstNumCurrent = 0
+		self.attacks.special.canShoot = false
+		self.attacks.special.delayTimer:setTimer(self.attacks.special.delay)
+)lua",
+         R"lua(		local delay = 0.15
+		if not self:PC_Cheat( "Reload" ) then
+			_G.director.self.HUDMgr.self:AuxiliaryWeaponUsed()
+			delay = self.attacks.special.delay
+		end
+		self.attacks.special.burstNumCurrent = 0
+		self.attacks.special.canShoot = false
+		self.attacks.special.delayTimer:setTimer(delay)
+)lua"},
+    Edit{R"lua(			if not main then
+				_G.director.self.HUDMgr.self:AuxiliaryWeaponUsed()
+			end
+)lua",
+         R"lua(			if not main then
+				if self:PC_Cheat( "Reload" ) then
+					delay = 0.15
+				else
+					_G.director.self.HUDMgr.self:AuxiliaryWeaponUsed()
+				end
+			end
+)lua"},
     Edit{"			local damage = _G:DifficultyModifyDamage(params.damage)\n",
          "			local damage = self:PC_Cheat( \"Health\" ) and 0 or _G:DifficultyModifyDamage(params.damage)\n"},
     Edit{R"lua(function IronManBody:OnIronManBody_MainTick( event )

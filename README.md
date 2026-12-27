@@ -10,7 +10,7 @@ This is a fork of NitroGear504-1's original recomp project, with several enhance
 [Enhancements]
 >
 - You can now use other suits without finishing the mission first.
-- Settings > Cheats, in the main menu and the pause menu, has Unlimited Health and Unlimited Energy.
+- Settings > Cheats, in the main menu and the pause menu, has Unlimited Health, Unlimited Energy and No Missile Reload.
 - Hulkbuster armor unlocked by default.
 - If you have the PS3 version of the game, the Ultimate Iron Man Armor can be converted and added to the suits list. Details in ps3-files\README.txt. No game files are provided. You must provide your own.
 >

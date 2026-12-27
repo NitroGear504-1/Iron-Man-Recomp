@@ -155,7 +155,7 @@ std::string AnswerSuit(GameSettings& settings, std::string_view request) {
 }
 
 // Answers "get|default|count <row>", "label|set|preview <row> <index>",
-// "cheat Health|Energy", "notice", "ultimate", "ultimatefilm" and "suit ...". "note <text>" writes to the log.
+// "cheat Health|Energy|Reload", "notice", "ultimate", "ultimatefilm" and "suit ...". "note <text>" writes to the log.
 std::string Answer(std::string_view request) {
   GameSettings* settings = game_settings.load(std::memory_order_acquire);
   const std::string_view verb = NextWord(request);
@@ -169,18 +169,20 @@ std::string Answer(std::string_view request) {
   if (verb == "suit") return settings ? AnswerSuit(*settings, request) : "none";
   const std::string_view row = NextWord(request);
   const bool resolution = row == "Resolution", shadows = row == "Shadows",
-             distance = row == "Distance", health = row == "Health", energy = row == "Energy";
+             distance = row == "Distance", health = row == "Health", energy = row == "Energy",
+             reload = row == "Reload";
   if (verb == "cheat") {
     const bool on = settings && ((health && settings->cheat_health.Get()) ||
-                                 (energy && settings->cheat_energy.Get()));
+                                 (energy && settings->cheat_energy.Get()) ||
+                                 (reload && settings->cheat_reload.Get()));
     return on ? "1" : "0";
   }
   const bool at_start = resolution || shadows;
-  if (!settings || (!at_start && !distance && !health && !energy && row != "Anisotropy")) return "0";
+  if (!settings || (!at_start && !distance && !health && !energy && !reload && row != "Anisotropy")) return "0";
   const std::span<const Choice> choices = resolution ? std::span<const Choice>(kResolutions)
                                           : shadows || distance
                                               ? std::span<const Choice>(kDetail)
-                                          : health || energy
+                                          : health || energy || reload
                                               ? std::span<const Choice>(kSwitch)
                                               : std::span<const Choice>(kAnisotropy);
   rex::SettingBase& setting =
@@ -189,6 +191,7 @@ std::string Answer(std::string_view request) {
       : distance ? static_cast<rex::SettingBase&>(settings->video_draw_distance)
       : health   ? static_cast<rex::SettingBase&>(settings->cheat_health)
       : energy   ? static_cast<rex::SettingBase&>(settings->cheat_energy)
+      : reload   ? static_cast<rex::SettingBase&>(settings->cheat_reload)
                  : static_cast<rex::SettingBase&>(settings->video_anisotropy);
   if (verb == "count") return std::to_string(choices.size());
   if (verb == "get") return std::to_string(IndexOf(choices, setting.GetText()));
@@ -212,6 +215,7 @@ std::string Answer(std::string_view request) {
           : distance ? settings->video_draw_distance.Set(rex::SettingLayer::kRuntime, text)
           : health   ? settings->cheat_health.Set(rex::SettingLayer::kRuntime, index == 1)
           : energy   ? settings->cheat_energy.Set(rex::SettingLayer::kRuntime, index == 1)
+          : reload   ? settings->cheat_reload.Set(rex::SettingLayer::kRuntime, index == 1)
                      : settings->video_anisotropy.Set(rex::SettingLayer::kRuntime,
                                                       rex::i32(std::stoi(text)));
       if (!stored) {

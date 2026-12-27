@@ -129,6 +129,7 @@ inline constexpr std::array kPauseVideo = {
 			rows = {
 				{"sPC_CHEAT_HEALTH", "PC/Health"},
 				{"sPC_CHEAT_ENERGY", "PC/Energy"},
+				{"sPC_CHEAT_RELOAD", "PC/Reload"},
 			}
 		end
 		for i = 1, #rows do

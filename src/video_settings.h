@@ -32,6 +32,7 @@ class GameSettings final : public rex::SettingOwner {
               rex::Allowed("standard", "high", "ultra"));
   REX_SETTING(bool, cheat_health, false, "Settings > Cheats: hits take no health");
   REX_SETTING(bool, cheat_energy, false, "Settings > Cheats: energy is always full");
+  REX_SETTING(bool, cheat_reload, false, "Settings > Cheats: missiles need no time to reload");
   // The save game of the title has no place for these.
   REX_SETTING(std::string, suit, "none",
               "The boss suit that is worn in place of the suit that the save game names",
