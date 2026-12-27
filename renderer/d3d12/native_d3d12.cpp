@@ -896,7 +896,11 @@ struct Renderer {
   uint8_t *buffer_mapped = nullptr;
 
 
-  static constexpr uint64_t ArenaSize = 256ull * 1024 * 1024;
+  // A frame can need 160 MiB with all the scenery drawn, and what it replaces is
+  // free only when the GPU is done with it, a few frames later.
+  static constexpr uint64_t ArenaSize = 512ull * 1024 * 1024;
+  bool geometry_test = false;
+  uint64_t geometry_waits = 0, geometry_skips = 0;
   uint64_t geometry_capacity = ArenaSize;
   ironman::GeometryArena geometry_arena{ArenaSize};
   static uint32_t TargetHeight(uint32_t pitch) {
@@ -1655,6 +1659,10 @@ struct Renderer {
                                       blob->GetBufferSize(),
                                       IID_PPV_ARGS(&root)),
           "Root signature");
+    DXGI_ADAPTER_DESC1 memory{};
+    if (SUCCEEDED(adapter->GetDesc1(&memory)) &&
+        memory.DedicatedVideoMemory < 4ull * 1024 * 1024 * 1024)
+      geometry_capacity = ArenaSize / 2;
     // A private replay can stress reclamation and the fatal path without
     // changing the normal capacity or touching anyone's profile.
     char replay_mode[16]{}, arena_mib[16]{};
@@ -1662,8 +1670,10 @@ struct Renderer {
     if ((std::strcmp(replay_mode, "raw") == 0 || std::strcmp(replay_mode, "guest") == 0) &&
         GetEnvironmentVariableA("IRONMAN_GRD_ARENA_MIB", arena_mib, sizeof(arena_mib))) {
       const auto mib = std::strtoul(arena_mib, nullptr, 10);
-      if (mib >= 1 && mib < ArenaSize / (1024 * 1024))
+      if (mib >= 1 && mib < ArenaSize / (1024 * 1024)) {
         geometry_capacity = uint64_t(mib) * 1024 * 1024;
+        geometry_test = true;
+      }
     }
     geometry_arena = ironman::GeometryArena(geometry_capacity);
     buffer_arena = Buffer(device.Get(), geometry_capacity, D3D12_HEAP_TYPE_DEFAULT,
@@ -2157,7 +2167,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     r->size = Align(size + 16, 256);
     r->last_frame = frame;
     auto offset = geometry_arena.Allocate(r->size);
-    if (!offset) {
+    const auto reclaim = [&] {
       // Remove stale CPU cache owners; frame references still pin live ranges.
       for (auto it = buffer_versions.begin(); it != buffer_versions.end();)
         if (it->second.resource->last_frame < frame)
@@ -2174,6 +2184,20 @@ void main(uint3 thread : SV_DispatchThreadID) {
           ++it;
       geometry_arena.Reclaim();
       offset = geometry_arena.Allocate(r->size);
+    };
+    if (!offset)
+      reclaim();
+    if (!offset) {
+      // The frames before this one still hold the rest. Let the GPU finish them.
+      // That takes a few milliseconds, once, and then only this frame counts.
+      ++geometry_waits;
+      DrainRecording();
+      for (auto &f : frames) {
+        Wait(f.fence);
+        f.keep.clear();
+      }
+      job.draws.clear();
+      reclaim();
     }
     if (!offset) {
       std::ostringstream evidence;
@@ -7571,6 +7595,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
 
     job.csv_prefix = prefix.str();
     job.csv_suffix = suffix.str();
+    if (geometry_waits || geometry_skips) {
+      resources << "{\"kind\":\"geometry_full\",\"frame\":" << frame
+                << ",\"waits\":" << geometry_waits
+                << ",\"skipped_draws\":" << geometry_skips << "}\n";
+      geometry_waits = geometry_skips = 0;
+    }
     job.geometry_stats = {geometry_arena.LiveBytes(), geometry_arena.Cursor(),
                           geometry_arena.AllocatedTotal(), geometry_arena.ReusedTotal(),
                           geometry_arena.RetiredTotal()};
@@ -7997,7 +8027,12 @@ extern "C" void IronManDraw(const NativeIronManDraw *draw) {
   try {
     renderer.Add(*draw);
   } catch (const GeometryArenaExhausted &e) {
-    renderer.Fail("draw", e.what(), renderer.frame, renderer.guest_draws);
+    // One object missing for a frame, not the end of the game.
+    if (renderer.geometry_test)
+      renderer.Fail("draw", e.what(), renderer.frame, renderer.guest_draws);
+    else if (++renderer.skipped[1]; !renderer.geometry_skips++)
+      std::fprintf(stderr, "NATIVE_GEOMETRY_FULL frame=%llu: %s\n",
+                   static_cast<unsigned long long>(renderer.frame), e.what());
   } catch (const std::exception &e) {
     std::fprintf(stderr, "NATIVE_FATAL draw: %s\n", e.what());
     ++renderer.skipped[1];
