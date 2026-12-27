@@ -24,6 +24,9 @@ This is a fork of NitroGear504-1's original recomp project, with several enhance
 - Fixed overexposure
 - Fixed low res blocks when using high resolutions
 
+<img width="3840" height="2160" alt="image" src="https://github.com/user-attachments/assets/9b8e636c-3922-4037-b38b-cfd47127f037" />
+
+
 =================================ORIGINAL README.md=================================
 >
 <div align="center">
