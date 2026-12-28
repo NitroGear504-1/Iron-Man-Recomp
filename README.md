@@ -64,7 +64,9 @@ The project is a work in progress, aiming to develop a maintainable native rende
 
 [![Get it on RecompLauncher](https://recomplauncher.com/assets/press/launcher/badge-dark.svg)](https://recomplauncher.com/game/iron-man-recomp?view=game&game=iron-man-recomp)
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/NitroGear504)
+[![Support NitroGear504 on Ko-fi](https://img.shields.io/badge/Ko--fi-NitroGear504-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/NitroGear504)
+
+[![Support Wastelander121 on PayPal](https://img.shields.io/badge/PayPal-Wastelander121-003087?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/wastelander121)
 
 </div>
 
@@ -173,22 +175,15 @@ The maintainer accepted normal startup, save restoration and gameplay through Es
 
 ## Development Roadmap
 
-Iron Man Recomp is under active development, with the following areas of improvement:
+| Focus | Status |
+| --- | --- |
+| [PR #4](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4), including PlayStation button prompts · [NitroGear504](https://github.com/NitroGear504-1) | In review |
+| Performance overlay and higher frame rates without affecting game speed or physics · [Wastelander121](https://github.com/Wastelander121) | In progress |
+| CPU and GPU optimization, VRAM usage and frame pacing on modest hardware | Ongoing |
+| Mod support, including a standalone PKG editor, texture replacement, FBX import/export and custom suits · NitroGear504 | Planned |
+| Gameplay stability, full campaign compatibility, widescreen and ultrawide support, in-game upscaling and simpler setup | Planned |
 
-| Development Area | Objectives | Status |
-|---|---|---|
-| SDK Modernization | Integrate upstream ReXGlue improvements while preserving project-specific functionality | Integrated |
-| Rendering Accuracy | Resolve graphical issues involving shadows, lighting, reflections, textures, and visual effects | Completed — alpha.3 |
-| HUD and User Interface | Fix radar, briefing screens, text rendering, and interface composition issues | Completed — alpha.3 |
-| Input and Controls | Revalidate and refine native keyboard and mouse controls, camera behavior, and controller support | Completed — alpha.3 |
-| Performance | Reduce CPU and GPU overhead, optimize VRAM usage, and improve frame pacing on modest hardware | Ongoing |
-| Gameplay Compatibility | Improve stability and full campaign compatibility | Planned |
-| Features | Achievements support for RecompLauncher, widescreen and ultrawide support, higher FPS unlock without slowdown (beyond the 60 FPS default), mod support, and in-game upscaling | Ongoing |
-| Accessibility | Simplify the setup, build, and configuration process | Planned |
-
-Development priorities may evolve as improvements are implemented and new technical challenges are discovered. The project prioritizes accuracy, performance, stability, and maintainability.
-
-Community contributions, technical feedback, and bug reports are welcome and greatly appreciated.
+ReXGlue SDK modernization is ongoing. Alpha.3 introduced graphics, HUD and control fixes. RecompLauncher achievement synchronization was verified in alpha.3.1.
 
 ## Community and support
 
@@ -200,9 +195,10 @@ participation from the people who follow it.
 - **Technical feedback** — comments on the renderer design, the build, the documentation, or the licensing and attribution wording are welcome, including disagreement.
 - **Contributions** — see [CONTRIBUTING.md](CONTRIBUTING.md) for the licensing, sign-off and provenance requirements.
 
-If you find the project useful and want to help cover development and testing costs, you can support the maintainer on Ko-fi:
+You can help cover development and testing costs by supporting either developer directly.
 
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/NitroGear504)
+- [Support NitroGear504 on Ko-fi](https://ko-fi.com/NitroGear504)
+- [Support Wastelander121 on PayPal](https://paypal.me/wastelander121)
 
 Issues and discussions belong on the
 [project issue tracker](https://github.com/NitroGear504-1/Iron-Man-Recomp/issues).
@@ -211,7 +207,13 @@ captures to a report; describe them instead and keep them local.
 
 ## Credits and contributing
 
-Maintained by **NitroGear504**.
+Developed and maintained by [**NitroGear504**](https://github.com/NitroGear504-1).
+
+### Contributors
+
+- [**Wastelander121**](https://github.com/Wastelander121) submitted [PR #4](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) with restored content, additional suits, in-game settings, PlayStation button prompts, and graphics and performance improvements.
+
+### Projects and dependencies
 
 | Project | Role |
 | --- | --- |
