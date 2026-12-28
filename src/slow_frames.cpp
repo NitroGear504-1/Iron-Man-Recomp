@@ -16,15 +16,19 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
+#include <rex/logging/log_category.h>
 #include <rex/platform/process.h>
 #include <rex/string/text.h>
 
 #include "renderer/d3d12/bridge.h"
+#include "runtime/frame_rate.h"
 
 namespace ironman {
 namespace {
@@ -115,70 +119,159 @@ void CloseThreads(std::vector<Thread>& threads) {
   threads.clear();
 }
 
-void Write(std::ofstream& file, int number, uint64_t frame, double ms, double usual_ms,
-           const std::vector<Thread>& threads, const Samples& samples, size_t count) {
+void WriteSample(std::ofstream& file, const Sample& sample) {
   static const std::array<Module, 6> modules = {
       FindModule(nullptr, "exe"), FindModule("ironman_native_backend.dll", "backend"),
       FindModule("rexgpu-xenos-null.dll", "gpu"), FindModule("rexkernel.dll", "kernel"),
       FindModule("rexbase.dll", "base"), FindModule("rexruntime.dll", "runtime")};
-  const auto now = std::chrono::system_clock::now().time_since_epoch();
-  file << "hitch " << number << " frame " << frame << " ms " << ms << " usual_ms " << usual_ms
-       << " unix_ms " << std::chrono::duration_cast<std::chrono::milliseconds>(now).count() << '\n';
-  for (size_t t = 0; t < std::min(kThreads, threads.size()); ++t) {
-    file << "thread " << t << " id " << threads[t].id;
-    PWSTR name = nullptr;
-    if (SUCCEEDED(GetThreadDescription(threads[t].handle, &name))) {
-      if (name && *name)
-        file << " name " << rex::string::ToUTF8(reinterpret_cast<const char16_t*>(name));
-      LocalFree(name);
-    }
-    file << '\n';
-  }
   const auto place = [&](uintptr_t address) {
     for (const auto& module : modules)
       if (address >= module.begin && address < module.end) return &module;
     return static_cast<const Module*>(nullptr);
   };
-  for (size_t i = 0; i < count; ++i) {
-    const Sample& sample = samples[i];
-    file << std::dec << sample.round << ' ' << sample.thread << std::hex;
-    if (const Module* module = place(sample.at)) {
-      file << ' ' << module->name << '+' << sample.at - module->begin;
+  file << std::dec << sample.round << ' ' << sample.thread << std::hex;
+  if (const Module* module = place(sample.at)) {
+    file << ' ' << module->name << '+' << sample.at - module->begin;
+  } else {
+    // Another library: its name is looked up now that every thread runs.
+    HMODULE other = nullptr;
+    char path[MAX_PATH] = "";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(sample.at), &other) &&
+        GetModuleFileNameA(other, path, MAX_PATH)) {
+      const char* name = std::strrchr(path, '\\');
+      file << ' ' << (name ? name + 1 : path) << '+'
+           << sample.at - reinterpret_cast<uintptr_t>(other);
     } else {
-      // Another library: its name is looked up now that every thread runs.
-      HMODULE other = nullptr;
-      char path[MAX_PATH] = "";
-      if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                                 GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                             reinterpret_cast<LPCSTR>(sample.at), &other) &&
-          GetModuleFileNameA(other, path, MAX_PATH)) {
-        const char* name = std::strrchr(path, '\\');
-        file << ' ' << (name ? name + 1 : path) << '+'
-             << sample.at - reinterpret_cast<uintptr_t>(other);
-      } else {
-        file << " other+" << sample.at;
-      }
+      file << " other+" << sample.at;
     }
-    // Everything on the stack that points into the game: its callers, and some
-    // old values between them.
-    size_t callers = 0;
-    for (uint32_t w = 0; w < sample.words && callers < kCallers; ++w)
-      if (const Module* module = place(sample.stack[w])) {
-        file << ' ' << module->name << '+' << sample.stack[w] - module->begin;
-        ++callers;
-      }
+  }
+  // Everything on the stack that points into the game: its callers, and some
+  // old values between them.
+  size_t callers = 0;
+  for (uint32_t w = 0; w < sample.words && callers < kCallers; ++w)
+    if (const Module* module = place(sample.stack[w])) {
+      file << ' ' << module->name << '+' << sample.stack[w] - module->begin;
+      ++callers;
+    }
+  file << std::dec << '\n';
+}
+
+std::string NameOf(const Thread& thread) {
+  std::string out;
+  PWSTR name = nullptr;
+  if (SUCCEEDED(GetThreadDescription(thread.handle, &name))) {
+    if (name) out = rex::string::ToUTF8(reinterpret_cast<const char16_t*>(name));
+    LocalFree(name);
+  }
+  return out;
+}
+
+void Write(std::ofstream& file, int number, uint64_t frame, double ms, double usual_ms,
+           const std::vector<Thread>& threads, const Samples& samples, size_t count) {
+  const auto now = std::chrono::system_clock::now().time_since_epoch();
+  file << "hitch " << number << " frame " << frame << " ms " << ms << " usual_ms " << usual_ms
+       << " unix_ms " << std::chrono::duration_cast<std::chrono::milliseconds>(now).count() << '\n';
+  for (size_t t = 0; t < std::min(kThreads, threads.size()); ++t) {
+    file << "thread " << t << " id " << threads[t].id;
+    if (const std::string name = NameOf(threads[t]); !name.empty()) file << " name " << name;
     file << '\n';
   }
+  for (size_t i = 0; i < count; ++i) WriteSample(file, samples[i]);
   file << std::dec << std::flush;
+}
+
+// While the game stays well below the chosen frame rate: 50 times a second, where the
+// busiest threads are, and every second how busy each is and how long the frames take.
+// Each thread only stands still for some microseconds.
+void WatchSlowStretches(std::stop_token stop, const std::filesystem::path& path) {
+  constexpr auto kPause = std::chrono::milliseconds(20);
+  constexpr size_t kBusiest = 8;
+  constexpr int kMostRounds = 15000;  // Five minutes of it.
+  std::ofstream file;
+  std::vector<Thread> threads;
+  std::vector<uint64_t> cycles;
+  std::vector<size_t> busiest;
+  const auto samples = std::make_unique<std::array<Sample, kBusiest>>();
+  uint64_t frames = IronManFramesEnded();
+  auto counted = Clock::now(), listed = counted - std::chrono::minutes(1);
+  bool slow = false;
+  int rounds = 0;
+  while (!stop.stop_requested() && rounds < kMostRounds) {
+    std::this_thread::sleep_for(kPause);
+    const auto now = Clock::now();
+    if (slow) {
+      size_t count = 0;
+      for (const size_t t : busiest) {
+        Sample& sample = (*samples)[count];
+        sample.thread = uint32_t(t);
+        sample.round = uint32_t(rounds);
+        sample.words = 0;
+        if (Take(threads[t], sample)) ++count;
+      }
+      for (size_t i = 0; i < count; ++i) WriteSample(file, (*samples)[i]);
+      ++rounds;
+    }
+    const double seconds = std::chrono::duration<double>(now - counted).count();
+    if (seconds < 1) continue;
+
+    const uint64_t ended = IronManFramesEnded();
+    const double ms = ended > frames ? seconds * 1000 / double(ended - frames) : 0;
+    slow = ms > FrameSeconds() * 1000 * 1.35 && ms < kLoading;
+    frames = ended;
+    counted = now;
+    if (now - listed > std::chrono::seconds(10)) {
+      CloseThreads(threads);
+      threads = OpenThreads();
+      cycles.assign(threads.size(), 0);
+      listed = now;
+      for (size_t t = 0; t < threads.size(); ++t) {
+        ULONG64 used = 0;
+        QueryThreadCycleTime(threads[t].handle, &used);
+        cycles[t] = used;
+      }
+      // Which are busy is only known in a second.
+      busiest.clear();
+      continue;
+    }
+    std::vector<std::pair<uint64_t, size_t>> used;
+    for (size_t t = 0; t < threads.size(); ++t) {
+      ULONG64 total = 0;
+      if (!QueryThreadCycleTime(threads[t].handle, &total)) continue;
+      used.emplace_back(total - cycles[t], t);
+      cycles[t] = total;
+    }
+    std::ranges::sort(used, std::greater<>());
+    if (used.size() > kBusiest) used.resize(kBusiest);
+    busiest.clear();
+    for (const auto& [_, t] : used) busiest.push_back(t);
+    if (!slow) continue;
+    if (!file.is_open()) file.open(path);
+    const auto wall = std::chrono::system_clock::now().time_since_epoch();
+    file << "second frame_ms " << ms << " unix_ms "
+         << std::chrono::duration_cast<std::chrono::milliseconds>(wall).count() << '\n';
+    for (const auto& [mega, t] : used)
+      file << "busy " << t << " id " << threads[t].id << " mcycles " << mega / 1000000 << " name "
+           << NameOf(threads[t]) << '\n';
+    file << std::flush;
+  }
+  CloseThreads(threads);
 }
 
 }  // namespace
 
 void WatchSlowFrames(std::stop_token stop) {
   // Looking at all threads takes milliseconds itself, so this is only for a search.
-  if (rex::platform::GetEnvironmentValue("IRONMAN_SLOW_FRAMES").value_or("0") != "1") return;
+  const auto wanted = rex::platform::GetEnvironmentValue("IRONMAN_SLOW_FRAMES").value_or("0");
   const auto folder = rex::platform::GetEnvironmentValue("IRONMAN_NATIVE_OUTPUT");
   if (!folder) return;
+  if (wanted == "2") {
+    REXLOG_INFO("IronMan: watching for slow stretches");
+    WatchSlowStretches(stop, std::filesystem::path(rex::string::to_path(*folder)) / "slow-stretches.txt");
+    return;
+  }
+  if (wanted != "1") return;
   std::ofstream file;
   const auto samples = std::make_unique<Samples>();
   std::vector<Thread> threads = OpenThreads();

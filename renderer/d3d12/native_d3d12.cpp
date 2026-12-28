@@ -3534,7 +3534,149 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     info->ClearStoredMessages();
   }
+  // Where the shader finds the components of a texture.
+  static uint32_t Swizzle(const NativeTexture &t, const CachedResource *image) {
+    uint32_t swizzle = 0;
+    const auto format = uint32_t(xenos::GetBaseFormat(t.info.format));
+    for (unsigned c = 0; c < 4; ++c) {
+      auto source = (t.fetch.swizzle >> (c * 3)) & 7;
+      if (source < 4) {
+        if (image && image->native_resolve && image->swap_rb) {
+          if (source == 0)
+            source = 2;
+          else if (source == 2)
+            source = 0;
+        }
+        if (format == 2 || format == 22 || format == 23 || format == 36 ||
+            format == 58)
+          source = 0;
+        else if (format == 49)
+          source = std::min(source, 1);
+      }
+      swizzle |= source << (c * 3);
+    }
+    return swizzle;
+  }
+  D3D12_SAMPLER_DESC Sampler(const rex::gpu::DXBCShader::SamplerBinding &s,
+                             const xenos::RegisterFile &regs) const {
+    auto f = regs.GetTextureFetch(s.fetch_constant);
+    D3D12_SAMPLER_DESC sd{};
+    auto filter = [&](xenos::TextureFilter i, xenos::TextureFilter v) {
+      return uint32_t(i == xenos::TextureFilter::kUseFetchConst ? v : i) == 1;
+    };
+    sd.Filter = D3D12_ENCODE_BASIC_FILTER(
+        filter(s.min_filter, f.min_filter) ? D3D12_FILTER_TYPE_LINEAR
+                                           : D3D12_FILTER_TYPE_POINT,
+        filter(s.mag_filter, f.mag_filter) ? D3D12_FILTER_TYPE_LINEAR
+                                           : D3D12_FILTER_TYPE_POINT,
+        D3D12_FILTER_TYPE_POINT, D3D12_FILTER_REDUCTION_TYPE_STANDARD);
+    xenos::ClampMode clamp_x, clamp_y, clamp_z;
+    xenos::GetClampModesForDimension(f, clamp_x, clamp_y, clamp_z);
+    sd.AddressU = Address(uint32_t(clamp_x));
+    sd.AddressV = Address(uint32_t(clamp_y));
+    sd.AddressW = Address(uint32_t(clamp_z));
+    sd.MaxAnisotropy = 1;
+    // World materials repeat; menus, shadows and full-screen passes clamp
+    // and keep the title's own filter.
+    const auto repeats = [](D3D12_TEXTURE_ADDRESS_MODE mode) {
+      return mode == D3D12_TEXTURE_ADDRESS_MODE_WRAP ||
+             mode == D3D12_TEXTURE_ADDRESS_MODE_MIRROR;
+    };
+    if (const uint32_t level =
+            video_options.anisotropy.load(std::memory_order_relaxed);
+        level > 1 && sd.Filter == D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT &&
+        repeats(sd.AddressU) && repeats(sd.AddressV)) {
+      sd.Filter = D3D12_FILTER_ANISOTROPIC;
+      sd.MaxAnisotropy = level;
+    }
+    sd.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+    sd.MinLOD = 0;
+    sd.MaxLOD = 0;
+    if (uint32_t(f.border_color) == 1)
+      std::fill_n(sd.BorderColor, 4, 1.0f);
+    else if (uint32_t(f.border_color) == 2)
+      sd.BorderColor[0] = sd.BorderColor[2] = 0.5f;
+    else if (uint32_t(f.border_color) == 3)
+      sd.BorderColor[1] = sd.BorderColor[2] = 0.5f;
+    return sd;
+  }
+  // Changes when the guest writes near the vertices of a draw.
+  uint64_t StreamsEpoch(const NativeIronManDraw &in) const {
+    uint64_t latest = 0;
+    for (const auto &stream : in.streams)
+      latest = std::max(latest, texture_watch.RangeEpoch(stream.address, stream.size));
+    return latest;
+  }
+  // Set while the last draw can be done again.
+  bool repeat_possible = false;
+  uint64_t repeat_epoch = 0;
+  // The first and the last but one of the constants of the last draw.
+  rex::gpu::DXBCShaderTranslator::SystemConstants repeat_system{};
+  std::array<uint32_t, 192> repeat_fetch{};
+  // Gives the draw the textures of some slots.
+  void ReplaceTextures(const NativeIronManDraw &in, uint32_t slots, Draw &d) {
+    const auto &regs = *in.registers;
+    std::copy(std::begin(in.system.texture_swizzled_signs),
+              std::end(in.system.texture_swizzled_signs),
+              std::begin(repeat_system.texture_swizzled_signs));
+    repeat_system.textures_resolution_scaled &= ~slots;
+    for (size_t i = 0; i < in.textures.size(); ++i) {
+      const auto &t = in.textures[i];
+      const uint32_t slot = t.binding.fetch_constant;
+      if (!(slots >> slot & 1))
+        continue;
+      auto image = GetTexture(t);
+      if (render_scale > 1 && image && image->native_resolve && !image->guest_resolution)
+        repeat_system.textures_resolution_scaled |= 1u << slot;
+      d.swizzles[i] = Swizzle(t, image.get());
+      d.textures[i] = std::move(image);
+    }
+    for (size_t i = 0; i < in.samplers.size(); ++i)
+      if (slots >> in.samplers[i].fetch_constant & 1)
+        d.samplers[i] = Sampler(in.samplers[i], regs);
+    const uint32_t *fetch =
+        &regs.values[uint32_t(xenos::Register::SHADER_CONSTANT_FETCH_00_0)];
+    for (uint32_t slot = 0; slot < 32; ++slot)
+      if (slots >> slot & 1)
+        std::copy_n(fetch + slot * 6, 6, repeat_fetch.data() + slot * 6);
+    d.constants[0] = constant_store.Add(0, &repeat_system, sizeof(repeat_system));
+    d.constants[4] = constant_store.Add(4, repeat_fetch.data(), sizeof(repeat_fetch));
+  }
+  // The last draw once more, with other constants for its shaders and textures in some
+  // slots. Everything else is as it was, see repeated_draw.h. Gives what IronManRepeatDraw
+  // does.
+  uint32_t Repeat(const NativeIronManDraw &in, uint32_t textures) {
+    if (!repeat_possible)
+      return 1;
+    if (draws.empty() || commands.empty() || commands.back().draw != draws.size() - 1)
+      return 2;
+    if (StreamsEpoch(in) != repeat_epoch)
+      return 3;
+    const size_t last = draws.size() - 1;
+    draws.Append();  // This can move the others.
+    try {
+      Draw &d = draws[last + 1];
+      d = draws[last];
+      d.guest_packet = guest_draws;
+      d.constants[1] = constant_store.Add(1, in.vs_constants.data(),
+                                          in.vs_constants.size() * 4);
+      d.constants[2] = constant_store.Add(2, in.ps_constants.data(),
+                                          in.ps_constants.size() * 4);
+      if (textures)
+        ReplaceTextures(in, textures, d);
+      index_count += d.index_count;
+      Command command;
+      command.draw = last + 1;
+      command.guest_packet = d.guest_packet;
+      commands.push_back(std::move(command));
+    } catch (...) {
+      draws.Drop();
+      throw;
+    }
+    return 0;
+  }
   void Add(const NativeIronManDraw &in) {
+    repeat_possible = false;
     // One draw of 16 is measured and counted 16 times.
     const bool timed = guest_draws % 16 == 0;
     const auto start = timed ? Clock::now() : Clock::time_point{};
@@ -4317,69 +4459,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                      fields.str());
       }
       d.texture_dimensions.push_back(t.binding.dimension);
-      uint32_t swizzle = 0;
-      const auto format = uint32_t(xenos::GetBaseFormat(t.info.format));
-      for (unsigned c = 0; c < 4; ++c) {
-        auto source = (t.fetch.swizzle >> (c * 3)) & 7;
-        if (source < 4) {
-          if (image && image->native_resolve && image->swap_rb) {
-            if (source == 0)
-              source = 2;
-            else if (source == 2)
-              source = 0;
-          }
-          if (format == 2 || format == 22 || format == 23 || format == 36 ||
-              format == 58)
-            source = 0;
-          else if (format == 49)
-            source = std::min(source, 1);
-        }
-        swizzle |= source << (c * 3);
-      }
-      d.swizzles.push_back(swizzle);
+      d.swizzles.push_back(Swizzle(t, image.get()));
     }
-    for (const auto &s : in.samplers) {
-      auto f = regs.GetTextureFetch(s.fetch_constant);
-      D3D12_SAMPLER_DESC sd{};
-      auto filter = [&](xenos::TextureFilter i, xenos::TextureFilter v) {
-        return uint32_t(i == xenos::TextureFilter::kUseFetchConst ? v : i) == 1;
-      };
-      sd.Filter = D3D12_ENCODE_BASIC_FILTER(
-          filter(s.min_filter, f.min_filter) ? D3D12_FILTER_TYPE_LINEAR
-                                             : D3D12_FILTER_TYPE_POINT,
-          filter(s.mag_filter, f.mag_filter) ? D3D12_FILTER_TYPE_LINEAR
-                                             : D3D12_FILTER_TYPE_POINT,
-          D3D12_FILTER_TYPE_POINT, D3D12_FILTER_REDUCTION_TYPE_STANDARD);
-      xenos::ClampMode clamp_x, clamp_y, clamp_z;
-      xenos::GetClampModesForDimension(f, clamp_x, clamp_y, clamp_z);
-      sd.AddressU = Address(uint32_t(clamp_x));
-      sd.AddressV = Address(uint32_t(clamp_y));
-      sd.AddressW = Address(uint32_t(clamp_z));
-      sd.MaxAnisotropy = 1;
-      // World materials repeat; menus, shadows and full-screen passes clamp
-      // and keep the title's own filter.
-      const auto repeats = [](D3D12_TEXTURE_ADDRESS_MODE mode) {
-        return mode == D3D12_TEXTURE_ADDRESS_MODE_WRAP ||
-               mode == D3D12_TEXTURE_ADDRESS_MODE_MIRROR;
-      };
-      if (const uint32_t level =
-              video_options.anisotropy.load(std::memory_order_relaxed);
-          level > 1 && sd.Filter == D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT &&
-          repeats(sd.AddressU) && repeats(sd.AddressV)) {
-        sd.Filter = D3D12_FILTER_ANISOTROPIC;
-        sd.MaxAnisotropy = level;
-      }
-      sd.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-      sd.MinLOD = 0;
-      sd.MaxLOD = 0;
-      if (uint32_t(f.border_color) == 1)
-        std::fill_n(sd.BorderColor, 4, 1.0f);
-      else if (uint32_t(f.border_color) == 2)
-        sd.BorderColor[0] = sd.BorderColor[2] = 0.5f;
-      else if (uint32_t(f.border_color) == 3)
-        sd.BorderColor[1] = sd.BorderColor[2] = 0.5f;
-      d.samplers.push_back(sd);
-    }
+    for (const auto &s : in.samplers)
+      d.samplers.push_back(Sampler(s, regs));
     d.viewport = {float(in.viewport.xy_offset[0]),
                   float(in.viewport.xy_offset[1]),
                   float(in.viewport.xy_extent[0]),
@@ -4465,6 +4548,16 @@ void main(uint3 thread : SV_DispatchThreadID) {
       hud03_candidates.push_back(commands.size());
     commands.push_back(std::move(command));
     rollback.list = nullptr;
+    // Not while something is written down about each draw, nor without a pipeline yet.
+    repeat_possible = d.pipeline && d.alias_clear_kind == NativeAliasClearKind::kNone &&
+                      !suppress_bc1_producer && !d.snapshot_capture && !AuditFrame() && !CaptureWindow() &&
+                      !hud03_probe && !ptc_trace && !texture_probe && !metadata && !audit &&
+                      frame != snapshot_frame;
+    if (repeat_possible) {
+      repeat_epoch = StreamsEpoch(in);
+      repeat_system = system;
+      repeat_fetch = fetch;
+    }
     if (timed) {
       const auto end = Clock::now();
       cache_ms +=
@@ -8243,6 +8336,27 @@ extern "C" void IronManDraw(const NativeIronManDraw *draw) {
     std::fprintf(stderr, "NATIVE_FATAL draw: %s\n", e.what());
     ++renderer.skipped[1];
   }
+}
+extern "C" uint32_t IronManRepeatDraw(const NativeIronManDraw *draw,
+                                      const IronManDrawInfo *info, uint32_t textures) {
+  if (renderer_failed.load(std::memory_order_acquire) || !renderer.repeat_possible)
+    return 1;
+  uint32_t result = 1;
+  try {
+    ++renderer.guest_draws;
+    result = renderer.Repeat(*draw, textures);
+    if (!result) {
+      renderer.indexed_draws += info->indexed;
+      ++renderer.primitive_counts[info->primitive];
+      return 0;
+    }
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "NATIVE_FATAL repeated draw: %s\n", e.what());
+  }
+  // The whole draw counts itself.
+  --renderer.guest_draws;
+  renderer.repeat_possible = false;
+  return result;
 }
 extern "C" bool IronManResolve(const NativeIronManResolve *request) {
   if (renderer_failed.load(std::memory_order_acquire))
