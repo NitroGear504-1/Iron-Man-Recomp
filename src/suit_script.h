@@ -17,6 +17,7 @@
 
 #include "long_beach_script.h"
 #include "cheat_script.h"
+#include "frame_rate_script.h"
 #include "script_edit.h"
 
 namespace ironman::suits {
@@ -502,7 +503,7 @@ inline constexpr std::array kSuitProfile = {
 };
 
 // One script takes one list of edits, and these have some for other features.
-inline constexpr auto kBody = Join(kSuitBody, cheats::kBody);
+inline constexpr auto kBody = Join(Join(kSuitBody, cheats::kBody), frame_rate_script::kBody);
 inline constexpr auto kScreen = Join(kSuitScreen, long_beach::kBriefing);
 inline constexpr auto kProfile = Join(kSuitProfile, long_beach::kProfile);
 

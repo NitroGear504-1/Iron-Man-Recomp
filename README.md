@@ -18,7 +18,7 @@ This is a fork of NitroGear504-1's original recomp project, with several enhance
 [InGame Graphics Menu]
 >
 - Resolution options
-- Frame Rate: 30, 60, 120 or 240 FPS
+- Frame Rate: 30, 60, 120 or 240 FPS. The game, its weapons and its enemies are as fast at all of them
 - Aniso Filtering up to 16x
 - Draw Distance
 - Shadow Resolution

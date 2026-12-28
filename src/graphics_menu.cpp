@@ -30,6 +30,7 @@
 #include "button_icons.h"
 #include "runtime/frame_rate.h"
 #include "cheat_script.h"
+#include "frame_rate_script.h"
 #include "long_beach_script.h"
 #include "popup_script.h"
 #include "suit_script.h"
@@ -43,7 +44,7 @@ constexpr auto kLabels =
          cheats::kLabels);
 constexpr auto kScripts =
     Join(Join(Join(video_menu::kScripts, suits::kScripts), long_beach::kScripts),
-         Join(popup::kScripts, video_menu::kControllerScripts));
+         Join(Join(popup::kScripts, video_menu::kControllerScripts), frame_rate_script::kScripts));
 
 struct Choice {
   std::string_view value;  // As in IronMan.toml.
