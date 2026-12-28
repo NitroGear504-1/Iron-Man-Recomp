@@ -3,6 +3,7 @@
 
 #include <bit>
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #include <vector>
 

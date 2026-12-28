@@ -41,7 +41,7 @@ class CameraMotion {
         speeds[i][k] = way[k] / steps_[i];
         change += (speeds[i][k] - speeds_[i][k]) * (speeds[i][k] - speeds_[i][k]);
       }
-      if (low > 0 && high > low * 1.05f)
+      if (low > 0 && high > low * kUneven)
         errors_[i] = 0.95f * errors_[i] + std::min(std::sqrt(change), 100.0f);
     }
     speeds_ = speeds;
@@ -62,6 +62,8 @@ class CameraMotion {
   }
 
  private:
+  // When frames are uneven enough to tell. At 100 m/s a part in 1000 already moves the camera.
+  static constexpr float kUneven = 1.0005f;
   static constexpr double kConsoleFrame = 1.0 / 60;
   // The title's own limit at 60 FPS, half a meter for each frame.
   static constexpr float kMost = 0.5f * 60 * 60;

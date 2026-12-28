@@ -3,7 +3,7 @@
 // others at once: the flaps on his legs turn by 5 degrees in a single frame every two
 // seconds. More frames make that easier to see. This finds a bone that turns or moves much
 // more in one frame than in those before, keeps it where it was, and lets it go to its new
-// place over kLength.
+// place over kLength, or over kLongLength when they come one after another.
 #pragma once
 
 #include <algorithm>
@@ -67,9 +67,11 @@ class SmoothBone {
         turn_ = ToAxis(Multiply(Inverse(turn), shown_turn_));
         for (int k = 0; k < 3; ++k) place_[k] = shown_place_[k] - place[k];
         time_ = 0;
+        length_ = since_ < kSoon ? kLongLength : kLength;
+        since_ = 0;
         jump = std::max(turned * 57.29578f, 0.01f);
         // Another pose altogether, which the title wanted at once.
-        if (Length(turn_) > 1.2f || Length(place_) > 0.5f) time_ = kLength;
+        if (Length(turn_) > 1.2f || Length(place_) > 0.5f) time_ = length_;
       }
       turns_ = {turned / step, turns_[0], turns_[1]};
       moves_ = {moved / step, moves_[0], moves_[1]};
@@ -77,8 +79,9 @@ class SmoothBone {
     count_ = std::min(count_ + 1, 100);
     last_turn_ = turn;
     last_place_ = place;
-    if (time_ < kLength) {
-      const float t = time_ / kLength, part = (1 - t) * (1 - t) * (1 + 2 * t);
+    since_ += step;
+    if (time_ < length_) {
+      const float t = time_ / length_, part = (1 - t) * (1 - t) * (1 + 2 * t);
       turn = Multiply(turn, FromAxis({turn_[0] * part, turn_[1] * part, turn_[2] * part}));
       for (int k = 0; k < 3; ++k) place[k] += place_[k] * part;
       time_ += step;
@@ -89,14 +92,14 @@ class SmoothBone {
   }
 
  private:
-  static constexpr float kLength = 0.12f;
+  static constexpr float kLength = 0.12f, kLongLength = 0.25f, kSoon = 0.4f;
   static bool IsJump(float now, const std::array<float, 3>& speeds, float step, float least) {
     return now > least && now > 3 * std::max({speeds[0], speeds[1], speeds[2]}) * step + least * 0.6f;
   }
   Rows last_turn_{}, shown_turn_{};
   Offset last_place_{}, shown_place_{}, turn_{}, place_{};
   std::array<float, 3> turns_{}, moves_{};
-  float time_ = kLength;
+  float time_ = kLength, length_ = kLength, since_ = 1;
   int count_ = 0;
 };
 
