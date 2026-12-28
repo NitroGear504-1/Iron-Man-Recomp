@@ -12,6 +12,7 @@
 #include <string_view>
 
 #include "cheat_script.h"
+#include "exit_script.h"
 #include "script_edit.h"
 
 namespace ironman::long_beach {
@@ -238,8 +239,9 @@ inline constexpr std::array kDebugArchive = {
     Edit{"	self.allowDebug = (debugTool.isBuildFinalDVD() == false)\n",
          "	self.allowDebug = true\n"},
 };
-// The same script draws the list of settings.
-inline constexpr auto kMainMenu = Join(kDebugArchive, cheats::kFrontEndList);
+// The same script draws the list of settings, and has "Exit to desktop".
+inline constexpr auto kMainMenu =
+    Join(Join(kDebugArchive, cheats::kFrontEndList), exit_menu::kMainMenu);
 
 inline constexpr std::array kArchive = {
     // The menu sends one of the two and leaves the other out.

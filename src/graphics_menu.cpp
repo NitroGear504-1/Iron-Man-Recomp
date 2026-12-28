@@ -22,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include <rex/app/app.h>
 #include <rex/kernel/heap.h>
 #include <rex/kernel/thread_state.h>
 #include <rex/logging/log_category.h>
@@ -33,6 +34,7 @@
 #include "runtime/frame_rate.h"
 #include "cheat_script.h"
 #include "difficulty_script.h"
+#include "exit_script.h"
 #include "frame_rate_script.h"
 #include "long_beach_script.h"
 #include "popup_script.h"
@@ -48,11 +50,12 @@ namespace {
 
 constexpr auto kLabels =
     Join(Join(Join(video_menu::kLabels, suits::kLabels), long_beach::kLabels),
-         cheats::kLabels);
+         Join(cheats::kLabels, exit_menu::kLabels));
 constexpr auto kScripts =
     Join(video_menu::kShapeScripts, Join(Join(Join(video_menu::kScripts, suits::kScripts), long_beach::kScripts),
          Join(Join(popup::kScripts, video_menu::kControllerScripts),
-              Join(Join(frame_rate_script::kScripts, difficulty::kScripts), reactor::kScripts))));
+              Join(Join(frame_rate_script::kScripts, difficulty::kScripts),
+                   Join(reactor::kScripts, exit_menu::kScripts)))));
 
 struct Choice {
   std::string_view value;  // As in IronMan.toml.
@@ -244,7 +247,7 @@ std::string AnswerSuit(GameSettings& settings, std::string_view request) {
 }
 
 // Answers "get|default|count <row>", "label|set|preview <row> <index>",
-// "cheat Health|Energy|Reload", "notice", "flat", "ultimate", "ultimatefilm" and "suit ...". "note <text>" writes to the log.
+// "cheat Health|Energy|Reload", "notice", "flat", "quit", "ultimate", "ultimatefilm" and "suit ...". "note <text>" writes to the log.
 std::string Answer(std::string_view request) {
   GameSettings* settings = game_settings.load(std::memory_order_acquire);
   const std::string_view verb = NextWord(request);
@@ -256,6 +259,11 @@ std::string Answer(std::string_view request) {
     return "1";
   }
   if (verb == "flat") return FlatScaleText();
+  if (verb == "quit") {
+    REXLOG_INFO("IronMan: exit to desktop");
+    rex::app::RequestShutdown(0);
+    return "1";
+  }
   if (verb == "ultimate") return HasUltimateSuit() ? "1" : "0";
   if (verb == "ultimatefilm") return HasUltimateFilm() ? "1" : "0";
   if (verb == "suit") return settings ? AnswerSuit(*settings, request) : "none";

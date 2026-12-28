@@ -217,19 +217,19 @@ inline constexpr std::array kPauseVideo = {
 				{"sPC_CHEAT_RELOAD", "PC/Reload"},
 			}
 		end
-		local shown = #rows > 5 and 5 or #rows
-		self.settingsMenu.self.pcList = #rows > 5 and rows or nil
-		self.settingsMenu.self.pcFirst = 1
-		self.settingsMenu.self.pcKept = {}
-		for i = 1, shown do
-			self.settingsMenu.properties["ButtonName" .. i] = rows[i][1]
+		for i = 1, #rows do
+			if i > 5 then
+				self.settingsMenu.self.pcNames[i] = stringTable.lookup(rows[i][1])
+			else
+				self.settingsMenu.properties["ButtonName" .. i] = rows[i][1]
+			end
 			self.settingsMenu:findChild("menuItem" .. i).self:EnableMenuItem()
 		end
-		for i = shown + 1, 5 do
+		for i = #rows + 1, 7 do
 )lua"},
     Edit{R"lua(self.settingsMenu:findChild("menuItem1"):SetSettingsWidget("Video/Brightness")
 )lua",
-         R"lua(for i = 1, shown do
+         R"lua(for i = 1, #rows do
 			self.settingsMenu:findChild("menuItem" .. i):SetSettingsWidget(rows[i][2])
 		end
 )lua"},
@@ -238,8 +238,8 @@ inline constexpr std::array kPauseVideo = {
          "		brightnessChild.properties.Scale = vector2.new(0.35,0.35)\n"},
 };
 
-// Both pages have fewer rows than there are settings, so their lists scroll. What
-// the player chose in a row is kept while the row shows another setting.
+// The page of the front end has fewer rows than there are settings, so its list scrolls.
+// What the player chose in a row is kept while the row shows another setting.
 #define IRONMAN_SCROLL(CLASS, ROWS, TEXT)                                                           \
   "function " CLASS ":ShowPCRows()\n"                                                               \
   "	for i = 1, " ROWS " do\n"                                                                      \
@@ -368,45 +368,66 @@ inline constexpr std::array kFrontEndPage = {
 )lua"},
 };
 
+// The pause menu has five rows and room for seven. With Brightness, the last one, all rows
+// move up by two, which leaves the room of two rows for the test picture.
 inline constexpr std::array kPauseCallout = {
+    Edit{"	self.menuItem5Child = menuChild:findChild(\"menuItem5\")\n",
+         R"lua(	self.menuItem5Child = menuChild:findChild("menuItem5")
+	self.pcNames = {}
+	self.pcRaised = 0
+	for i = 6, 7 do
+		local row = _createEntity("IGSettings_menuItem", nil, "menuItem" .. i)
+		menuChild:addChild(row)
+		row.properties.Size = vector2.new(1000, 50)
+		row.properties.Position = vector2.new(0, 48 * i - 120)
+		self["menuItem" .. i .. "Child"] = row
+	end
+)lua"},
+    Edit{"				local buttonName = self.__entity.properties[\"ButtonName\" .. i];\n",
+         "				local buttonName = i > 5 and (self.pcNames[i] or \"\") or self.__entity.properties[\"ButtonName\" .. i];\n"},
     Edit{R"lua(	self.menuChild:findChild("menuItem" .. self.currentMenuItem).properties.State = 1
 )lua",
          R"lua(	self.menuChild:findChild("menuItem" .. self.currentMenuItem).properties.State = 1
 	local brightnessChild = self.__entity:findChild("igsettings_brightness")
 	if self.menuChild:findChild("menuItem" .. num).self.settingKeyName == "Video/Brightness" then
 		brightnessChild.properties.Position = vector2.new(500,299)
+		self:PC_RaiseRows(2)
 	else
 		brightnessChild.properties.Position = vector2.new(500,-1000)
+		self:PC_RaiseRows(0)
 	end
 )lua"},
-    // The other pages of this menu have no list of their own and set none.
+    // The other pages of this menu have no more than five rows.
     Edit{"	self.screenType = screenType\n",
          "	self.screenType = screenType\n"
          "	if screenType ~= self.pauseParent.self.SCREENS.PauseSettingsVideo then\n"
-         "		self.pcList = nil\n"
+         "		self.menuItem6Child.self.active = false\n"
+         "		self.menuItem7Child.self.active = false\n"
          "	end\n"},
     Edit{"function IGCSettingsMenu:ResetDefaultSettingsConfirmed()\n",
-         IRONMAN_SCROLL("IGCSettingsMenu", "5",
-                        "row.self:SetText(self.__entity.properties[\"ButtonName\" .. i])")
-         "function IGCSettingsMenu:ResetDefaultSettingsConfirmed()\n"},
-    Edit{"wasHandled = self:SetMenuItem(1)\n", "wasHandled = self:PassEnd(1)\n"},
-    Edit{"wasHandled = self:SetMenuItem(self.numMenuItems)\n", "wasHandled = self:PassEnd(-1)\n"},
-    Edit{R"lua(	for i = 1, self.numMenuItems do
-		self["menuItem" .. i .. "Child"].self:ResetDefaultSettings()
+         R"lua(function IGCSettingsMenu:PC_RaiseRows(count)
+	if count == self.pcRaised then
+		return
 	end
-)lua",
-         "	self:ForAllRows(\"ResetDefaultSettings\")\n"},
-    Edit{R"lua(	for i = 1, self.numMenuItems do
-		self["menuItem" .. i .. "Child"].self:ResetOriginalSettings()
+	self.pcRaised = count
+	for i = 1, 7 do
+		self["menuItem" .. i .. "Child"].properties.Position = vector2.new(0, 48 * (i - count) - 120)
 	end
-)lua",
-         "	self:ForAllRows(\"ResetOriginalSettings\")\n"},
+	for i = 1, 2 do
+		self["menuItem" .. i .. "Child"].properties.Color = count == 0 and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
+	end
+end
+
+function IGCSettingsMenu:ResetDefaultSettingsConfirmed()
+)lua"},
     Edit{R"lua(				for i = 1, self.numMenuItems do
 					self["menuItem" .. i .. "Child"].self:SaveSetting()
 				end
 				_G.director.self.sidecarMgr.self.flow:_FlowBack()
 )lua",
-         R"lua(				self:ForAllRows("SaveSetting")
+         R"lua(				for i = 1, self.numMenuItems do
+					self["menuItem" .. i .. "Child"].self:SaveSetting()
+				end
 				if stringTable.lookup("pcvideo:notice") == "1" then
 					UI_OpenPopup(myParent, "sPC_VIDEO_RESTART", "sUI_GLOBALS_Empty", "sUI_GLOBALS_Empty", "sUI_GLOBAL_BUTTONS_OK", "sUI_GLOBALS_Empty", "sUI_GLOBALS_Empty", false)
 					self.popup = 3
