@@ -294,6 +294,24 @@ if(GetDXBCShaderModification().value & (uint64_t(1)<<63)) {
   a_.OpRoundNI(dxbc::Dest::R(param_gen_temp, 0b0011), dxbc::Src::V1D(in_reg_ps_position_));
 }
 '@)
+# The renderer takes any size and can change it while the game runs. So the shaders do not
+# have the factors over 1280x720 in them, but read them, from constants that only the Xenos
+# ROV path has a use for: guest pixels for each rendered one, then the other way round.
+$taskFetch=Get-Content (Join-Path $SdkSource 'src/gpu/xenos/pipeline/shader/dxbc_translator_fetch.cpp') -Raw
+$taskConstant='LoadSystemConstant(SystemConstants::Index::kEDRAMRTClamp, offsetof(SystemConstants, edram_rt_clamp) + {0}, dxbc::Src::kXYZW)'
+$taskX='static_cast<f32>\(draw_resolution_scale_x_\)'
+$taskY='static_cast<f32>\(draw_resolution_scale_y_\)'
+$taskSmaller='dxbc::Src::LF\(1\.0f / '+$taskX+',\s*1\.0f / '+$taskY+', 1\.0f, 1\.0f\)'
+$taskLarger='dxbc::Src::LF\('+$taskX+',\s*'+$taskY+', 1\.0f,\s*1\.0f\)'
+$taskOffset='a_\.OpAdd\((\s*dxbc::Dest::R\(coord_and_sampler_temp, normalized_components_with_scaled_offsets\),\s*)coord_operand,\s*dxbc::Src::LF\(offsets\[0\] / '+$taskX+',\s*offsets\[1\] / '+$taskY+', 0\.0f, 0\.0f\)\)'
+if([regex]::Matches($taskTranslator,$taskSmaller).Count -ne 1 -or [regex]::Matches($taskFetch,$taskSmaller).Count -ne 1 -or
+   [regex]::Matches($taskFetch,$taskLarger).Count -ne 1 -or [regex]::Matches($taskFetch,$taskOffset).Count -ne 1){throw 'SDK resolution scale anchor changed'}
+$taskTranslator=[regex]::Replace($taskTranslator,$taskSmaller,($taskConstant -f 0))
+$taskFetch=[regex]::Replace($taskFetch,$taskOffset,('a_.OpMAd(${1}offsets_src, '+($taskConstant -f 0)+', coord_operand)'))
+$taskFetch=[regex]::Replace($taskFetch,$taskSmaller,($taskConstant -f 0))
+$taskFetch=[regex]::Replace($taskFetch,$taskLarger,($taskConstant -f 16))
+if($taskFetch -match 'static_cast<f32>\(draw_resolution_scale'){throw 'SDK resolution scale anchor changed'}
+[IO.File]::WriteAllText((Join-Path $taskBuild 'native_dxbc_translator_fetch.cpp'),$taskFetch)
 [IO.File]::WriteAllText((Join-Path $taskBuild 'native_dxbc_translator.cpp'),$taskTranslator)
 $taskOm=Get-Content (Join-Path $SdkSource 'src/gpu/xenos/pipeline/shader/dxbc_translator_om.cpp') -Raw
 [IO.File]::WriteAllText((Join-Path $taskBuild 'native_dxbc_translator_om.cpp'),$taskOm)

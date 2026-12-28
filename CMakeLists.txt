@@ -31,10 +31,11 @@ file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/renderer/d3d12/pipeline_cache.h" NATIVE
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/renderer/d3d12/guest_driver.cpp" NATIVE_CACHE_DRIVER)
 file(SHA256 "${CMAKE_BINARY_DIR}/native_dxbc_translator.cpp" NATIVE_CACHE_TRANSLATOR)
 file(SHA256 "${CMAKE_BINARY_DIR}/native_dxbc_translator_om.cpp" NATIVE_CACHE_OM)
+file(SHA256 "${CMAKE_BINARY_DIR}/native_dxbc_translator_fetch.cpp" NATIVE_CACHE_FETCH)
 string(SUBSTRING "${NATIVE_CACHE_SOURCE}" 0 12 NATIVE_CACHE_SOURCE_SHORT)
 string(SUBSTRING "${NATIVE_CACHE_HEADER}" 0 12 NATIVE_CACHE_HEADER_SHORT)
 execute_process(COMMAND git -C "${SDK}" rev-parse --short=12 HEAD OUTPUT_VARIABLE NATIVE_CACHE_SDK OUTPUT_STRIP_TRAILING_WHITESPACE)
-string(SHA256 NATIVE_CACHE_ABI "${NATIVE_CACHE_SOURCE}${NATIVE_CACHE_HEADER}${NATIVE_CACHE_DRIVER}${NATIVE_CACHE_TRANSLATOR}${NATIVE_CACHE_OM}${NATIVE_CACHE_SDK}")
+string(SHA256 NATIVE_CACHE_ABI "${NATIVE_CACHE_SOURCE}${NATIVE_CACHE_HEADER}${NATIVE_CACHE_DRIVER}${NATIVE_CACHE_TRANSLATOR}${NATIVE_CACHE_FETCH}${NATIVE_CACHE_OM}${NATIVE_CACHE_SDK}")
 string(SUBSTRING "${NATIVE_CACHE_ABI}" 0 24 NATIVE_CACHE_ABI_SHORT)
 target_compile_definitions(ironman_native_backend PRIVATE IRONMAN_PSO_CACHE_ABI="${NATIVE_CACHE_ABI_SHORT}")
 target_compile_options(ironman_native_backend PRIVATE -g -gcodeview)
@@ -48,7 +49,7 @@ target_sources(ironman_xenos_bridge PRIVATE
  "${SDK}/src/gpu/xenos/pipeline/shader/dxbc.cpp"
  "${CMAKE_BINARY_DIR}/native_dxbc_translator.cpp"
  "${SDK}/src/gpu/xenos/pipeline/shader/dxbc_translator_alu.cpp"
- "${SDK}/src/gpu/xenos/pipeline/shader/dxbc_translator_fetch.cpp"
+ "${CMAKE_BINARY_DIR}/native_dxbc_translator_fetch.cpp"
  "${SDK}/src/gpu/xenos/pipeline/shader/dxbc_translator_memexport.cpp"
  "${CMAKE_BINARY_DIR}/native_dxbc_translator_om.cpp"
  "${SDK}/thirdparty/dxbc/DXBCChecksum.cpp")
@@ -71,7 +72,7 @@ rexglue_recomp_options(REXGLUE_RECOMP_OPTIONS REXGLUE_RECOMP_OPTIMIZED)
 target_compile_options(ironman_guest_objects PRIVATE ${REXGLUE_RECOMP_OPTIONS})
 target_precompile_headers(ironman_guest_objects PRIVATE "${GUEST_DIR}/${GENERATED_PREFIX}_pch.h")
 set(GUEST_OBJECTS $<TARGET_OBJECTS:ironman_guest_objects>)
-add_executable(IronMan "${WORKSPACE}/src/main.cpp" "${WORKSPACE}/src/graphics_menu.cpp" "${WORKSPACE}/src/button_icons.cpp" "${WORKSPACE}/src/auto_exposure.cpp" "${WORKSPACE}/src/shadow_maps.cpp" "${WORKSPACE}/src/draw_distance.cpp" "${WORKSPACE}/src/added_files.cpp" "${WORKSPACE}/src/suit_converter.cpp" "${WORKSPACE}/src/portable.cpp" "${WORKSPACE}/src/slow_frames.cpp" "${WORKSPACE}/src/warm_files.cpp" "${WORKSPACE}/src/pose_smoothing.cpp" "${WORKSPACE}/src/native_mouse_camera.cpp" "${WORKSPACE}/src/native_camera_probe.cpp" "${WORKSPACE}/src/native_camera_control.cpp" "${WORKSPACE}/src/mouse_input_probe.cpp" "${CMAKE_BINARY_DIR}/playable_hooks.cpp" "${CMAKE_BINARY_DIR}/guest_hooks.cpp" "${CMAKE_BINARY_DIR}/profiled_update.cpp" "${CMAKE_BINARY_DIR}/profiled_scene_update.cpp" src/runtime/validation_input.cpp ${GUEST_OBJECTS})
+add_executable(IronMan "${WORKSPACE}/src/main.cpp" "${WORKSPACE}/src/graphics_menu.cpp" "${WORKSPACE}/src/button_icons.cpp" "${WORKSPACE}/src/auto_exposure.cpp" "${WORKSPACE}/src/shadow_maps.cpp" "${WORKSPACE}/src/draw_distance.cpp" "${WORKSPACE}/src/screen_shape.cpp" "${WORKSPACE}/src/added_files.cpp" "${WORKSPACE}/src/suit_converter.cpp" "${WORKSPACE}/src/portable.cpp" "${WORKSPACE}/src/slow_frames.cpp" "${WORKSPACE}/src/warm_files.cpp" "${WORKSPACE}/src/pose_smoothing.cpp" "${WORKSPACE}/src/native_mouse_camera.cpp" "${WORKSPACE}/src/native_camera_probe.cpp" "${WORKSPACE}/src/native_camera_control.cpp" "${WORKSPACE}/src/mouse_input_probe.cpp" "${CMAKE_BINARY_DIR}/playable_hooks.cpp" "${CMAKE_BINARY_DIR}/guest_hooks.cpp" "${CMAKE_BINARY_DIR}/profiled_update.cpp" "${CMAKE_BINARY_DIR}/profiled_scene_update.cpp" src/runtime/validation_input.cpp ${GUEST_OBJECTS})
 target_include_directories(IronMan PRIVATE "${GUEST_INCLUDE_ROOT}" "${GUEST_DIR}" "${WORKSPACE}" "${CMAKE_CURRENT_SOURCE_DIR}" "${SDK}/src")
 target_link_libraries(IronMan PRIVATE rex::sdk ironman_native_backend
  "${SDK}/out/win-amd64/Release/rexhid.lib")

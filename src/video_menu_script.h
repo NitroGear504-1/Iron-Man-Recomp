@@ -17,8 +17,9 @@ inline constexpr std::string_view kRequest = "pcvideo:";
 
 // Display strings the title does not have. The scripts name them by id, like
 // every other string of the title.
-inline constexpr std::array<Label, 7> kLabels = {{
+inline constexpr std::array<Label, 8> kLabels = {{
     {"sPC_VIDEO_RESOLUTION", "RESOLUTION"},
+    {"sPC_VIDEO_ASPECT", "ASPECT RATIO"},
     {"sPC_VIDEO_FRAMERATE", "FRAME RATE"},
     {"sPC_VIDEO_DISTANCE", "DRAW DISTANCE"},
     {"sPC_VIDEO_ANISOTROPY", "ANISOTROPIC FILTERING"},
@@ -63,6 +64,9 @@ inline constexpr std::string_view kRowSave =
     "	local newSetting = self.inputEntity.self:GetSetting()\n"
     "	if self.pcSetting then\n"
     "		stringTable.lookup(\"pcvideo:set \" .. self.pcSetting .. \" \" .. newSetting)\n"
+    "		if self.pcSetting == \"Aspect\" then\n"
+    "			_G.director.self.sidecarMgr.self:PC_PlaceActiveUI()\n"
+    "		end\n"
     "		return\n"
     "	end\n";
 
@@ -102,6 +106,7 @@ inline constexpr std::array kFrontEndVideo = {
 )lua",
          R"lua(				self.settingsCalloutChild.self:SetPCList({
 					{"sPC_VIDEO_RESOLUTION", "PC/Resolution"},
+					{"sPC_VIDEO_ASPECT", "PC/Aspect"},
 					{"sPC_VIDEO_FRAMERATE", "PC/FrameRate"},
 					{"sPC_VIDEO_DISTANCE", "PC/Distance"},
 					{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
@@ -197,6 +202,7 @@ inline constexpr std::array kPauseVideo = {
 )lua",
          R"lua(		local rows = {
 			{"sPC_VIDEO_RESOLUTION", "PC/Resolution"},
+			{"sPC_VIDEO_ASPECT", "PC/Aspect"},
 			{"sPC_VIDEO_FRAMERATE", "PC/FrameRate"},
 			{"sPC_VIDEO_DISTANCE", "PC/Distance"},
 			{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
@@ -421,6 +427,39 @@ inline constexpr std::array kPauseCallout = {
 };
 
 #undef IRONMAN_SCROLL
+
+// The pages of the menus and the HUD are 1280 pixels wide. They get narrower or lower on
+// a picture of another shape, in its middle, see screen_shape.cpp. The title only does
+// this for the resolutions of a television. Those that are open when the player chooses
+// another shape are placed again.
+inline constexpr std::array kPages = {
+    Edit{"		self.activeUI[ UIEntity ] = true\n",
+         "		self:PC_PlaceUI( UIEntity )\n\n		self.activeUI[ UIEntity ] = true\n"},
+    Edit{"function SidecarMgr:RemoveActiveUI( UIEntity, destroy )\n",
+         R"lua(function SidecarMgr:PC_PlaceUI( UIEntity )
+	local _, _, wide, high = string.find(stringTable.lookup("pcvideo:flat"), "(%S+) (%S+)")
+	wide, high = tonumber(wide), tonumber(high)
+	if wide == 1 and high == 1 and not self.pcOtherShape then
+		return
+	end
+	self.pcOtherShape = true
+	local SizeY = sizesHeight[UIEntity.properties.Name] or 720
+	UIEntity.properties.Scale = vector2.new( wide, high )
+	UIEntity.properties.Position = vector2.new( (renderUtil.ScreenWidth - 1280 * wide) * 0.5, (renderUtil.ScreenHeight - SizeY * high) * 0.5 )
+end
+
+function SidecarMgr:PC_PlaceActiveUI()
+	for UIEntity in pairs( self.activeUI ) do
+		self:PC_PlaceUI( UIEntity )
+	end
+end
+
+function SidecarMgr:RemoveActiveUI( UIEntity, destroy )
+)lua"},
+};
+inline constexpr std::array<Script, 1> kShapeScripts = {{
+    {"local SidecarMgr = {", kPages},
+}};
 
 // One script takes one list of edits, and these have some for several pages.
 inline constexpr auto kFrontEndMenu = Join(Join(kFrontEndVideo, kFrontEndControls), cheats::kFrontEndMenu);

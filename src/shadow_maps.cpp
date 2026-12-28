@@ -7,6 +7,7 @@
 #include <rex/ppc/hook.h>
 
 #include <atomic>
+#include <vector>
 
 #include <rex/logging/log_category.h>
 
@@ -22,7 +23,7 @@ namespace {
 constexpr uint32_t kLargestMap = 256;
 constexpr uint32_t kPoolSize = 80u << 16;
 
-// Read once, before the first use. The maps and their memory must agree.
+// The maps and their memory must agree, so ChangeScale() changes both together.
 std::atomic<uint32_t> scale{1};
 std::atomic<uint32_t> pool_size{kPoolSize};
 thread_local bool in_shadow_code = false;
@@ -34,6 +35,26 @@ struct ShadowCode {
   const bool before;
 };
 
+// The title keeps all of this in one object: the memory of the map that is drawn to at 1380,
+// and the pool of the finished ones at 2520, with its memory at 116, its size at 108 and what
+// is used at 112. The lights are in a list from 1468 on, with their number at 2492, and have
+// the addresses of their two maps at 228 and 284.
+constexpr uint32_t kDrawMap = 1380, kPool = 2520, kLights = 1468, kLightCount = 2492;
+constexpr uint32_t kPoolBlocks = 2048;
+// Not zero until the title has described the maps that it draws to, in each size.
+constexpr uint32_t kDescribeMaps = 0x8282BEB8;
+// Of the map that is drawn to, at the title's own size.
+uint32_t draw_map_size = 0;
+// Must still be free after a change, for what the title loads later.
+constexpr uint32_t kReserve = 48u << 20;
+// Memory that the last frames can still use, and when it is not any more.
+struct Old {
+  uint32_t address = 0;
+  uint32_t frames = 0;
+};
+std::vector<Old> old_memory;
+uint32_t wanted_scale = 0;
+
 bool IsMap(uint32_t width, uint32_t height) {
   return in_shadow_code && scale != 1 && width == height && width <= kLargestMap &&
          width >= 32 && !(width & (width - 1));
@@ -42,28 +63,127 @@ bool IsMap(uint32_t width, uint32_t height) {
 }  // namespace
 }  // namespace ironman
 
+extern "C" REX_FUNC(__imp__sub_8235C7C0);
+extern "C" REX_FUNC(__imp__sub_822A2448);
+extern "C" REX_FUNC(sub_8235C850);  // XPhysicalFree(address)
+extern "C" REX_FUNC(sub_822A2700);  // Gives a part of a pool back: (pool, offset).
+extern "C" REX_FUNC(sub_82606858);  // Frees what the title made with new.
+
+namespace ironman {
+namespace {
+
+uint32_t Allocate(PPCContext& ctx, uint8_t* base, uint32_t size) {
+  ctx.r3.u64 = size;
+  ctx.r4.u64 = 0xFFFFFFFF;
+  ctx.r5.u64 = 0;
+  ctx.r6.u64 = 1028;
+  __imp__sub_8235C7C0(ctx, base);
+  return ctx.r3.u32;
+}
+void Free(PPCContext& ctx, uint8_t* base, uint32_t address) {
+  ctx.r3.u64 = address;
+  sub_8235C850(ctx, base);
+}
+
+// Between two frames of the title's shadows. All maps are drawn again after this.
+void ChangeScale(PPCContext& ctx, uint8_t* base, uint32_t shadows, uint32_t wanted) {
+  const uint32_t pool = shadows + kPool;
+  uint32_t draw_map = 0, maps = 0, factor = wanted;
+  for (;; factor /= 2) {
+    if (factor == scale) break;
+    draw_map = Allocate(ctx, base, draw_map_size * factor * factor);
+    maps = draw_map ? Allocate(ctx, base, kPoolSize * factor * factor) : 0;
+    const uint32_t reserve = maps ? Allocate(ctx, base, kReserve) : 0;
+    if (reserve) Free(ctx, base, reserve);
+    // The title's own size needs little, and there is nothing smaller.
+    if (maps && (reserve || factor == 1)) break;
+    if (maps) Free(ctx, base, maps);
+    if (draw_map) Free(ctx, base, draw_map);
+    draw_map = maps = 0;
+    if (factor == 1) break;
+  }
+  if (!maps) {
+    REXLOG_WARN("IronMan: no memory for shadow maps up to {} pixels, they stay at {}",
+                kLargestMap * wanted, kLargestMap * scale);
+    return;
+  }
+  const uint32_t before = REX_LOAD_U32(pool + 116);
+  for (uint32_t i = 0, count = REX_LOAD_U32(shadows + kLightCount); i < count; ++i) {
+    const uint32_t light = REX_LOAD_U32(shadows + kLights + 4 * i);
+    for (const uint32_t map : {light + 228, light + 284})
+      if (const uint32_t address = REX_LOAD_U32(map)) {
+        ctx.r3.u64 = pool;
+        ctx.r4.u64 = address - before;
+        sub_822A2700(ctx, base);
+        REX_STORE_U32(map, 0);
+      }
+  }
+  // The lists of the pool, as the title frees them at its end.
+  for (const uint32_t list : {44u, 72u, 100u, 20u}) {
+    ctx.r3.u64 = REX_LOAD_U32(pool + list);
+    REX_STORE_U32(pool + list, 0);
+    if (ctx.r3.u32) sub_82606858(ctx, base);
+  }
+  old_memory.push_back({before, 120});
+  old_memory.push_back({uint32_t(REX_LOAD_U32(shadows + kDrawMap)), 120});
+  scale = factor;
+  pool_size = kPoolSize * factor * factor;
+  REX_STORE_U32(pool + 116, maps);
+  ctx.r3.u64 = pool;
+  ctx.r4.u64 = pool_size;
+  ctx.r5.u64 = kPoolBlocks;
+  __imp__sub_822A2448(ctx, base);
+  REX_STORE_U32(shadows + kDrawMap, draw_map);
+  REX_STORE_U8(kDescribeMaps, 1);
+  REXLOG_INFO("IronMan: shadow maps changed to up to {} pixels, pool of {} MiB",
+              kLargestMap * factor, pool_size >> 20);
+}
+
+}  // namespace
+}  // namespace ironman
+
 // Makes the memory pool for all maps and one map to draw depth in.
 extern "C" REX_FUNC(__imp__sub_82256480);
 REX_HOOK_RAW(sub_82256480) {
-  ironman::scale = uint32_t(ironman::ShadowMapScale());
-  const ironman::ShadowCode code;
+  using namespace ironman;
+  wanted_scale = uint32_t(ShadowMapScale());
+  scale = wanted_scale;
+  const ShadowCode code;
   __imp__sub_82256480(ctx, base);
-  REXLOG_INFO("IronMan: shadow maps up to {} pixels, pool of {} MiB",
-              ironman::kLargestMap * ironman::scale, ironman::pool_size >> 20);
+  REXLOG_INFO("IronMan: shadow maps up to {} pixels, pool of {} MiB", kLargestMap * scale,
+              pool_size >> 20);
 }
 
 // Draws all maps of a frame, then the mask from them.
 extern "C" REX_FUNC(__imp__sub_8225A698);
 REX_HOOK_RAW(sub_8225A698) {
-  const ironman::ShadowCode code;
+  using namespace ironman;
+  const ShadowCode code;
+  const uint32_t wanted = uint32_t(ShadowMapScale());
+  if (wanted != wanted_scale || !old_memory.empty()) {
+    const PPCContext saved = ctx;
+    std::erase_if(old_memory, [&](Old& old) {
+      if (--old.frames) return false;
+      if (old.address) Free(ctx, base, old.address);
+      return true;
+    });
+    // One change at a time, so that there is never memory for three.
+    if (wanted != wanted_scale && old_memory.empty() && draw_map_size) {
+      wanted_scale = wanted;
+      if (wanted != scale) ChangeScale(ctx, base, saved.r3.u32, wanted);
+    }
+    ctx = saved;
+  }
   __imp__sub_8225A698(ctx, base);
 }
 
 // XPhysicalAlloc(size, ...). The title lowers the resolution of maps until they
 // fit in the pool, so a smaller pool than wanted still works.
-extern "C" REX_FUNC(__imp__sub_8235C7C0);
 REX_HOOK_RAW(sub_8235C7C0) {
   if (ironman::AllocateGround(ctx, base)) return;
+  // The other thing that the title gets while it makes the pool is the map to draw to.
+  if (ironman::in_shadow_code && !ironman::draw_map_size && ctx.r3.u32 != ironman::kPoolSize)
+    ironman::draw_map_size = ctx.r3.u32 / (ironman::scale * ironman::scale);
   if (!ironman::in_shadow_code || ironman::scale == 1 ||
       ctx.r3.u32 != ironman::kPoolSize) {
     __imp__sub_8235C7C0(ctx, base);
@@ -85,7 +205,6 @@ REX_HOOK_RAW(sub_8235C7C0) {
 }
 
 // Starts a pool of r4 bytes.
-extern "C" REX_FUNC(__imp__sub_822A2448);
 REX_HOOK_RAW(sub_822A2448) {
   ironman::SizeGroundPool(ctx);
   if (ironman::in_shadow_code && ctx.r4.u32 == ironman::kPoolSize)

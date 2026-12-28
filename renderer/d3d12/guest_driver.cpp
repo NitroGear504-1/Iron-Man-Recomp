@@ -550,10 +550,14 @@ protected:
     draw.ps_key =
         tp ? info.ps_hash ^ (tp->GetModification() * 0x9e3779b97f4a7c15ull) : 0;
     const auto depth = draw_state::GetNormalizedDepthControl(regs);
-    // Direct3D takes viewports up to 32767. The renderer enlarges them by the render
-    // scale, and those of direct particles by two more.
-    const u32 most = 32767 / (IronManRenderScale() * (direct_particle ? 2 : 1));
-    draw_state::GetHostViewport(settings_, regs, 1, 1, true, most, most,
+    // Direct3D takes viewports up to 32767. The renderer enlarges them to its own size,
+    // and those of direct particles by two more.
+    u32 render_width, render_height;
+    IronManRenderSize(&render_width, &render_height);
+    const u32 enlarged = direct_particle ? 2 : 1;
+    draw_state::GetHostViewport(settings_, regs, 1, 1, true,
+                                32767 / enlarged * 1280 / std::max(1280u, render_width),
+                                32767 / enlarged * 720 / std::max(720u, render_height),
                                 false, depth, false, false,
                                 ps && ps->IsDepthWritten(), draw.viewport);
     draw_state::GetScissor(regs, draw.scissor);
@@ -567,6 +571,10 @@ protected:
       return true;
     }
     auto &sys = draw.system;
+    // For the changes that Prepare-Runtime makes to the translator.
+    const float wide = float(render_width) / 1280, high = float(render_height) / 720;
+    const float factors[2][4] = {{1 / wide, 1 / high, 1, 1}, {wide, high, 1, 1}};
+    std::memcpy(sys.edram_rt_clamp, factors, sizeof(factors));
     sys.flags = point ? 0 : DXBCShaderTranslator::kSysFlagPrimitivePolygonal;
     if (point) {
       auto limits = regs.Get<xenos::reg::PA_SU_POINT_MINMAX>();
@@ -1658,8 +1666,9 @@ private:
   DXBCShaderTranslator translator_{
       settings_, options_, GraphicsProvider::GPUVendorID::kNvidia,
       false,     false,    true, true,
-      // Keeps the title's pixel coordinates in guest pixels at any scale.
-      IronManRenderScale(), IronManRenderScale()};
+      // Keeps the title's pixel coordinates in guest pixels at any size. With a factor over
+      // 1 the shaders have code for that, and Prepare-Runtime lets it read the real ones.
+      2, 2};
   std::unordered_map<u64, std::unique_ptr<CaptureShader>> shaders_;
   std::unordered_map<u64, ironman::d3d12::ConvertedIndices> converted_indices_;
   struct TextureMetadata {
@@ -1678,6 +1687,23 @@ std::string IronManGraphicsDriver::ReadSetting(std::string_view name) const {
   const auto setting = settings_->Find(name);
   return setting ? (*setting)->GetText() : std::string{};
 }
+namespace {
+std::pair<uint32_t, uint32_t> ReadPair(const std::string &text, char between) {
+  std::pair<uint32_t, uint32_t> both{0, 0};
+  const char *end = text.data() + text.size();
+  const auto first = std::from_chars(text.data(), end, both.first);
+  if (first.ec == std::errc{} && first.ptr != end && *first.ptr == between)
+    std::from_chars(first.ptr + 1, end, both.second);
+  return both;
+}
+// "1920x1080", or "1080p" as in older files. "auto" becomes 0, which is the display.
+std::pair<uint32_t, uint32_t> ReadSize(const std::string &text) {
+  const auto size = ReadPair(text, 'x');
+  if (size.first && !size.second && text.ends_with('p'))
+    return {size.first * 16 / 9, size.first};
+  return size;
+}
+} // namespace
 void IronManGraphicsDriver::ApplyVideoSettings() {
   const auto number = [this](std::string_view name, int fallback) {
     const std::string text = ReadSetting(name);
@@ -1694,26 +1720,32 @@ void IronManGraphicsDriver::ApplyVideoSettings() {
       float(std::clamp(number("ironman.video_brightness", 100), 50, 200)) /
       100.0f;
   IronManSetVideoOptions(&options);
+  if (!ready_)
+    return;
+  if (std::string resolution = ReadSetting("ironman.video_resolution");
+      resolution != resolution_) {
+    const auto [width, height] = ReadSize(resolution);
+    IronManChangeRenderSize(width, height);
+    REXGPU_INFO("IRONMAN_VIDEO setting changed to {}", resolution);
+    resolution_ = std::move(resolution);
+  }
 }
 Result<void> IronManGraphicsDriver::SetSurface(const NativeWindow &w) {
   if (w.type != NativeWindow::Type::kWin32)
     return Err(ErrorCategory::kRuntime, "Native D3D12 needs a Win32 window");
-  // "auto" becomes 0, which fits the display. Heights are multiples of 720.
   const std::string resolution = ReadSetting("ironman.video_resolution");
-  uint32_t height = 720;
-  if (resolution == "auto")
-    height = 0;
-  else
-    std::from_chars(resolution.data(), resolution.data() + resolution.size(),
-                    height);
-  IronManSelectRenderScale(w.window, height / 720);
+  const std::string shape = ReadSetting("ironman.video_shape");
+  const auto [width, height] = ReadSize(resolution);
+  resolution_ = resolution;
+  const auto [wide, high] = ReadPair(shape, ':');
+  IronManSelectRenderSize(w.window, width, height, high ? double(wide) / high : 0);
   ApplyVideoSettings();
   if (!IronManInitialize(w.window))
     return Err(ErrorCategory::kRuntime,
                "Native D3D12 initialization failed");
   IronManVideoStatus status;
   IronManGetVideoStatus(&status);
-  REXGPU_INFO("IRONMAN_VIDEO setting={} render={}x{} output={}x{}", resolution,
+  REXGPU_INFO("IRONMAN_VIDEO setting={} shape={} render={}x{} output={}x{}", resolution, shape,
               status.render_width, status.render_height, status.output_width,
               status.output_height);
   ready_ = true;
