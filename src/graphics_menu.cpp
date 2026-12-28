@@ -64,7 +64,7 @@ constexpr std::array kDetail = {
     Choice{"standard", "STANDARD"}, Choice{"high", "HIGH"}, Choice{"ultra", "ULTRA"},
 };
 
-constexpr std::array kIconSets = {Choice{"xbox", "XBOX 360"}, Choice{"playstation", "PS3"}};
+constexpr std::array kIconSets = {Choice{"xbox", "XBOX"}, Choice{"playstation", "PLAYSTATION"}};
 
 constexpr std::array kSwitch = {Choice{"false", "OFF"}, Choice{"true", "ON"}};
 

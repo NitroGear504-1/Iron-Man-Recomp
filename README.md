@@ -10,7 +10,7 @@ This is a fork of NitroGear504-1's original recomp project, with several enhance
 [Enhancements]
 >
 - You can now use other suits without finishing the mission first.
-- Settings > Controls has Button Icons, to show Xbox 360 or PS3 buttons in menus, hints and the HUD. The Xbox 360 disc has both.
+- Settings > Controls has Button Icons, to show Xbox or PlayStation buttons in menus, hints and the HUD. The Xbox 360 disc has both.
 - Settings > Cheats, in the main menu and the pause menu, has Unlimited Health, Unlimited Energy and No Missile Reload.
 - Hulkbuster armor unlocked by default.
 - If you have the PS3 version of the game, the Ultimate Iron Man Armor can be converted and added to the suits list. Details in ps3-files\README.txt. No game files are provided. You must provide your own.
