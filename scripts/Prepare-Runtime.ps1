@@ -40,11 +40,9 @@ $taskHooks='#include "guest_probe.h"'+"`n"+$taskHooks
 $taskHooks='#include "simulation_trace.h"'+"`n"+$taskHooks
 $taskHooks=$taskHooks.Replace('extern "C" REX_FUNC(__imp__sub_822EDB20);','extern "C" REX_FUNC(__imp__sub_822EDB20);'+"`n"+'extern "C" REX_FUNC(IronManProfiledUpdate);')
 $taskHooks=$taskHooks.Replace('__imp__sub_822EDB20(ctx, base);','if(ironman_probe::Enabled() || IronManManualTelemetryActive()) IronManProfiledUpdate(ctx,base); else __imp__sub_822EDB20(ctx, base);')
-$taskHooks=$taskHooks.Replace('const double bounded = std::clamp(elapsed, 0.0, 1.0 / 20.0);','const double bounded = ironman_tick::Smooth(std::clamp(elapsed, 0.0, 1.0 / 20.0),first);')
+if(!$taskHooks.Contains('ironman_tick::Step(elapsed, first)')){throw 'Frame step anchor changed'}
 $taskHooks=$taskHooks.Replace('StoreGuestFloat(base, kFrameDelta, delta);','ironman_tick::Publish(base,delta);')
-$taskHooks=$taskHooks.Replace('const float delta = realtime','float delta = realtime')
-$taskHooks=$taskHooks.Replace('state.written = delta;', 'if(ironman_tick::SafeSimulation()) delta=std::clamp(std::isfinite(delta)?delta:0.0f,0.0f,1.0f/60.0f); state.written = delta;')
-$taskHooks=$taskHooks.Replace('if (first) state.report = now;', 'if (first) { state.report = now; REXGPU_INFO("IRONMAN_SIMULATION safe_fixed60={} max_step_ms=16.667",ironman_tick::SafeSimulation()); }')
+$taskHooks=$taskHooks.Replace('if (first) state.report = now;', 'if (first) { state.report = now; REXGPU_INFO("IRONMAN_SIMULATION realtime=true split_physics={}",ironman_tick::SafeSimulation()); }')
 # The integration hook is not called during the cinematic. Don't attribute the
 # whole inactive interval to the first resumed Havok step's real-time rate.
 $taskHooks=$taskHooks.Replace('const double wall = std::chrono::duration<double>(now - last).count();',@"
@@ -196,8 +194,16 @@ REX_HOOK_RAW(sub_82219058) {
 
 extern "C" REX_FUNC(__imp__sub_82536900);
 REX_HOOK_RAW(sub_82536900) {
- ironman_sim::WorldTrace trace(base,ctx.r3.u32,float(ctx.f1.f64));
- __imp__sub_82536900(ctx,base);
+ const uint64_t world=ctx.r3.u64;
+ const float delta=float(ctx.f1.f64);
+ const int steps=ironman_sim::PhysicsSteps(delta);
+ for(int step=0;step<steps;++step) {
+  ctx.r3.u64=world;
+  ctx.f1.f64=delta/float(steps);
+  ironman_sim::WorldTrace trace(base,uint32_t(world),float(ctx.f1.f64));
+  __imp__sub_82536900(ctx,base);
+  if(ctx.r3.u32) break;
+ }
 }
 '@)
 [IO.File]::AppendAllText((Join-Path $taskBuild 'guest_hooks.cpp'),@'

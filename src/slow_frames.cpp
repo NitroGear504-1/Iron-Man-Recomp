@@ -25,13 +25,14 @@
 #include <rex/string/text.h>
 
 #include "renderer/d3d12/bridge.h"
+#include "runtime/frame_rate.h"
 
 namespace ironman {
 namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr double kSlowMs = 20.0;      // At 60 frames a second it is 16.7.
+constexpr double kSlow = 1.2;         // Times the length of a frame at the chosen rate.
 constexpr int kSlowInRow = 4;
 constexpr size_t kThreads = 4;        // Those that used the most processor time.
 constexpr size_t kSamples = 500;      // Of each thread, one about every 2 ms.
@@ -213,7 +214,7 @@ void WatchSlowFrames(std::stop_token stop) {
     last = frames;
     changed = now;
     // A single long frame is loading, not a dip.
-    slow = ms > kSlowMs && ms < 200 ? slow + 1 : 0;
+    slow = ms > kSlow * FrameSeconds() * 1000 && ms < 200 ? slow + 1 : 0;
     slow_ms = slow > 1 ? slow_ms + ms : ms;
     if (slow < kSlowInRow) continue;
     if (!file.is_open())

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Changes the title's scripts while its packages load, and is the host side of
-// the Resolution, Draw Distance, Anisotropic Filtering and Shadow Resolution rows in
+// the Resolution, Frame Rate, Draw Distance, Anisotropic Filtering and Shadow Resolution rows in
 // Settings > Video.
 // video_menu_script.h and suit_script.h have the script side.
 #include "graphics_menu.h"
@@ -28,6 +28,7 @@
 
 #include "added_files.h"
 #include "button_icons.h"
+#include "runtime/frame_rate.h"
 #include "cheat_script.h"
 #include "long_beach_script.h"
 #include "popup_script.h"
@@ -54,6 +55,10 @@ constexpr std::array kResolutions = {
     Choice{"2160p", "3840 X 2160"}, Choice{"2880p", "5120 X 2880"},
     Choice{"auto", "MATCH DISPLAY"},
 };
+constexpr std::array kFrameRates = {
+    Choice{"30", "30 FPS"}, Choice{"60", "60 FPS"}, Choice{"120", "120 FPS"},
+    Choice{"240", "240 FPS"},
+};
 constexpr std::array kAnisotropy = {
     Choice{"1", "OFF"}, Choice{"2", "2X"}, Choice{"4", "4X"}, Choice{"8", "8X"},
     Choice{"16", "16X"},
@@ -69,6 +74,7 @@ constexpr std::array kIconSets = {Choice{"xbox", "XBOX"}, Choice{"playstation", 
 constexpr std::array kSwitch = {Choice{"false", "OFF"}, Choice{"true", "ON"}};
 
 std::atomic<GameSettings*> game_settings{nullptr};
+rex::gpu::GraphicsSettings* graphics_settings = nullptr;
 std::atomic<bool> restart_notice{false};
 std::atomic<int> draw_distance{-1};  // Read for every object, so it is kept here.
 
@@ -94,6 +100,25 @@ void Save() {
   std::filesystem::create_directories(file.parent_path(), ignored);
   if (auto saved = rex::GetSettingsRegistry().Save(file); !saved)
     REXLOG_WARN("IronMan: video settings not saved, {}", saved.error().message);
+}
+
+// The title draws one frame for each vertical blank, and nothing else in it uses
+// them: films and sound have a clock of their own. The driver only takes the rate
+// with its V-Sync on, which has no other effect in this renderer. The layer of the
+// command line is not saved, so the file only has the setting of the menu.
+void SetFrameRate(std::string_view value) {
+  int rate = 60;
+  std::from_chars(value.data(), value.data() + value.size(), rate);
+  if (!graphics_settings) return;
+  constexpr auto kLayer = rex::SettingLayer::kCommandLine;
+  const auto blanks = graphics_settings->vblank_rate.Set(kLayer, double(rate));
+  const auto on = graphics_settings->vsync.Set(kLayer, true);
+  if (!blanks || !on) {
+    REXLOG_WARN("IronMan: frame rate not changed, {}", (blanks ? on : blanks).error().message);
+    return;
+  }
+  frame_rate = rate;
+  REXLOG_INFO("IronMan: frame rate {}", rate);
 }
 
 int IndexOf(std::span<const Choice> choices, std::string_view value) {
@@ -173,7 +198,7 @@ std::string Answer(std::string_view request) {
   const std::string_view row = NextWord(request);
   const bool resolution = row == "Resolution", shadows = row == "Shadows",
              distance = row == "Distance", health = row == "Health", energy = row == "Energy",
-             reload = row == "Reload", icons = row == "Icons";
+             reload = row == "Reload", icons = row == "Icons", rate = row == "FrameRate";
   if (verb == "cheat") {
     const bool on = settings && ((health && settings->cheat_health.Get()) ||
                                  (energy && settings->cheat_energy.Get()) ||
@@ -181,7 +206,7 @@ std::string Answer(std::string_view request) {
     return on ? "1" : "0";
   }
   const bool at_start = resolution || shadows;
-  if (!settings || (!at_start && !distance && !health && !energy && !reload && !icons &&
+  if (!settings || (!at_start && !distance && !health && !energy && !reload && !icons && !rate &&
                     row != "Anisotropy"))
     return "0";
   const std::span<const Choice> choices = resolution ? std::span<const Choice>(kResolutions)
@@ -190,6 +215,7 @@ std::string Answer(std::string_view request) {
                                           : health || energy || reload
                                               ? std::span<const Choice>(kSwitch)
                                           : icons ? std::span<const Choice>(kIconSets)
+                                          : rate  ? std::span<const Choice>(kFrameRates)
                                               : std::span<const Choice>(kAnisotropy);
   rex::SettingBase& setting =
       resolution ? static_cast<rex::SettingBase&>(settings->video_resolution)
@@ -199,6 +225,7 @@ std::string Answer(std::string_view request) {
       : energy   ? static_cast<rex::SettingBase&>(settings->cheat_energy)
       : reload   ? static_cast<rex::SettingBase&>(settings->cheat_reload)
       : icons    ? static_cast<rex::SettingBase&>(settings->button_icons)
+      : rate     ? static_cast<rex::SettingBase&>(settings->video_frame_rate)
                  : static_cast<rex::SettingBase&>(settings->video_anisotropy);
   if (verb == "count") return std::to_string(choices.size());
   if (verb == "get") return std::to_string(IndexOf(choices, setting.GetText()));
@@ -224,6 +251,7 @@ std::string Answer(std::string_view request) {
           : energy   ? settings->cheat_energy.Set(rex::SettingLayer::kRuntime, index == 1)
           : reload   ? settings->cheat_reload.Set(rex::SettingLayer::kRuntime, index == 1)
           : icons    ? settings->button_icons.Set(rex::SettingLayer::kRuntime, text)
+          : rate     ? settings->video_frame_rate.Set(rex::SettingLayer::kRuntime, text)
                      : settings->video_anisotropy.Set(rex::SettingLayer::kRuntime,
                                                       rex::i32(std::stoi(text)));
       if (!stored) {
@@ -232,6 +260,7 @@ std::string Answer(std::string_view request) {
       }
       if (distance) draw_distance = index;
       if (icons) ShowPlayStationIcons(index == 1);
+      if (rate) SetFrameRate(text);
       // Either row can ask for the notice, so one must not cancel the other.
       if (at_start && setting.IsRestartPending()) restart_notice = true;
     }
@@ -301,7 +330,9 @@ GuestText EditedScript(uint8_t* base, std::string_view source) {
 
 }  // namespace
 
-void AddVideoMenu(GameSettings& settings) {
+void AddVideoMenu(GameSettings& settings, rex::gpu::GraphicsSettings& graphics) {
+  graphics_settings = &graphics;
+  SetFrameRate(settings.video_frame_rate.Get());
   ShowPlayStationIcons(settings.button_icons.Get() == "playstation");
   game_settings.store(&settings, std::memory_order_release);
 }

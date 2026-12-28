@@ -18,6 +18,7 @@ This is a fork of NitroGear504-1's original recomp project, with several enhance
 [InGame Graphics Menu]
 >
 - Resolution options
+- Frame Rate: 30, 60, 120 or 240 FPS
 - Aniso Filtering up to 16x
 - Draw Distance
 - Shadow Resolution
@@ -25,6 +26,7 @@ This is a fork of NitroGear504-1's original recomp project, with several enhance
 [Bug fixes]
 >
 - Fixed draw distance
+- The game keeps its speed when frames are lost. It used to slow down.
 - Fixed several performance issues (issues are being fixed per level, could take some time)
 - Fixed overexposure
 - Fixed low res blocks when using high resolutions

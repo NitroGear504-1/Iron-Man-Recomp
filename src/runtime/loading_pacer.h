@@ -82,6 +82,10 @@ struct Chunk {
         << std::hex << site << ',' << target << std::dec << ',' << ms << '\n';
   }
 };
+// Loading works for a moment in each frame. With fewer frames it gets more of each.
+inline double Slice() {
+  return 0.001 * std::clamp(ironman::FrameSeconds() * 60, 1.0, 2.0);
+}
 inline bool Paced() {
   static const bool enabled =
       rex::platform::GetEnvironmentValue("IRONMAN_PACED_LOADING")
@@ -91,7 +95,7 @@ inline bool Paced() {
 inline double Budget(double original) {
   // Return to the original main/render loop between state-machine work slices.
   // A single indivisible task can still exceed this cooperative budget.
-  return Paced() ? std::min(original, 0.001) : original;
+  return Paced() ? std::min(original, Slice()) : original;
 }
 struct Scope {
   const uint8_t *base;
@@ -105,8 +109,9 @@ struct Scope {
     }
   }
   bool Expired() const {
-    return Paced() && std::chrono::steady_clock::now() - start >=
-                          std::chrono::milliseconds(1);
+    return Paced() && std::chrono::duration<double>(
+                          std::chrono::steady_clock::now() - start)
+                              .count() >= Slice();
   }
   ~Scope() {
     if (!enabled || !before)

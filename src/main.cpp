@@ -58,7 +58,7 @@ class IronmanApp : public rex::app::TitleApp {
   rex::Result<void> OnInit() override {
     if (auto ready = TitleApp::OnInit(); !ready)
       return ready;
-    ironman::AddVideoMenu(game_settings_);
+    ironman::AddVideoMenu(game_settings_, GetGraphics().GetSettings());
     return rex::Ok();
   }
 

@@ -19,6 +19,8 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, video_resolution, "720p",
               "Rendering resolution. auto fits the display",
               rex::Allowed("auto", "720p", "1440p", "2160p", "2880p"), rex::kRequiresRestart);
+  REX_SETTING(std::string, video_frame_rate, "60", "Most frames per second",
+              rex::Allowed("30", "60", "120", "240"));
   REX_SETTING(bool, video_vsync, false, "Wait for the display when presenting");
   REX_SETTING(std::string, video_aspect, "16:9", "Picture shape in the window",
               rex::Allowed("16:9", "stretch"));
