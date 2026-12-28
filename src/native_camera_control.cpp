@@ -3,6 +3,7 @@
 #include "runtime/gameplay_replay.h"
 #include "runtime/stick_freshness.h"
 #include "camera_guard.h"
+#include "camera_motion.h"
 #include "camera_player_identity.h"
 #include "generated/default/IronMan_funcs.h"
 #include "native_camera_probe.h"
@@ -14,6 +15,7 @@
 #include <rex/platform.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cmath>
@@ -1760,6 +1762,75 @@ REX_HOOK_RAW(sub_822EEC88) {
   ironman::camera_probe::RecordCameraUpdate(base);
 }
 
+namespace {
+
+// Gives the solver the acceleration that ironman::CameraMotion measures. It keeps the
+// place of the player in the last frame at 416 and how far he came in it at 432, has his
+// place in this one at 480, and smooths the difference of the two ways at 448.
+void EvenCameraLean(uint8_t* base, uint32_t controller, float step) {
+  struct Motion {
+    uint32_t controller = 0;
+    float step = 0;
+    ironman::CameraMotion motion;
+  };
+  // Only this thread updates the camera. There are two cameras while one blends over.
+  static std::array<Motion, 4> motions;
+  static size_t next = 0;
+  if (!(step > 0)) return;
+  auto found = std::ranges::find(motions, controller, &Motion::controller);
+  if (found == motions.end()) {
+    found = motions.begin() + ptrdiff_t(next);
+    next = (next + 1) % motions.size();
+    *found = {controller};
+  }
+  ironman::Vec place;
+  for (uint32_t k = 0; k < 3; ++k) place[k] = LoadGuestFloat(base, controller + 480 + 4 * k);
+  if (!std::isfinite(place[0] + place[1] + place[2])) {
+    *found = {};
+    return;
+  }
+  const ironman::Vec lean = found->motion.Accelerate(place, step);
+  const float scale = found->step > 0 ? (step / found->step) * (step / found->step) : 1.0f;
+  found->step = step;
+  for (uint32_t k = 0; k < 3; ++k) {
+    const float way = place[k] - LoadGuestFloat(base, controller + 416 + 4 * k);
+    StoreGuestFloat(base, controller + 432 + 4 * k, way - lean[k] * step * step);
+    StoreGuestFloat(base, controller + 448 + 4 * k,
+                    LoadGuestFloat(base, controller + 448 + 4 * k) * scale);
+  }
+}
+
+}  // namespace
+
+// Keeps the camera out of walls: (camera, start, target, place, step). It pushes the
+// place out by a vector at 352 and toward the start by a distance at 368, and both go
+// half the way to their new value in each frame, however short that is.
+extern "C" REX_FUNC(__imp__sub_822F3CA8);
+REX_HOOK_RAW(sub_822F3CA8) {
+  const uint32_t camera = ctx.r3.u32, start = ctx.r4.u32, place = ctx.r6.u32;
+  const float factor = ironman::HalfWayFactor(float(ctx.f1.f64));
+  ironman::Vec from, at, push;
+  for (uint32_t k = 0; k < 3; ++k) {
+    from[k] = LoadGuestFloat(base, start + 4 * k);
+    at[k] = LoadGuestFloat(base, place + 4 * k);
+    push[k] = LoadGuestFloat(base, camera + 352 + 4 * k);
+  }
+  const float closer = LoadGuestFloat(base, camera + 368);
+  __imp__sub_822F3CA8(ctx, base);
+  if (!(factor > 0) || std::abs(factor - 1) < 0.001f) return;
+  const auto part = [factor](float old, float half) { return old + (half - old) * factor; };
+  const float distance = part(closer, LoadGuestFloat(base, camera + 368));
+  const ironman::Vec way = {from[0] - at[0], from[1] - at[1], from[2] - at[2]};
+  const float length = std::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+  StoreGuestFloat(base, camera + 368, distance);
+  for (uint32_t k = 0; k < 3; ++k) {
+    const float out = part(push[k], LoadGuestFloat(base, camera + 352 + 4 * k));
+    StoreGuestFloat(base, camera + 352 + 4 * k, out);
+    StoreGuestFloat(base, place + 4 * k,
+                    at[k] + (length > 0 ? way[k] / length * distance : 0.0f) + out);
+  }
+}
+
 // The camera solver of the guest composes the camera of the gameplay. It
 // reads the camera frame of the camera controller, turns it with the look
 // input of the player and computes the camera position, the camera target
@@ -1780,6 +1851,7 @@ REX_HOOK_RAW(sub_822F3550) {
   ironman::camera_control::ApplyToControllerFrame(base, controller, uint32_t(ctx.lr));
   if (pair) RecordCameraContext(base, CameraContextPath::kSolver, "after_native",
       controller + 108, controller, caller, ironman::camera_control::Enabled(), pair);
+  EvenCameraLean(base, controller, float(ctx.f1.f64));
   __imp__sub_822F3550(ctx, base);
   if (pair) RecordCameraContext(base, CameraContextPath::kSolver, "after_guest",
       controller + 108, controller, caller, ironman::camera_control::Enabled(), pair);
