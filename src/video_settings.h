@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+#include <string>
+
+#include <rex/setting.h>
+#include <rex/types.h>
+
+namespace ironman {
+
+// Saved in IronMan.toml. The graphics driver reads the video_* names by text,
+// so renames must be made in guest_driver.cpp as well.
+class GameSettings final : public rex::SettingOwner {
+ public:
+  GameSettings() : SettingOwner("ironman") {}
+  REX_SETTING(bool, flight_down_ascends, false,
+              "Opt into down-to-ascend forward-flight steering without changing guest saves",
+              rex::kRequiresRestart);
+  REX_SETTING(std::string, video_resolution, "720p",
+              "Rendering resolution. auto fits the display",
+              rex::Allowed("auto", "720p", "1440p", "2160p", "2880p"), rex::kRequiresRestart);
+  REX_SETTING(bool, video_vsync, false, "Wait for the display when presenting");
+  REX_SETTING(std::string, video_aspect, "16:9", "Picture shape in the window",
+              rex::Allowed("16:9", "stretch"));
+  REX_SETTING(rex::i32, video_anisotropy, 1, "Anisotropic filtering of world textures, 1 is off",
+              rex::Range{1, 16});
+  REX_SETTING(std::string, video_shadows, "standard",
+              "Shadow map resolution. high is 2 times and ultra 4 times the title's own",
+              rex::Allowed("standard", "high", "ultra"), rex::kRequiresRestart);
+  REX_SETTING(std::string, video_draw_distance, "ultra",
+              "How far away objects and ground keep their detail. standard is the title's own",
+              rex::Allowed("standard", "high", "ultra"));
+  REX_SETTING(std::string, button_icons, "xbox", "The button icons in menus, hints and the HUD",
+              rex::Allowed("xbox", "playstation"));
+  REX_SETTING(bool, cheat_health, false, "Settings > Cheats: hits take no health");
+  REX_SETTING(bool, cheat_energy, false, "Settings > Cheats: energy is always full");
+  REX_SETTING(bool, cheat_reload, false, "Settings > Cheats: missiles need no time to reload");
+  // The save game of the title has no place for these.
+  REX_SETTING(std::string, suit, "none",
+              "The boss suit that is worn in place of the suit that the save game names",
+              rex::Allowed("none", "mongersuit", "titaniumsuit"));
+  REX_SETTING(bool, unlocked_mongersuit, false, "Iron Monger is unlocked, by the Long Beach mission");
+  REX_SETTING(bool, unlocked_titaniumsuit, false, "Titanium Man is unlocked, by the mission On Defense");
+  REX_SETTING(rex::i32, video_brightness, 100, "Brightness in percent", rex::Range{50, 200});
+};
+
+}  // namespace ironman

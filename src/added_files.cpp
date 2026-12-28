@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "added_files.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include <rex/filesystem/file_system.h>
+#include <rex/logging/log_category.h>
+#include <rex/platform/process.h>
+#include <rex/string/text.h>
+
+#include "suit_converter.h"
+
+namespace ironman {
+namespace {
+
+namespace fs = std::filesystem;
+
+// d:\ of the title, and a folder in it that no disc has.
+constexpr const char* kFolder = "\\Device\\Harddisk0\\Partition1\\pc";
+constexpr const char* kDevice = "\\Device\\IronManAdded";
+
+constexpr const char* kSuit = "IronMan_Ultimate.pkg";
+constexpr const char* kFilm = "Evolution_Suit_Ultimate.sfd";
+constexpr const char* kModel = "IronMan_TinCan.pkg";
+constexpr const char* kStamp = "IronMan_Ultimate.txt";
+
+// The bosses, made from the level packages of the title itself.
+struct BossSuit {
+  Boss boss;
+  const char *name, *level, *suit, *stamp;
+  const char* model;  // The suit it is fitted to, IronMan_<model>.pkg.
+};
+constexpr BossSuit kBosses[] = {
+    {Boss::kIronMonger, "Iron Monger", "DVD_IronMonger.pkg", "IronMan_Monger.pkg",
+     "IronMan_Monger.txt", "HulkBuster"},
+    {Boss::kTitaniumMan, "Titanium Man", "DVD_StarkIndustriesBattle.pkg", "IronMan_Titanium.pkg",
+     "IronMan_Titanium.txt", "TinCan"},
+};
+
+std::atomic<bool> ultimate_suit{false}, ultimate_film{false};
+std::atomic<bool> boss_suits[2]{};
+
+fs::path Folder(const char* variable) {
+  return rex::string::to_path(rex::platform::GetEnvironmentValue(variable).value_or(""));
+}
+
+bool IsFile(const fs::path& path) {
+  std::error_code ignored;
+  return fs::is_regular_file(path, ignored);
+}
+
+std::vector<uint8_t> Read(const fs::path& path) {
+  std::ifstream file(path, std::ios::binary);
+  std::vector<uint8_t> data(size_t(fs::file_size(path)));
+  if (!file.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size())))
+    throw std::runtime_error("a file cannot be read");
+  return data;
+}
+
+// Tells one version of a file from another.
+std::string Describe(const fs::path& path) {
+  if (!IsFile(path)) return "none";
+  return std::to_string(fs::file_size(path)) + "/" +
+         std::to_string(fs::last_write_time(path).time_since_epoch().count());
+}
+
+bool HasStamp(const fs::path& file, const std::string& stamp) {
+  std::ifstream in(file, std::ios::binary);
+  return in && std::string(std::istreambuf_iterator<char>(in), {}) == stamp;
+}
+
+void Write(const fs::path& path, const std::vector<uint8_t>& data) {
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  file.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+  file.close();
+  if (!file) throw std::runtime_error("the converted suit cannot be written");
+}
+
+int64_t Milliseconds(std::chrono::steady_clock::time_point start) {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
+                                                               start)
+      .count();
+}
+
+// Leaves the suit and its film in `to`, or throws.
+void Convert(const fs::path& ps3, const fs::path& game, const fs::path& to) {
+  const std::string stamp = "version " + std::to_string(kSuitConverterVersion) + "\nsuit " +
+                            Describe(ps3 / kSuit) + "\nfilm " + Describe(ps3 / kFilm) +
+                            "\nmodel " + Describe(game / kModel) + "\n";
+  if (IsFile(to / kSuit) && IsFile(ps3 / kFilm) == IsFile(to / kFilm) &&
+      HasStamp(to / kStamp, stamp))
+    return;
+  if (!IsFile(game / kModel)) throw std::runtime_error("the game has no IronMan_TinCan.pkg");
+  const auto start = std::chrono::steady_clock::now();
+  fs::create_directories(to);
+  // The stamp goes first and comes back last, so a half-written suit is not used.
+  fs::remove(to / kStamp);
+  fs::remove(to / kFilm);
+  Write(to / kSuit, ConvertSuit(Read(ps3 / kSuit), "Ultimate", Read(game / kModel), "TinCan"));
+  if (IsFile(ps3 / kFilm)) fs::copy_file(ps3 / kFilm, to / kFilm);
+  std::ofstream(to / kStamp, std::ios::binary | std::ios::trunc) << stamp;
+  REXLOG_INFO("IronMan: Ultimate suit converted in {} ms", Milliseconds(start));
+}
+
+void Convert(const BossSuit& suit, const fs::path& game, const fs::path& to) {
+  const std::string model = std::string("IronMan_") + suit.model + ".pkg";
+  const std::string stamp = "version " + std::to_string(kBossConverterVersion) + "\nlevel " +
+                            Describe(game / suit.level) + "\nmodel " +
+                            Describe(game / model) + "\n";
+  if (IsFile(to / suit.suit) && HasStamp(to / suit.stamp, stamp)) return;
+  for (const std::string& file : {std::string(suit.level), model})
+    if (!IsFile(game / file)) throw std::runtime_error("the game has no " + file);
+  const auto start = std::chrono::steady_clock::now();
+  fs::create_directories(to);
+  fs::remove(to / suit.stamp);
+  Write(to / suit.suit,
+        ConvertBoss(Read(game / suit.level), suit.boss, Read(game / model), suit.model));
+  std::ofstream(to / suit.stamp, std::ios::binary | std::ios::trunc) << stamp;
+  REXLOG_INFO("IronMan: {} suit made in {} ms", suit.name, Milliseconds(start));
+}
+
+}  // namespace
+
+void AddFiles(rex::filesystem::IFileSystem& files) {
+  ultimate_suit = ultimate_film = boss_suits[0] = boss_suits[1] = false;
+  const fs::path ps3 = Folder("IRONMAN_PS3_FILES"), game = Folder("IRONMAN_GAME_FILES"),
+                 added = Folder("IRONMAN_ADDED_FILES");
+  if (game.empty() || added.empty()) return;
+  bool ultimate = false, bosses[2]{};
+  if (ps3.empty() || !IsFile(ps3 / kSuit)) {
+    REXLOG_INFO("IronMan: no {} in the ps3-files folder, Ultimate suit off", kSuit);
+  } else {
+    try {
+      Convert(ps3, game, added);
+      ultimate = true;
+    } catch (const std::exception& error) {
+      REXLOG_WARN("IronMan: Ultimate suit off, {} was not converted: {}", kSuit, error.what());
+    }
+  }
+  for (size_t i = 0; i < 2; ++i) {
+    try {
+      Convert(kBosses[i], game, added);
+      bosses[i] = true;
+    } catch (const std::exception& error) {
+      REXLOG_WARN("IronMan: {} suit off: {}", kBosses[i].name, error.what());
+    }
+  }
+  if (!ultimate && !bosses[0] && !bosses[1]) return;
+  rex::filesystem::MountEntry entry;
+  entry.path = kDevice;
+  entry.source = added;
+  if (auto mounted = files.Mount(entry); !mounted) {
+    REXLOG_WARN("IronMan: added files not mounted, {}", mounted.error().message);
+    return;
+  }
+  if (auto linked = files.Link(kFolder, kDevice); !linked) {
+    REXLOG_WARN("IronMan: added files not linked, {}", linked.error().message);
+    return;
+  }
+  ultimate_film = ultimate && IsFile(added / kFilm);
+  ultimate_suit = ultimate;
+  for (size_t i = 0; i < 2; ++i) boss_suits[i] = bosses[i];
+  if (ultimate)
+    REXLOG_INFO("IronMan: Ultimate suit on, {} film", ultimate_film ? "with" : "without");
+}
+
+bool HasBossSuit(int boss) { return boss >= 0 && boss < 2 && boss_suits[boss]; }
+bool HasUltimateSuit() { return ultimate_suit; }
+bool HasUltimateFilm() { return ultimate_film; }
+
+}  // namespace ironman

@@ -15,8 +15,11 @@ $upstream = 'https://github.com/rexglue/rexglue-sdk.git'
 $versionTag = 'v0.13.0'
 $versionTagSha = 'c6a2915b67f2d62103a896cb5f8ff17c50dd185e'
 
-# Initialize or reuse an existing Git submodule checkout.
-if (!(git -c core.longpaths=true -C $Destination rev-parse --is-inside-work-tree 2>$null)) {
+# Initialize or reuse an existing Git submodule checkout. After a plain clone the
+# folder is there but empty, and Git run in it would work on this project's own
+# repository. --show-cdup prints nothing only at the top of a repository.
+$above = git -c core.longpaths=true -C $Destination rev-parse --show-cdup 2>$null
+if ($LASTEXITCODE -or $above) {
     git -c core.longpaths=true init --quiet $Destination
     if ($LASTEXITCODE) { throw 'Could not initialize the managed SDK checkout.' }
 }

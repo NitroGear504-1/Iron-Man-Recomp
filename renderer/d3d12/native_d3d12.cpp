@@ -41,10 +41,13 @@
 #include "async_trace.h"
 #include "edram_layout.h"
 #include "geometry_arena.h"
+#include "mesh_check.h"
 #include "gpu_draw.h"
+#include "frame_store.h"
 #include "gpu_texture_upload.h"
 #include "guest_upload_format.h"
 #include "manual_telemetry.h"
+#include "overlay.h"
 #include "pipeline_cache.h"
 #include "pso_workers.h"
 #include "texture_content.h"
@@ -57,12 +60,39 @@ namespace edram = ironman::edram;
 using Clock = std::chrono::steady_clock;
 std::atomic<bool> replay_armed{false}, replay_capture{false};
 std::atomic<uint64_t> replay_frame{0}, replay_rejects{0};
+std::atomic<uint64_t> frames_ended{0};
 std::atomic<bool> renderer_failed{false};
+// Host pixels per guest pixel on each axis. Guest coordinates, EDRAM layout and
+// CachedResource/target sizes stay in guest pixels everywhere; only host
+// resource sizes, copy boxes, clear rectangles and raster state are scaled.
+// Written once before Init.
+uint32_t render_scale = 1;
+struct VideoOptions {
+  std::atomic<bool> vsync{false}, keep_aspect{true};
+  std::atomic<uint32_t> anisotropy{1};
+  std::atomic<float> brightness{1.0f};
+  std::atomic<uint32_t> output_width{0}, output_height{0};
+} video_options;
+// The mean color of the title's exposure meter image, as the last finished
+// frame left it. The title reads this image from guest memory, which resolves
+// never reach here.
+struct SceneMeter {
+  std::atomic<bool> valid{false};
+  std::array<std::atomic<float>, 4> mean{};
+} scene_meter;
+// The title's meter image is 20x11 texels in a surface of pitch 32.
+constexpr uint32_t MeterPitch = 32, MeterWidth = 20, MeterHeight = 11;
+ironman::d3d12::OverlayRenderer overlay_renderer;
 struct GeometryArenaExhausted : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
-constexpr uint32_t Width = 1280, Height = 720, DescriptorCount = 32768,
+// The view with the most scenery (5,292 pieces) needed more than 32,768 texture
+// descriptors in a frame. Every D3D12 device takes a million, at 32 bytes each.
+constexpr uint32_t Width = 1280, Height = 720, DescriptorCount = 262144,
                    SamplerCount = 2048;
+// The first descriptors of a heap are written new in each frame. The others hold
+// texture tables that stay valid until a texture is replaced.
+constexpr uint32_t FrameDescriptorCount = 65536;
 void Check(HRESULT hr, const char *what) {
   if (FAILED(hr))
     throw std::runtime_error(std::string(what) +
@@ -105,6 +135,10 @@ D3D12_RESOURCE_DESC BufferDesc(uint64_t size) {
   d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
   return d;
 }
+D3D12_RECT ScaleRect(const D3D12_RECT &r) {
+  const LONG s = LONG(render_scale);
+  return {r.left * s, r.top * s, r.right * s, r.bottom * s};
+}
 ComPtr<ID3D12Resource> Buffer(ID3D12Device *dev, uint64_t size,
                               D3D12_HEAP_TYPE type,
                               D3D12_RESOURCE_STATES state) {
@@ -128,14 +162,64 @@ void Barrier(ID3D12GraphicsCommandList *list, ID3D12Resource *r,
 // their reads/writes. Resource state belongs to the shared GPU storage.
 struct NativeImageBacking {
   uint64_t key = 0, size = 0, last_frame = 0;
+  uint64_t view_id = 0;
   ComPtr<ID3D12Resource> gpu;
   ComPtr<ID3D12DescriptorHeap> clear_uav;
   D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COPY_DEST;
+};
+// Copies of the vertices that were uploaded, to compare with guest memory. A
+// level can replace over 100 of them in each frame, and the first write to newly
+// allocated memory takes longer than the copy, so the memory is used again.
+class ShadowMemory {
+  std::mutex mutex_;
+  std::vector<std::vector<uint8_t>> free_;
+  size_t bytes_ = 0;
+  static constexpr size_t kLimit = size_t{64} << 20;
+
+public:
+  // Never destroyed: resources return their memory at any time until exit.
+  static ShadowMemory &Get() {
+    static auto *memory = new ShadowMemory;
+    return *memory;
+  }
+  std::vector<uint8_t> Copy(const uint8_t *data, size_t size) {
+    std::vector<uint8_t> result;
+    {
+      std::scoped_lock lock(mutex_);
+      for (size_t i = free_.size(); i-- > 0;) {
+        const size_t capacity = free_[i].capacity();
+        if (capacity < size || capacity / 4 > size)
+          continue;
+        result = std::move(free_[i]);
+        free_[i] = std::move(free_.back());
+        free_.pop_back();
+        bytes_ -= capacity;
+        break;
+      }
+    }
+    result.assign(data, data + size);
+    return result;
+  }
+  void Return(std::vector<uint8_t> &&memory) noexcept {
+    const size_t capacity = memory.capacity();
+    if (capacity < 4096)
+      return;
+    std::scoped_lock lock(mutex_);
+    if (free_.size() >= 512 || bytes_ + capacity > kLimit)
+      return;
+    try {
+      free_.push_back(std::move(memory));
+      bytes_ += capacity;
+    } catch (...) {
+    }
+  }
 };
 struct CachedResource {
   std::shared_ptr<NativeImageBacking> backing;
   std::shared_ptr<NativeTextureHeaps::Block> texture_heap, staging_heap;
   ComPtr<ID3D12Resource> gpu, upload;
+  // Different for each texture made. The address of a freed one can come back.
+  uint64_t view_id = 0;
   ComPtr<ID3D12Resource> staging;
   ComPtr<ID3D12DescriptorHeap> clear_uav;
   uint8_t *staging_mapped = nullptr;
@@ -147,6 +231,7 @@ struct CachedResource {
   ~CachedResource() {
     if (staging_mapped)
       staging->Unmap(0, nullptr);
+    ShadowMemory::Get().Return(std::move(shadow));
   }
   D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
   DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
@@ -168,6 +253,8 @@ struct CachedResource {
   bool texture = false, ready = false;
   std::vector<uint8_t> shadow;
   bool native_resolve = false, swap_rb = false;
+  // Holds the title's own resolution, interpolated up to the storage size.
+  bool guest_resolution = false;
   bool compact = false;
   uint64_t sparse_key = 0, sparse_sequence = 0;
   uint32_t logical_width = 0, logical_height = 0, tile_x = 0, tile_y = 0;
@@ -301,7 +388,7 @@ struct Draw {
   std::vector<uint32_t> swizzles;
   std::vector<xenos::FetchOpDimension> texture_dimensions;
   std::vector<D3D12_SAMPLER_DESC> samplers;
-  std::array<std::vector<uint8_t>, 6> constants;
+  std::array<ironman::d3d12::ConstantBlock, 6> constants;
   std::array<uint32_t, 6> constant_offsets{};
   D3D12_VIEWPORT viewport{};
   D3D12_RECT scissor{};
@@ -317,7 +404,23 @@ struct Draw {
   std::shared_ptr<DepthTarget> depth_target;
   std::array<std::shared_ptr<ColorTarget>, 4> colors;
   uint32_t color_count = 1;
+  void Release() {
+    pipeline.Reset();
+    pending_pipeline = {};
+    alias_clear_target.reset();
+    vertices.reset();
+    indices.reset();
+    depth_target.reset();
+    colors.fill({});
+    textures.clear();
+    swizzles.clear();
+    texture_dimensions.clear();
+    samplers.clear();
+    constants.fill({});
+    vertex_offset = 0;
+  }
 };
+using DrawList = ironman::d3d12::DrawList<Draw>;
 struct Frame {
   ComPtr<ID3D12Resource> untile_scratch;
   ComPtr<ID3D12Resource> untile_source;
@@ -329,6 +432,8 @@ struct Frame {
     std::shared_ptr<CachedResource> texture;
   };
   std::vector<Validation> validations;
+  ComPtr<ID3D12Resource> meter;
+  bool meter_recorded = false;
   ComPtr<ID3D12Resource> color, depth, constants;
   ComPtr<ID3D12DescriptorHeap> views, samplers;
   ComPtr<ID3D12CommandAllocator> allocator;
@@ -346,13 +451,15 @@ template <size_t Capacity> class FrameDescriptorCache {
     uint32_t value = 0, generation = 0;
   };
   std::array<Slot, Capacity> slots{};
-  uint32_t generation = 0;
+  uint32_t generation = 0, used = 0;
   static size_t Index(uint64_t key) {
     return size_t(key ^ (key >> 33)) & (Capacity - 1);
   }
 
 public:
+  bool Full() const { return used >= Capacity / 4 * 3; }
   void Begin() {
+    used = 0;
     if (++generation == 0) {
       slots.fill({});
       generation = 1;
@@ -369,16 +476,19 @@ public:
     }
     return UINT32_MAX;
   }
+  // A full table only loses reuse. The heaps have their own checks.
   void Insert(uint64_t key, uint32_t value) {
+    if (Full())
+      return;
     size_t i = Index(key);
     for (size_t n = 0; n < Capacity; ++n, i = (i + 1) & (Capacity - 1)) {
       auto &slot = slots[i];
       if (slot.generation != generation || slot.key == key) {
+        used += slot.generation != generation;
         slot = {key, value, generation};
         return;
       }
     }
-    throw std::runtime_error("Descriptor cache capacity exceeded");
   }
 };
 // The same physical invalidation service used by the SDK's texture/shared-
@@ -391,6 +501,21 @@ struct TextureWatch final : IPhysicalWriteListener {
   std::array<bool, 131072> armed{};
   uint64_t serial = 1;
   std::atomic<uint64_t> epoch{1};
+  // The last write in each MB. The game writes something in memory all the
+  // time, so with one number for all of it nothing stayed valid for long.
+  std::array<std::atomic<uint64_t>, 512> region_epochs{};
+  // Changes with each write seen in the range. Needs no lock. Read it before
+  // the pages, so that a write in between makes the result old, not new.
+  uint64_t RangeEpoch(uint32_t address, uint32_t size) const {
+    if (!size || uint64_t(address) + size > 0x20000000)
+      return epoch.load(std::memory_order_acquire);
+    uint64_t latest = 0;
+    for (uint32_t r = address >> 20, last = (address + size - 1) >> 20;
+         r <= last; ++r)
+      latest = std::max(latest,
+                        region_epochs[r].load(std::memory_order_acquire));
+    return latest;
+  }
   PhysicalRange OnPhysicalWrite(PhysicalRange range, bool) override {
     if (!range.length || range.address >= 0x20000000)
       return {0, UINT32_MAX};
@@ -401,6 +526,8 @@ struct TextureWatch final : IPhysicalWriteListener {
                     12;
     ++serial;
     epoch.store(serial, std::memory_order_release);
+    for (uint32_t r = first >> 8; r <= last >> 8; ++r)
+      region_epochs[r].store(serial, std::memory_order_release);
     for (uint32_t p = first; p <= last; ++p) {
       versions[p] = serial;
       armed[p] = false;
@@ -811,21 +938,32 @@ struct Renderer {
   ComPtr<ID3D12Resource> buffer_arena, buffer_staging;
   ResourceReclaimer reclaimer;
   FrameDescriptorCache<4096> worker_sampler_tables;
-  FrameDescriptorCache<65536> worker_texture_tables;
-  FrameDescriptorCache<65536> worker_constant_blocks;
+  FrameDescriptorCache<262144> worker_texture_tables;
+  FrameDescriptorCache<262144> worker_constant_blocks;
   NativePipelineCache pipeline_cache;
   NativePsoWorkers pso_workers;
   std::unordered_map<uint64_t, NativePsoWorkers::Future> pending_pipelines;
   uint8_t *buffer_mapped = nullptr;
 
 
-  static constexpr uint64_t ArenaSize = 256ull * 1024 * 1024;
+  // A frame can need 160 MiB with all the scenery drawn, and what it replaces is
+  // free only when the GPU is done with it, a few frames later.
+  static constexpr uint64_t ArenaSize = 512ull * 1024 * 1024;
+  bool geometry_test = false;
+  uint64_t geometry_waits = 0, geometry_skips = 0;
   uint64_t geometry_capacity = ArenaSize;
   ironman::GeometryArena geometry_arena{ArenaSize};
   static uint32_t TargetHeight(uint32_t pitch) {
-    // Shadow surfaces use a 320-pixel pitch for a 256-row viewport. Small
+    // Shadow surfaces use a 320-pixel pitch for a 256-row viewport, and with a
+    // higher shadow resolution 560 for 512 rows or 1040 for 1024 rows. Small
     // post-process targets still need the existing 128-row minimum capacity.
+    if (pitch == LargestShadowPitch)
+      return pitch;
     return pitch >= 640 ? Height : std::max(128u, pitch);
+  }
+  static constexpr uint32_t LargestShadowPitch = 1040;
+  static bool IsShadowPitch(uint32_t pitch) {
+    return pitch <= 320 || pitch == 560 || pitch == LargestShadowPitch;
   }
   ComPtr<ID3DBlob> rectangle_gs;
   ComPtr<ID3D12RootSignature> resolve_root;
@@ -837,6 +975,20 @@ struct Renderer {
   ironman_trace::Stream untile_validation;
   std::array<ComPtr<ID3DBlob>, 2> point_gs;
   std::array<Frame, 3> frames;
+  // The lasting texture tables in the heap of each frame. What a table holds is
+  // described in full by its key, so nothing has to be taken out of date.
+  struct ViewTables {
+    FrameDescriptorCache<131072> cache;
+    uint32_t end = DescriptorCount;
+  };
+  std::array<ViewTables, 3> view_tables;
+  struct ViewIdentity {
+    uint64_t view = 0;
+    uint32_t swizzle = 0, dimension = 0, format = 0, layers = 0;
+  };
+  static_assert(sizeof(ViewIdentity) == 24);
+  std::vector<ViewIdentity> view_identity;
+  std::atomic<uint64_t> next_view_id{0};
   HANDLE event = nullptr;
   uint64_t frame = 1, next_fence = 1, frequency = 0, last_gpu_frame = 0;
   uint32_t rtv_step = 0, dsv_step = 0, view_step = 0, sampler_step = 0;
@@ -983,7 +1135,14 @@ struct Renderer {
     std::shared_ptr<CachedResource> resource;
   };
   std::unordered_map<uint64_t, TextureVersion> texture_versions;
-  std::unordered_map<uint64_t, TextureVersion> buffer_versions;
+  // Vertices are also compared with guest memory, since a page version can miss
+  // a write. A mesh that did not change in many frames is not compared in each
+  // of its draws. Dynamic vertices never get there. See mesh_check.h.
+  struct BufferVersion : TextureVersion {
+    uint64_t region_epoch = 0;
+    ironman::d3d12::MeshCheck check;
+  };
+  std::unordered_map<uint64_t, BufferVersion> buffer_versions;
   std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> pipelines;
   struct PipelineSlot {
     uint64_t key = 0;
@@ -992,8 +1151,8 @@ struct Renderer {
   std::array<PipelineSlot, 256> pipeline_slots{};
   std::unordered_set<uint64_t> observed, frame_buffers, texture_views;
   std::map<uint32_t, uint64_t> primitive_counts;
-  std::vector<Draw> draws;
-  std::vector<Draw> reusable_draws;
+  DrawList draws;
+  ironman::d3d12::ConstantStore constant_store;
   struct Command {
     size_t draw = SIZE_MAX;
     uint32_t guest_packet = 0;
@@ -1020,7 +1179,8 @@ struct Renderer {
   std::vector<size_t> uniform_depth_candidates;
   std::vector<size_t> hud03_candidates;
   struct FrameJob {
-    std::vector<Draw> draws;
+    DrawList draws;
+    ironman::d3d12::ConstantStore constants;
     std::vector<Command> commands;
     std::vector<size_t> uniform_depth_candidates;
     std::vector<size_t> hud03_candidates;
@@ -1057,6 +1217,8 @@ struct Renderer {
   std::unordered_map<uint64_t, SparseAtlas> sparse_atlases;
   uint64_t sparse_sequence = 0;
   uint64_t resolve_pool_budget = 128ull * 1024 * 1024;
+  HWND output_window = nullptr;
+  uint32_t output_width = Width, output_height = Height;
   std::unordered_map<uint64_t, std::shared_ptr<CachedResource>> cropped_images;
   std::unordered_map<uint64_t, std::shared_ptr<DepthTarget>> depth_targets;
   std::unordered_map<uint64_t, std::shared_ptr<ColorTarget>> color_targets;
@@ -1164,6 +1326,37 @@ struct Renderer {
         throw std::runtime_error("Native fence timeout");
     }
   }
+  bool WindowSize(uint32_t &width, uint32_t &height) const {
+    RECT client{};
+    if (!GetClientRect(output_window, &client) || client.right <= 0 ||
+        client.bottom <= 0)
+      return false;
+    width = uint32_t(client.right);
+    height = uint32_t(client.bottom);
+    return true;
+  }
+  // Recording thread only, before the frame takes a back buffer.
+  void ResizeOutput() {
+    uint32_t width = 0, height = 0;
+    if (!WindowSize(width, height) ||
+        (width == output_width && height == output_height))
+      return;
+    Wait(next_fence - 1);
+    for (auto &f : frames)
+      f.color.Reset();
+    Check(swap->ResizeBuffers(3, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0),
+          "Resize swapchain");
+    for (unsigned i = 0; i < 3; ++i) {
+      Check(swap->GetBuffer(i, IID_PPV_ARGS(&frames[i].color)), "Backbuffer");
+      auto h = rtv->GetCPUDescriptorHandleForHeapStart();
+      h.ptr += i * rtv_step;
+      device->CreateRenderTargetView(frames[i].color.Get(), nullptr, h);
+    }
+    output_width = width;
+    output_height = height;
+    video_options.output_width = width;
+    video_options.output_height = height;
+  }
   void Init(HWND hwnd) {
     char path[32768]{};
     GetEnvironmentVariableA("IRONMAN_NATIVE_OUTPUT", path, sizeof(path));
@@ -1207,6 +1400,7 @@ struct Renderer {
           uint64_t(
               std::clamp(std::strtoul(pool_option, nullptr, 10), 96ul, 768ul)) *
           1024 * 1024;
+    resolve_pool_budget *= uint64_t(render_scale) * render_scale;
     char watch_option[8]{};
     GetEnvironmentVariableA("IRONMAN_NATIVE_BUFFER_WATCH", watch_option,
                             sizeof(watch_option));
@@ -1374,8 +1568,15 @@ struct Renderer {
     Check(device->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)), "Queue");
     Check(queue->GetTimestampFrequency(&frequency), "Timestamp frequency");
     DXGI_SWAP_CHAIN_DESC1 sd{};
-    sd.Width = Width;
-    sd.Height = Height;
+    output_window = hwnd;
+    if (!WindowSize(output_width, output_height)) {
+      output_width = Width;
+      output_height = Height;
+    }
+    video_options.output_width = output_width;
+    video_options.output_height = output_height;
+    sd.Width = output_width;
+    sd.Height = output_height;
     sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     sd.SampleDesc.Count = 1;
     sd.BufferCount = 3;
@@ -1507,6 +1708,10 @@ struct Renderer {
                                       blob->GetBufferSize(),
                                       IID_PPV_ARGS(&root)),
           "Root signature");
+    DXGI_ADAPTER_DESC1 memory{};
+    if (SUCCEEDED(adapter->GetDesc1(&memory)) &&
+        memory.DedicatedVideoMemory < 4ull * 1024 * 1024 * 1024)
+      geometry_capacity = ArenaSize / 2;
     // A private replay can stress reclamation and the fatal path without
     // changing the normal capacity or touching anyone's profile.
     char replay_mode[16]{}, arena_mib[16]{};
@@ -1514,8 +1719,10 @@ struct Renderer {
     if ((std::strcmp(replay_mode, "raw") == 0 || std::strcmp(replay_mode, "guest") == 0) &&
         GetEnvironmentVariableA("IRONMAN_GRD_ARENA_MIB", arena_mib, sizeof(arena_mib))) {
       const auto mib = std::strtoul(arena_mib, nullptr, 10);
-      if (mib >= 1 && mib < ArenaSize / (1024 * 1024))
+      if (mib >= 1 && mib < ArenaSize / (1024 * 1024)) {
         geometry_capacity = uint64_t(mib) * 1024 * 1024;
+        geometry_test = true;
+      }
     }
     geometry_arena = ironman::GeometryArena(geometry_capacity);
     buffer_arena = Buffer(device.Get(), geometry_capacity, D3D12_HEAP_TYPE_DEFAULT,
@@ -1694,8 +1901,42 @@ cbuffer ToneSettings : register(b1) {
   float exposure;
   float gamma_enabled;
   float4 gamma[256];
+  float4 output_rect;   // Left, top, width and height in output pixels.
+  float2 source_size;   // Texels shown.
+  float inverse_brightness;
 };
 Texture2D<float4> source : register(t1);
+
+// Averages the source area under one output pixel. The area is never smaller
+// than one texel, so this is exact at 1:1, bilinear when enlarging and an
+// area average when reducing.
+float4 SampleSource(float2 position) {
+  float2 ratio = source_size / output_rect.zw;
+  float2 center = (position - output_rect.xy) * ratio;
+  float2 extent = max(ratio, 1.0);
+  float2 low = center - extent * 0.5, high = center + extent * 0.5;
+  int2 first = int2(floor(low + 0.0005)), last = int2(ceil(high - 0.0005)) - 1;
+  // The title leaves the outer column on both sides black. A television hid
+  // it. Repeat the column beside it.
+  int2 border = int2(ceil(source_size.x * (1.5 / 1280.0) - 0.5), 0);
+  int2 limit = int2(source_size) - 1 - border;
+  float4 sum = 0;
+  float total = 0;
+  [loop] for (int y = first.y; y <= last.y; ++y) {
+    float wy = min(high.y, y + 1.0) - max(low.y, float(y));
+    [loop] for (int x = first.x; x <= last.x; ++x) {
+      float weight = wy * (min(high.x, x + 1.0) - max(low.x, float(x)));
+      sum += source.Load(int3(clamp(int2(x, y), border, limit), 0)) * weight;
+      total += weight;
+    }
+  }
+  return sum / total;
+}
+
+float3 Finish(float3 color) {
+  return inverse_brightness == 1.0 ? color
+                                   : pow(saturate(color), inverse_brightness);
+}
 
 float TransferChannel(float intensity) {
   float power = pow(max(0.0, intensity), lift);
@@ -1705,19 +1946,22 @@ float TransferChannel(float intensity) {
 }
 
 float4 main(float4 position : SV_Position) : SV_Target {
-  // SV_Position identifies the pixel center; integer conversion selects its
-  // texel directly, without filtering or half-pixel adjustment.
-  float4 sample = source.Load(int3(int2(position.xy), 0));
+  float4 color = SampleSource(position.xy);
+  float alpha = max(0.0, color.a);
   if (gamma_enabled < -0.5)
-    return float4(sample.rgb, max(0.0, sample.a));
+    return float4(Finish(color.rgb), alpha);
   if (gamma_enabled > 0.5) {
-    float3 s = saturate(sample.rgb);
-    uint3 idx = (uint3)floor(s * 255.0 + 0.5);
-    return float4(gamma[idx.r].r, gamma[idx.g].g, gamma[idx.b].b,
-                  max(0.0, sample.a));
+    // Filtered colors fall between the title's 256 gamma entries.
+    float3 s = saturate(color.rgb) * 255.0;
+    uint3 a = (uint3)floor(s + 0.0005), b = min(a + 1, 255);
+    float3 t = saturate(s - float3(a));
+    float3 low = float3(gamma[a.r].r, gamma[a.g].g, gamma[a.b].b);
+    float3 high = float3(gamma[b.r].r, gamma[b.g].g, gamma[b.b].b);
+    return float4(Finish(lerp(low, high, t)), alpha);
   }
-  return float4(TransferChannel(sample.r), TransferChannel(sample.g),
-                TransferChannel(sample.b), max(0.0, sample.a));
+  return float4(Finish(float3(TransferChannel(color.r), TransferChannel(color.g),
+                              TransferChannel(color.b))),
+                alpha);
 }
 )hlsl";
       ComPtr<ID3DBlob> vertex, pixel, error;
@@ -1804,10 +2048,24 @@ cbuffer ResolveRegion : register(b0) {
   uint2 source_origin;
   uint2 destination_origin;
   float exposure;
-  uint reserved;
+  uint options;
 };
+// Above 1: keep one value for each block of this size.
+#define guest_texel (options & 0xffff)
+// Pixels at the left and top that a full-size quad of the title leaves empty.
+#define gap (options >> 16)
 Texture2D<RESOLVE_TEXEL> source : register(t0);
 RWTexture2D<RESOLVE_TEXEL> destination : register(u0);
+
+RESOLVE_TEXEL Block(int2 block) {
+  block = clamp(block, 0, int2(extent / guest_texel) - 1);
+  RESOLVE_TEXEL sum = 0;
+  for (uint y = 0; y < guest_texel; ++y)
+    for (uint x = 0; x < guest_texel; ++x)
+      sum += source.Load(int3(int2(source_origin) + block * int(guest_texel) +
+                                  int2(x, y), 0));
+  return sum / float(guest_texel * guest_texel);
+}
 
 [numthreads(8, 8, 1)]
 void main(uint3 thread : SV_DispatchThreadID) {
@@ -1815,8 +2073,19 @@ void main(uint3 thread : SV_DispatchThreadID) {
   if (any(thread.xy >= extent))
     return;
   uint2 pixel = destination_origin + thread.xy;
-  int2 displacement = int2(source_origin) - int2(destination_origin);
-  RESOLVE_TEXEL texel = source.Load(int3(int2(pixel) + displacement, 0));
+  if (guest_texel > 1) {
+    // The same surface that a bilinear read of the small image gives.
+    float2 position = (float2(thread.xy) + 0.5) / float(guest_texel) - 0.5;
+    int2 low = int2(floor(position));
+    float2 t = position - float2(low);
+    RESOLVE_TEXEL top = lerp(Block(low), Block(low + int2(1, 0)), t.x);
+    RESOLVE_TEXEL bottom =
+        lerp(Block(low + int2(0, 1)), Block(low + int2(1, 1)), t.x);
+    destination[pixel] = lerp(top, bottom, t.y) * exposure;
+    return;
+  }
+  RESOLVE_TEXEL texel =
+      source.Load(int3(int2(source_origin + max(thread.xy, uint2(gap, gap))), 0));
   destination[pixel] = texel * exposure;
 }
 )hlsl";
@@ -1870,7 +2139,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                       std::to_string(driver.LowPart);
       const auto folder = std::filesystem::path(
                               cache_root[0] ? cache_root : "cache/pipelines") /
-                          IRONMAN_PSO_CACHE_ABI / fingerprint;
+                          IRONMAN_PSO_CACHE_ABI /
+                          (render_scale == 1
+                               ? fingerprint
+                               : fingerprint + "-scale" +
+                                     std::to_string(render_scale));
       pipeline_cache.Open(folder);
       const auto start = Clock::now();
       for (auto &[key, pso] : pipeline_cache.Warm(device.Get(), root.Get()))
@@ -1943,7 +2216,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     r->size = Align(size + 16, 256);
     r->last_frame = frame;
     auto offset = geometry_arena.Allocate(r->size);
-    if (!offset) {
+    const auto reclaim = [&] {
       // Remove stale CPU cache owners; frame references still pin live ranges.
       for (auto it = buffer_versions.begin(); it != buffer_versions.end();)
         if (it->second.resource->last_frame < frame)
@@ -1960,6 +2233,20 @@ void main(uint3 thread : SV_DispatchThreadID) {
           ++it;
       geometry_arena.Reclaim();
       offset = geometry_arena.Allocate(r->size);
+    };
+    if (!offset)
+      reclaim();
+    if (!offset) {
+      // The frames before this one still hold the rest. Let the GPU finish them.
+      // That takes a few milliseconds, once, and then only this frame counts.
+      ++geometry_waits;
+      DrainRecording();
+      for (auto &f : frames) {
+        Wait(f.fence);
+        f.keep.clear();
+      }
+      job.draws.clear();
+      reclaim();
     }
     if (!offset) {
       std::ostringstream evidence;
@@ -2016,7 +2303,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                    << ",\"reason\":\"sign_mismatch\"}\n";
       return nullptr;
     }
-    auto begin = Clock::now();
+    const auto begin = texture_probe || CaptureWindow() ? Clock::now() : Clock::time_point{};
     // Linear byte planes can be updated through physical mappings that do
     // not raise the SDK's virtual write-watch callbacks. Neither a matching
     // descriptor epoch nor a matching page version proves their bytes are
@@ -2026,7 +2313,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
     const uint64_t descriptor =
         Mix(Mix(t.fetch_key, t.binding.is_signed),
             uint32_t(t.binding.dimension));
-    const auto epoch = texture_watch.epoch.load(std::memory_order_acquire);
+    const uint32_t texture_base = t.fetch.base_address << 12;
+    const auto epoch =
+        texture_base == t.info.memory.base_address
+            ? texture_watch.RangeEpoch(texture_base, t.size)
+            : texture_watch.epoch.load(std::memory_order_acquire);
     // Lightweight reticle diagnostics: trace the path taken for small 2D
     // textures so we can see whether the 58x58 reticle is decoded (gt_decode),
     // served from a render-target resolve (gt_resolve), and its green/keyed
@@ -2856,6 +3147,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                               nullptr, IID_PPV_ARGS(&r->gpu)),
               "Native texture");
       }
+      r->view_id = ++next_view_id;
     }
     uint64_t bytes = 0;
     r->footprints.resize(layers);
@@ -3001,8 +3293,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     r->format = ColorFormat(format);
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    desc.Width = r->width;
-    desc.Height = r->height;
+    desc.Width = uint64_t(r->width) * render_scale;
+    desc.Height = r->height * render_scale;
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
     desc.SampleDesc.Count = 1;
@@ -3233,19 +3525,19 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     info->ClearStoredMessages();
   }
-  template <class T>
-  void Constant(std::vector<uint8_t> &to, const T *from, size_t bytes) {
-    to.resize(std::max(size_t(16), bytes));
-    if (bytes)
-      std::memcpy(to.data(), from, bytes);
-  }
   void Add(const NativeIronManDraw &in) {
-    auto start = Clock::now();
-    Draw d;
-    if (!reusable_draws.empty()) {
-      d = std::move(reusable_draws.back());
-      reusable_draws.pop_back();
-    }
+    // One draw of 16 is measured and counted 16 times.
+    const bool timed = guest_draws % 16 == 0;
+    const auto start = timed ? Clock::now() : Clock::time_point{};
+    // The record is filled in its place. A draw that ends early gives it back.
+    Draw &d = draws.Append();
+    struct Rollback {
+      DrawList *list;
+      ~Rollback() {
+        if (list)
+          list->Drop();
+      }
+    } rollback{&draws};
     d.alias_clear_target.reset();
     d.alias_clear_rects.clear();
     d.alias_clear_kind = in.alias_clear_kind;
@@ -3542,39 +3834,67 @@ void main(uint3 thread : SV_DispatchThreadID) {
       const auto &stream = in.streams[0];
       uint64_t version = 0;
       ScopeGuard lock;
-      if (buffer_watch && texture_watch.watch)
-        lock = texture_watch.Lock(stream.address, stream.size, version);
       const uint64_t identity = (uint64_t(stream.address) << 32) | stream.size;
-      if (buffer_watch && texture_watch.watch)
-        if (auto cached = buffer_versions.find(identity);
-            cached != buffer_versions.end() &&
-            cached->second.version == version &&
-            // A page version can miss a guest write, so also compare what
-            // this draw reads (the saving popup froze on stale vertices).
-            cached->second.resource->shadow.size() >= stream.used &&
-            !std::memcmp(cached->second.resource->shadow.data(), stream.data,
-                         stream.used)) {
-          d.vertices = cached->second.resource;
+      const uint64_t region_epoch =
+          texture_watch.RangeEpoch(stream.address, stream.size);
+      const auto found = buffer_versions.find(identity);
+      // A dynamic buffer is bound to its end, but the draw reads only the start.
+      const uint32_t used =
+          stream.used ? std::min(stream.used, stream.size) : stream.size;
+      const size_t known = found != buffer_versions.end()
+                               ? found->second.resource->shadow.size()
+                               : 0;
+      bool version_hit = false;
+      if (buffer_watch && texture_watch.watch) {
+        // No write near a mesh that was compared not long ago.
+        if (found != buffer_versions.end() &&
+            found->second.region_epoch == region_epoch &&
+            found->second.check.Holds(frame, stream.address, stream.used)) {
+          version_hit = true;
+          d.vertices = found->second.resource;
           d.vertices->last_frame = frame;
           ++buffer_hits;
           ++buffer_version_hits;
+        } else
+          lock = texture_watch.Lock(stream.address, stream.size, version);
+        if (!version_hit && found != buffer_versions.end() &&
+            found->second.version == version &&
+            found->second.resource->shadow.size() >= stream.used) {
+          auto &cached = found->second;
+          // A page version can miss a guest write, so also compare what
+          // this draw reads (the saving popup froze on stale vertices).
+          const bool compared =
+              cached.check.Holds(frame, stream.address, stream.used);
+          version_hit = compared ||
+                        !std::memcmp(cached.resource->shadow.data(), stream.data,
+                                     stream.used);
+          if (version_hit) {
+            if (!compared)
+              cached.check.Matched(frame, stream.used);
+            cached.region_epoch = region_epoch;
+            d.vertices = cached.resource;
+            d.vertices->last_frame = frame;
+            ++buffer_hits;
+            ++buffer_version_hits;
+          }
         }
+      }
       if (!d.vertices)
         for (auto &range : frame_streams) {
           const uint64_t delta = uint64_t(stream.address) - range.address;
           if (stream.address < range.address ||
-              delta + stream.size > range.size)
+              delta + used > range.size)
             continue;
           bool same =
               buffer_watch && texture_watch.watch && version <= range.version &&
               !std::memcmp(range.resource->shadow.data() + delta, stream.data,
-                           stream.used);
+                           used);
           if (same)
             ++buffer_version_hits;
           else {
-            compare_bytes += stream.size;
+            compare_bytes += used;
             same = std::memcmp(range.resource->shadow.data() + delta,
-                               stream.data, stream.size) == 0;
+                               stream.data, used) == 0;
           }
           if (same) {
             d.vertices = range.resource;
@@ -3584,17 +3904,20 @@ void main(uint3 thread : SV_DispatchThreadID) {
           }
         }
       if (!d.vertices) {
-        hash_bytes += stream.size;
-        vkey = Mix(0, Mix(Mix(stream.address, stream.size),
-                          Hash(stream.data, std::min<size_t>(stream.size, 65536))));
-        d.vertices = GetBuffer(vkey, stream.data, stream.size, "single_vertex_stream");
+        // Only that start is copied. The whole buffers were 24 MB in each frame
+        // of a large level.
+        const uint32_t extent =
+            ironman::d3d12::UploadExtent(used, stream.size, known);
+        hash_bytes += extent;
+        vkey = Mix(0, Mix(Mix(Mix(stream.address, stream.size), extent),
+                          Hash(stream.data, std::min<size_t>(extent, 65536))));
+        d.vertices = GetBuffer(vkey, stream.data, extent, "single_vertex_stream");
         if (d.vertices->shadow.empty())
-          d.vertices->shadow.assign(stream.data, stream.data + stream.size);
-        frame_streams.push_back(
-            {stream.address, stream.size, d.vertices, version});
+          d.vertices->shadow = ShadowMemory::Get().Copy(stream.data, extent);
+        frame_streams.push_back({stream.address, extent, d.vertices, version});
       }
-      if (buffer_watch && texture_watch.watch && !d.vertex_offset)
-        buffer_versions[identity] = {version, d.vertices};
+      if (buffer_watch && texture_watch.watch && !d.vertex_offset && !version_hit)
+        buffer_versions[identity] = {{version, d.vertices}};
     } else {
       uint64_t version = 0;
       ScopeGuard memory_lock;
@@ -3629,28 +3952,36 @@ void main(uint3 thread : SV_DispatchThreadID) {
           d.vertices = GetBuffer(vkey, packed.data(), packed.size(), "packed_vertex_stream");
         }
         if (buffer_watch && texture_watch.watch)
-          buffer_versions[streams_identity] = {version, d.vertices};
+          buffer_versions[streams_identity] = {{version, d.vertices}};
       }
     }
     d.indices = GetBuffer(Mix(in.index_key, 0xa7b4893dull), in.indices.data(),
                           in.indices.size() * 4, "index");
-    Constant(d.constants[0], &in.system, sizeof(in.system));
-    Constant(d.constants[1], in.vs_constants.data(),
-             in.vs_constants.size() * 4);
-    Constant(d.constants[2], in.ps_constants.data(),
-             in.ps_constants.size() * 4);
-    Constant(
-        d.constants[3],
+    auto system = in.system;
+    d.constants[1] = constant_store.Add(1, in.vs_constants.data(),
+                                        in.vs_constants.size() * 4);
+    d.constants[2] = constant_store.Add(2, in.ps_constants.data(),
+                                        in.ps_constants.size() * 4);
+    d.constants[3] = constant_store.Add(
+        3,
         &regs.values[uint32_t(xenos::Register::SHADER_CONSTANT_BOOL_000_031)],
         160);
-    Constant(d.constants[4], fetch.data(), sizeof(fetch));
-    d.constants[5].resize(16);
-    auto texture_start = Clock::now();
-    buffer_cpu_ms +=
-        std::chrono::duration<double, std::milli>(texture_start - start)
-            .count();
+    d.constants[4] = constant_store.Add(4, fetch.data(), sizeof(fetch));
+    static constexpr std::array<uint8_t, 16> no_constants{};
+    d.constants[5] = {no_constants.data(), no_constants.size()};
+    const auto texture_start = timed ? Clock::now() : Clock::time_point{};
+    if (timed)
+      buffer_cpu_ms +=
+          16 * std::chrono::duration<double, std::milli>(texture_start - start)
+                   .count();
     for (const auto &t : in.textures) {
       auto image = GetTexture(t);
+      // Rendered images have render_scale texels for each guest texel. The
+      // shaders need to know this for texel offsets and filter weights.
+      if (render_scale > 1 && image && image->native_resolve &&
+          !image->guest_resolution) {
+        system.textures_resolution_scaled |= 1u << t.binding.fetch_constant;
+      }
       // Producer-to-consumer diagnostics (IRONMAN_PTC_TRACE=1, read-only).
       // Matches on the guest fetch address (t.fetch.base_address << 12), the
       // same value GetTexture() uses to key resolved_images; the derived
@@ -4016,6 +4347,19 @@ void main(uint3 thread : SV_DispatchThreadID) {
       sd.AddressV = Address(uint32_t(clamp_y));
       sd.AddressW = Address(uint32_t(clamp_z));
       sd.MaxAnisotropy = 1;
+      // World materials repeat; menus, shadows and full-screen passes clamp
+      // and keep the title's own filter.
+      const auto repeats = [](D3D12_TEXTURE_ADDRESS_MODE mode) {
+        return mode == D3D12_TEXTURE_ADDRESS_MODE_WRAP ||
+               mode == D3D12_TEXTURE_ADDRESS_MODE_MIRROR;
+      };
+      if (const uint32_t level =
+              video_options.anisotropy.load(std::memory_order_relaxed);
+          level > 1 && sd.Filter == D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT &&
+          repeats(sd.AddressU) && repeats(sd.AddressV)) {
+        sd.Filter = D3D12_FILTER_ANISOTROPIC;
+        sd.MaxAnisotropy = level;
+      }
       sd.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
       sd.MinLOD = 0;
       sd.MaxLOD = 0;
@@ -4087,7 +4431,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     if (AuditFrame())
       audit_log << "{\"event\":\"submit\",\"frame\":" << frame
                 << ",\"packet\":" << guest_draws
-                << ",\"native_draw\":" << draws.size()
+                << ",\"native_draw\":" << draws.size() - 1
                 << ",\"streams\":" << in.streams.size()
                 << ",\"indices\":" << d.index_count
                 << ",\"vertex_offset\":" << d.vertex_offset
@@ -4099,9 +4443,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 << d.viewport.Height << "],\"scissor\":[" << d.scissor.left
                 << ',' << d.scissor.top << ',' << d.scissor.right << ','
                 << d.scissor.bottom << "]}\n";
+    d.constants[0] = constant_store.Add(0, &system, sizeof(system));
     SnapshotDraw(in, d);
     Command command;
-    command.draw = draws.size();
+    command.draw = draws.size() - 1;
     command.guest_packet = d.guest_packet;
     if (alias_clears && !no_depth &&
         d.alias_clear_kind == NativeAliasClearKind::kUniformDepth &&
@@ -4110,12 +4455,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
     if (d.alias_clear_kind == NativeAliasClearKind::kHud1440Pitch200)
       hud03_candidates.push_back(commands.size());
     commands.push_back(std::move(command));
-    draws.push_back(std::move(d));
-    cache_ms +=
-        std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-    texture_cpu_ms +=
-        std::chrono::duration<double, std::milli>(Clock::now() - texture_start)
-            .count();
+    rollback.list = nullptr;
+    if (timed) {
+      const auto end = Clock::now();
+      cache_ms +=
+          16 * std::chrono::duration<double, std::milli>(end - start).count();
+      texture_cpu_ms +=
+          16 * std::chrono::duration<double, std::milli>(end - texture_start)
+                   .count();
+    }
   }
   std::shared_ptr<DepthTarget> Depth(uint64_t key, uint32_t width,
                                      uint32_t height, uint32_t pitch) {
@@ -4124,8 +4472,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     auto result = std::make_shared<DepthTarget>();
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    desc.Width = width;
-    desc.Height = height;
+    desc.Width = uint64_t(width) * render_scale;
+    desc.Height = height * render_scale;
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
     desc.SampleDesc.Count = 1;
@@ -4176,8 +4524,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     image->last_frame = frame;
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    desc.Width = width;
-    desc.Height = height;
+    desc.Width = uint64_t(width) * render_scale;
+    desc.Height = height * render_scale;
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
     desc.Format = format;
@@ -4188,6 +4536,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                           D3D12_RESOURCE_STATE_COPY_DEST,
                                           nullptr, IID_PPV_ARGS(&image->gpu)),
           "Guest allocation resolve storage");
+    image->view_id = ++next_view_id;
     device->GetCopyableFootprints(&desc, 0, 1, 0, nullptr, nullptr, nullptr,
                                   &image->size);
     D3D12_DESCRIPTOR_HEAP_DESC hd{};
@@ -4212,6 +4561,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     image.backing =
         NativeImage(identity, image.width, image.height, image.format);
     image.gpu = image.backing->gpu;
+    image.view_id = image.backing->view_id;
     image.clear_uav = image.backing->clear_uav;
     image.size = image.backing->size;
   }
@@ -4528,6 +4878,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
           r.height = input.dest_height;
           BindNativeImage(r, input.dest_base);
         }
+        // The glow blur steps from texel to texel of its 160x90 images. Finer
+        // texels would leave gaps between the steps.
+        r.guest_resolution = render_scale > 1 && !request.IsCopyingDepth() &&
+                             r.width == 160 && r.height == 90;
         r.last_frame = frame;
         r.alias_version = 0;
         r.guest_format = guest_format;
@@ -4706,6 +5060,53 @@ void main(uint3 thread : SV_DispatchThreadID) {
       r->initialized_frame = render_frame;
     }
   }
+  static D3D12_SUBRESOURCE_FOOTPRINT MeterFootprint() {
+    return {DXGI_FORMAT_R8G8B8A8_UNORM, MeterWidth * render_scale,
+            MeterHeight * render_scale, 1,
+            uint32_t(Align(MeterWidth * render_scale * 4, 256))};
+  }
+  void RecordMeter(CachedResource &image, Frame &f) {
+    const auto footprint = MeterFootprint();
+    if (!f.meter)
+      f.meter = Buffer(device.Get(),
+                       uint64_t(footprint.RowPitch) * footprint.Height,
+                       D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+    D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+    dst.pResource = f.meter.Get();
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint = {0, footprint};
+    src.pResource = image.gpu.Get();
+    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    const D3D12_BOX box{0, 0, 0, footprint.Width, footprint.Height, 1};
+    // The image is in GENERIC_READ, which includes the copy source state.
+    list->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
+    f.meter_recorded = true;
+  }
+  // The frame's fence has passed.
+  void ReadMeter(Frame &f) {
+    if (!f.meter_recorded)
+      return;
+    f.meter_recorded = false;
+    const auto footprint = MeterFootprint();
+    const D3D12_RANGE range{0, size_t(footprint.RowPitch) * footprint.Height};
+    const uint8_t *data = nullptr;
+    if (FAILED(f.meter->Map(0, &range,
+                            reinterpret_cast<void **>(
+                                const_cast<uint8_t **>(&data)))))
+      return;
+    std::array<uint64_t, 4> sum{};
+    for (uint32_t y = 0; y < footprint.Height; ++y)
+      for (uint32_t x = 0; x < footprint.Width; ++x)
+        for (uint32_t c = 0; c < 4; ++c)
+          sum[c] += data[size_t(y) * footprint.RowPitch + x * 4 + c];
+    const D3D12_RANGE none{0, 0};
+    f.meter->Unmap(0, &none);
+    const double count = 255.0 * footprint.Width * footprint.Height;
+    for (uint32_t c = 0; c < 4; ++c)
+      scene_meter.mean[c].store(float(double(sum[c]) / count),
+                                std::memory_order_relaxed);
+    scene_meter.valid.store(true, std::memory_order_release);
+  }
   void ExecuteResolve(Command &cmd, Frame &f, uint32_t &view_index) {
     if (cmd.crop_source) {
       auto &image = *cmd.resolve;
@@ -4733,8 +5134,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
           D3D12_BOX region{0,
                            0,
                            0,
-                           std::min(image.width, cmd.previous->width),
-                           std::min(image.height, cmd.previous->height),
+                           std::min(image.width, cmd.previous->width) * render_scale,
+                           std::min(image.height, cmd.previous->height) * render_scale,
                            1};
           list->CopyTextureRegion(&dst, 0, 0, 0, &src, &region);
         }
@@ -4766,9 +5167,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
       src.pResource = cmd.crop_source->gpu.Get();
       dst.pResource = image.gpu.Get();
       src.Type = dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-      D3D12_BOX box{0, 0, 0, cmd.width, cmd.height, 1};
+      D3D12_BOX box{0, 0, 0, cmd.width * render_scale,
+                    cmd.height * render_scale, 1};
       if (cmd.width && cmd.height)
-        list->CopyTextureRegion(&dst, cmd.dx, cmd.dy, 0, &src, &box);
+        list->CopyTextureRegion(&dst, cmd.dx * render_scale,
+                                cmd.dy * render_scale, 0, &src, &box);
       Barrier(list.Get(), cmd.crop_source->gpu.Get(),
               D3D12_RESOURCE_STATE_COPY_SOURCE,
               D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -4792,11 +5195,20 @@ void main(uint3 thread : SV_DispatchThreadID) {
       const auto source_state = cmd.depth_source
                                     ? D3D12_RESOURCE_STATE_DEPTH_WRITE
                                     : D3D12_RESOURCE_STATE_RENDER_TARGET;
+      // Direct3D 9 places a quad half a pixel to the right and down. That is
+      // up to two real pixels at a higher resolution, which a pass over a
+      // whole target then leaves empty at its left and top. Repeat the first
+      // pixels it did cover.
+      const uint32_t gap = !cmd.depth_source && !image.guest_resolution &&
+                                   render_scale > 1 && !cmd.sx && !cmd.sy &&
+                                   !cmd.dx && !cmd.dy
+                               ? (render_scale + 1) / 2
+                               : 0;
       const bool compute = cmd.depth_source || source_format != image.format ||
-                           cmd.exposure != 1;
+                           cmd.exposure != 1 || image.guest_resolution || gap;
       const bool partial = cmd.dx || cmd.dy || cmd.width != image.width ||
                            cmd.height != image.height;
-      if (view_index + 2 >= DescriptorCount)
+      if (view_index + 2 >= FrameDescriptorCount)
         throw std::runtime_error("Resolve descriptor capacity");
       auto cpu = f.views->GetCPUDescriptorHandleForHeapStart();
       cpu.ptr += view_index * view_step;
@@ -4836,8 +5248,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
           D3D12_BOX region{0,
                            0,
                            0,
-                           std::min(image.width, cmd.previous->width),
-                           std::min(image.height, cmd.previous->height),
+                           std::min(image.width, cmd.previous->width) * render_scale,
+                           std::min(image.height, cmd.previous->height) * render_scale,
                            1};
           list->CopyTextureRegion(&dst, 0, 0, 0, &src, &region);
         }
@@ -4864,18 +5276,20 @@ void main(uint3 thread : SV_DispatchThreadID) {
         list->SetPipelineState(cmd.depth_source ? resolve_depth_pipeline.Get()
                                                 : resolve_color_pipeline.Get());
         list->SetComputeRootSignature(resolve_root.Get());
-        uint32_t constants[] = {cmd.width,
-                                cmd.height,
-                                cmd.sx,
-                                cmd.sy,
-                                cmd.dx,
-                                cmd.dy,
+        uint32_t constants[] = {cmd.width * render_scale,
+                                cmd.height * render_scale,
+                                cmd.sx * render_scale,
+                                cmd.sy * render_scale,
+                                cmd.dx * render_scale,
+                                cmd.dy * render_scale,
                                 std::bit_cast<uint32_t>(cmd.exposure),
-                                0};
+                                (image.guest_resolution ? render_scale : 1u) |
+                                    gap << 16};
         list->SetComputeRoot32BitConstants(0, 8, constants, 0);
         list->SetComputeRootDescriptorTable(1, gpu);
         list->SetComputeRootDescriptorTable(2, ugpu);
-        list->Dispatch((cmd.width + 7) / 8, (cmd.height + 7) / 8, 1);
+        list->Dispatch((cmd.width * render_scale + 7) / 8,
+                       (cmd.height * render_scale + 7) / 8, 1);
         Barrier(list.Get(), image.gpu.Get(),
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -4889,20 +5303,29 @@ void main(uint3 thread : SV_DispatchThreadID) {
         dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
         src.pResource = source;
         src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        D3D12_BOX box{
-            cmd.sx, cmd.sy, 0, cmd.sx + cmd.width, cmd.sy + cmd.height, 1};
+        D3D12_BOX box{cmd.sx * render_scale,
+                      cmd.sy * render_scale,
+                      0,
+                      (cmd.sx + cmd.width) * render_scale,
+                      (cmd.sy + cmd.height) * render_scale,
+                      1};
         if (cmd.width && cmd.height)
-          list->CopyTextureRegion(&dst, cmd.dx, cmd.dy, 0, &src, &box);
+          list->CopyTextureRegion(&dst, cmd.dx * render_scale,
+                                  cmd.dy * render_scale, 0, &src, &box);
         Barrier(list.Get(), image.gpu.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_GENERIC_READ);
         Barrier(list.Get(), source, D3D12_RESOURCE_STATE_COPY_SOURCE,
                 source_state);
       }
       image.State() = D3D12_RESOURCE_STATE_GENERIC_READ;
+      if (!cmd.depth_source && image.width == MeterPitch &&
+          image.height == MeterHeight &&
+          image.format == DXGI_FORMAT_R8G8B8A8_UNORM)
+        RecordMeter(image, f);
       // The guest clears shadow depth between casters partly through a 4x
       // alias view, which lands in a different host target. Start the next
       // caster from a cleared (reversed-Z far) surface.
-      if (cmd.depth_source && cmd.depth_source->pitch <= 320)
+      if (cmd.depth_source && IsShadowPitch(cmd.depth_source->pitch))
         cmd.depth_source->initialized_frame = 0;
     }
     if (const auto clipped = cmd.clear_color
@@ -4910,8 +5333,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                                    cmd.color_target->width,
                                                    cmd.color_target->height)
                                  : std::nullopt) {
-      const D3D12_RECT rect{LONG(clipped->left), LONG(clipped->top),
-                            LONG(clipped->right), LONG(clipped->bottom)};
+      const D3D12_RECT rect =
+          ScaleRect({LONG(clipped->left), LONG(clipped->top),
+                     LONG(clipped->right), LONG(clipped->bottom)});
       list->ClearRenderTargetView(
           cmd.color_target->rtv->GetCPUDescriptorHandleForHeapStart(),
           cmd.color, 1, &rect);
@@ -4921,8 +5345,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                                    cmd.depth_target->width,
                                                    cmd.depth_target->height)
                                  : std::nullopt) {
-      const D3D12_RECT rect{LONG(clipped->left), LONG(clipped->top),
-                            LONG(clipped->right), LONG(clipped->bottom)};
+      const D3D12_RECT rect =
+          ScaleRect({LONG(clipped->left), LONG(clipped->top),
+                     LONG(clipped->right), LONG(clipped->bottom)});
       list->ClearDepthStencilView(
           cmd.depth_target->dsv->GetCPUDescriptorHandleForHeapStart(),
           D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, cmd.depth,
@@ -5078,7 +5503,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
         std::rethrow_exception(submit_error);
     }
   }
-  void PlanUniformDepthAliases(std::vector<Draw> &draws,
+  void PlanUniformDepthAliases(DrawList &draws,
                                const std::vector<Command> &commands,
                                const std::vector<size_t> &candidates) {
     constexpr size_t kWorkWindow = 128;
@@ -5155,6 +5580,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     auto &commands = job.commands;
     uint32_t executed_alias_clears = 0;
     PlanUniformDepthAliases(draws, commands, job.uniform_depth_candidates);
+    ResizeOutput();
     const unsigned slot = swap->GetCurrentBackBufferIndex();
     auto &f = frames[slot];
     auto wait_start = Clock::now();
@@ -5163,6 +5589,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
         std::chrono::duration<double, std::milli>(Clock::now() - wait_start)
             .count();
     const auto recycle_start = Clock::now();
+    ReadMeter(f);
     ValidateUntiles(f);
     f.keep.clear();
     reclaimer.RetireBuffers(f.uploads);
@@ -5174,7 +5601,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
           double(ticks[slot * 2 + 1] - ticks[slot * 2]) * 1000 / frequency;
       last_gpu_frame = f.number;
     }
-    uint64_t cbsize = 256 + sizeof(job.gamma);
+    uint64_t cbsize = 512 + sizeof(job.gamma);
     for (auto &d : draws)
       for (auto &c : d.constants)
         cbsize += Align(c.size(), 256);
@@ -5866,8 +6293,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
     target.ptr += slot * rtv_step;
     auto depth = dsv->GetCPUDescriptorHandleForHeapStart();
     depth.ptr += slot * dsv_step;
-    list->OMSetRenderTargets(1, &target, FALSE, &depth);
-    float clear[] = {0.025f, 0.035f, 0.06f, 1};
+    // The output can be any size, so it is never bound with this depth buffer.
+    list->OMSetRenderTargets(1, &target, FALSE, nullptr);
+    float clear[] = {0, 0, 0, 1};
     list->ClearRenderTargetView(target, clear, 0, nullptr);
     list->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1, 0, 0,
                                 nullptr);
@@ -5886,12 +6314,20 @@ void main(uint3 thread : SV_DispatchThreadID) {
     auto &constant_blocks = worker_constant_blocks;
     constant_blocks.Begin();
     std::array<D3D12_GPU_VIRTUAL_ADDRESS, 6> bound_constants{};
-    std::array<uint32_t, 6> recent_constants;
-    recent_constants.fill(UINT32_MAX);
+    std::array<const uint8_t *, 6> recent_constants{};
+    std::array<uint32_t, 6> recent_offsets{};
+    // A quarter of the space stays free for tables that are new in this frame.
+    auto &lasting = view_tables[slot];
+    if (lasting.end > DescriptorCount - (DescriptorCount - FrameDescriptorCount) / 4 ||
+        lasting.cache.Full()) {
+      lasting.cache.Begin();
+      lasting.end = FrameDescriptorCount;
+    }
     D3D12_GPU_VIRTUAL_ADDRESS bound_vertices = 0;
     uint64_t bound_textures = UINT64_MAX, bound_samplers = UINT64_MAX;
     ID3D12PipelineState *bound_pipeline = nullptr;
     D3D_PRIMITIVE_TOPOLOGY bound_topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    std::vector<D3D12_RECT> scaled_rects;
     D3D12_VIEWPORT bound_viewport{};
     D3D12_RECT bound_scissor{};
     float bound_blend[4] = {-1, -1, -1, -1};
@@ -6081,7 +6517,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
         bound_dsv = draw_depth;
       }
       if (view_index + std::max(size_t(1), d.textures.size()) + 192 >
-          DescriptorCount)
+          FrameDescriptorCount)
         throw std::runtime_error(
             "Frame descriptor capacity exceeded (not a draw cap)");
       if (bound_pipeline != d.pipeline.Get()) {
@@ -6095,11 +6531,17 @@ void main(uint3 thread : SV_DispatchThreadID) {
         bound_topology = topology;
       }
       if (std::memcmp(&bound_viewport, &d.viewport, sizeof(d.viewport)) != 0) {
-        list->RSSetViewports(1, &d.viewport);
+        D3D12_VIEWPORT scaled = d.viewport;
+        scaled.TopLeftX *= float(render_scale);
+        scaled.TopLeftY *= float(render_scale);
+        scaled.Width *= float(render_scale);
+        scaled.Height *= float(render_scale);
+        list->RSSetViewports(1, &scaled);
         bound_viewport = d.viewport;
       }
       if (std::memcmp(&bound_scissor, &d.scissor, sizeof(d.scissor)) != 0) {
-        list->RSSetScissorRects(1, &d.scissor);
+        const D3D12_RECT scaled = ScaleRect(d.scissor);
+        list->RSSetScissorRects(1, &scaled);
         bound_scissor = d.scissor;
       }
       if (std::memcmp(bound_blend, d.blend, sizeof(d.blend)) != 0) {
@@ -6110,13 +6552,18 @@ void main(uint3 thread : SV_DispatchThreadID) {
         list->OMSetStencilRef(d.stencil_ref);
         bound_stencil = d.stencil_ref;
       }
-      const auto constant_start = Clock::now();
+      // One draw of 16 is measured and counted 16 times. The clock itself would
+      // take a good part of the time otherwise.
+      const bool timed = command.draw % 16 == 0;
+      const auto constant_start = timed ? Clock::now() : Clock::time_point{};
       for (unsigned i = 0; i < 6; ++i) {
         const auto &data = d.constants[i];
         const bool cache_small_block = data.size() <= 768;
         uint64_t key = 0;
-        uint32_t previous = recent_constants[i];
-        uint32_t offset = UINT32_MAX;
+        // Equal blocks one after the other have the same address.
+        uint32_t offset = recent_constants[i] == data.data()
+                              ? recent_offsets[i]
+                              : UINT32_MAX;
         auto match = [&](uint32_t reference) {
           if (reference == UINT32_MAX)
             return;
@@ -6128,7 +6575,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
               !std::memcmp(source.data(), data.data(), data.size()))
             offset = source_draw.constant_offsets[reference % 6];
         };
-        match(previous);
         if (offset == UINT32_MAX && cache_small_block) {
           key = Mix(Hash(data.data(), data.size()), data.size());
           match(constant_blocks.Find(key));
@@ -6145,7 +6591,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
         } else
           ++constant_reuses;
         d.constant_offsets[i] = offset;
-        recent_constants[i] = uint32_t(command.draw * 6 + i);
+        recent_constants[i] = data.data();
+        recent_offsets[i] = offset;
         const auto address = f.constants->GetGPUVirtualAddress() + offset;
         if (bound_constants[i] != address) {
           list->SetGraphicsRootConstantBufferView(i, address);
@@ -6160,23 +6607,55 @@ void main(uint3 thread : SV_DispatchThreadID) {
         bound_vertices = vertex_address;
       } else
         ++root_binding_skips;
-      constant_copy_ms += std::chrono::duration<double, std::milli>(
-                              Clock::now() - constant_start)
-                              .count();
-      const auto descriptor_start = Clock::now();
+      const auto descriptor_start = timed ? Clock::now() : Clock::time_point{};
+      if (timed)
+        constant_copy_ms += 16 * std::chrono::duration<double, std::milli>(
+                                     descriptor_start - constant_start)
+                                     .count();
       auto vh = f.views->GetCPUDescriptorHandleForHeapStart();
       uint64_t texture_key = 0;
       for (size_t i = 0; i < d.textures.size(); ++i)
         texture_key = Mix(
             texture_key, Mix(Mix(uintptr_t(d.textures[i].get()), d.swizzles[i]),
                              uint32_t(d.texture_dimensions[i])));
-      const uint32_t previous_textures = texture_tables.Find(texture_key);
-      uint32_t texture_base =
-          previous_textures != UINT32_MAX ? previous_textures : view_index;
+      uint32_t texture_base = texture_tables.Find(texture_key);
+      bool write_views = false;
+      if (texture_base == UINT32_MAX) {
+        // Not in this frame yet. Look for the same views in earlier frames.
+        const uint32_t count = uint32_t(std::max(size_t(1), d.textures.size()));
+        view_identity.clear();
+        bool lasts = true;
+        for (size_t i = 0; i < d.textures.size(); ++i) {
+          const auto *t = d.textures[i].get();
+          lasts &= !t || t->view_id;
+          view_identity.push_back({t ? t->view_id : 0, d.swizzles[i],
+                                   uint32_t(d.texture_dimensions[i]),
+                                   t ? uint32_t(t->format) : 0,
+                                   t ? t->layers : 0});
+        }
+        const uint64_t identity =
+            Mix(Hash(view_identity.data(),
+                     view_identity.size() * sizeof(ViewIdentity)),
+                view_identity.size());
+        if (lasts)
+          texture_base = lasting.cache.Find(identity);
+        if (texture_base == UINT32_MAX) {
+          write_views = true;
+          if (lasts && lasting.end + count + 192 <= DescriptorCount) {
+            texture_base = lasting.end;
+            lasting.end += count;
+            lasting.cache.Insert(identity, texture_base);
+          } else {
+            texture_base = view_index;
+            view_index += count;
+          }
+        }
+        texture_tables.Insert(texture_key, texture_base);
+      }
       vh.ptr += texture_base * view_step;
       auto vg = f.views->GetGPUDescriptorHandleForHeapStart();
       vg.ptr += texture_base * view_step;
-      if (previous_textures == UINT32_MAX)
+      if (write_views)
         for (size_t j = 0; j < std::max(size_t(1), d.textures.size()); ++j) {
           auto t = j < d.textures.size() ? d.textures[j] : nullptr;
           D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
@@ -6211,10 +6690,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
         bound_textures = vg.ptr;
       } else
         ++root_binding_skips;
-      if (previous_textures == UINT32_MAX) {
-        view_index += uint32_t(std::max(size_t(1), d.textures.size()));
-        texture_tables.Insert(texture_key, texture_base);
-      }
       auto sh = f.samplers->GetCPUDescriptorHandleForHeapStart();
       auto sg = f.samplers->GetGPUDescriptorHandleForHeapStart();
       const auto sampler_key = Hash(
@@ -6248,9 +6723,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
         bound_samplers = sg.ptr;
       } else
         ++root_binding_skips;
-      descriptor_record_ms += std::chrono::duration<double, std::milli>(
-                                  Clock::now() - descriptor_start)
-                                  .count();
+      if (timed)
+        descriptor_record_ms += 16 * std::chrono::duration<double, std::milli>(
+                                         Clock::now() - descriptor_start)
+                                         .count();
       const auto index_address = d.indices->gpu->GetGPUVirtualAddress() + d.indices->offset;
       if (bound_indices != index_address) {
         D3D12_INDEX_BUFFER_VIEW ib{index_address, d.index_count * 4,
@@ -6350,10 +6826,13 @@ void main(uint3 thread : SV_DispatchThreadID) {
                     std::to_string(hud03_operation->resolve_version));
           }
           InitializeColor(hud03_operation->target);
+          scaled_rects.clear();
+          for (const auto &rect : d.alias_clear_rects)
+            scaled_rects.push_back(ScaleRect(rect));
           list->ClearRenderTargetView(
               hud03_operation->target->rtv->GetCPUDescriptorHandleForHeapStart(),
-              d.alias_clear_color, UINT(d.alias_clear_rects.size()),
-              d.alias_clear_rects.data());
+              d.alias_clear_color, UINT(scaled_rects.size()),
+              scaled_rects.data());
           ++executed_alias_clears;
           if (hud03_probe) {
             g_hud03_probe_log.RecordEvent(
@@ -6378,10 +6857,13 @@ void main(uint3 thread : SV_DispatchThreadID) {
       } else if (d.alias_clear_target && !d.alias_clear_rects.empty() &&
                  !skip_reticle && !skip_range) {
         InitializeColor(d.alias_clear_target);
+        scaled_rects.clear();
+        for (const auto &rect : d.alias_clear_rects)
+          scaled_rects.push_back(ScaleRect(rect));
         list->ClearRenderTargetView(
             d.alias_clear_target->rtv->GetCPUDescriptorHandleForHeapStart(),
-            d.alias_clear_color, UINT(d.alias_clear_rects.size()),
-            d.alias_clear_rects.data());
+            d.alias_clear_color, UINT(scaled_rects.size()),
+            scaled_rects.data());
         ++executed_alias_clears;
       }
       if (ui_depth_draw)
@@ -6466,12 +6948,38 @@ void main(uint3 thread : SV_DispatchThreadID) {
       std::memcpy(f.mapped + cb, tone_settings.data(), sizeof(tone_settings));
       std::memcpy(f.mapped + cb + sizeof(tone_settings), job.gamma.data(),
                   sizeof(job.gamma));
+      const auto presented_desc = presented->GetDesc();
+      const float source_width = float(std::min<uint64_t>(
+          presented_desc.Width, uint64_t(Width) * render_scale));
+      const float source_height =
+          float(std::min(presented_desc.Height, Height * render_scale));
+      // Whole pixels, so an exact multiple stays exact.
+      uint32_t shown_width = output_width, shown_height = output_height;
+      if (video_options.keep_aspect.load(std::memory_order_relaxed)) {
+        shown_width = std::min(
+            output_width, uint32_t(std::lround(output_height * 16.0 / 9.0)));
+        shown_height = std::min(
+            output_height, uint32_t(std::lround(output_width * 9.0 / 16.0)));
+      }
+      shown_width = std::max(1u, shown_width);
+      shown_height = std::max(1u, shown_height);
+      const uint32_t shown_x = (output_width - shown_width) / 2;
+      const uint32_t shown_y = (output_height - shown_height) / 2;
+      const float brightness = std::clamp(
+          video_options.brightness.load(std::memory_order_relaxed), 0.5f, 2.0f);
+      const float output_settings[8] = {
+          float(shown_x),  float(shown_y), float(shown_width),
+          float(shown_height), source_width,   source_height,
+          1.0f / brightness,   0};
+      std::memcpy(f.mapped + cb + sizeof(tone_settings) + sizeof(job.gamma),
+                  output_settings, sizeof(output_settings));
       auto target = f.color ? rtv->GetCPUDescriptorHandleForHeapStart()
                   : D3D12_CPU_DESCRIPTOR_HANDLE{};
       target.ptr += slot * rtv_step;
       list->OMSetRenderTargets(1, &target, FALSE, nullptr);
-      D3D12_VIEWPORT vp{0, 0, 1280, 720, 0, 1};
-      D3D12_RECT rect{0, 0, 1280, 720};
+      D3D12_VIEWPORT vp{0, 0, float(output_width), float(output_height), 0, 1};
+      D3D12_RECT rect{LONG(shown_x), LONG(shown_y), LONG(shown_x + shown_width),
+                      LONG(shown_y + shown_height)};
       list->RSSetViewports(1, &vp);
       list->RSSetScissorRects(1, &rect);
       list->SetPipelineState(presentation_pipeline.Get());
@@ -6483,6 +6991,13 @@ void main(uint3 thread : SV_DispatchThreadID) {
       list->DrawInstanced(3, 1, 0, 0);
       Barrier(list.Get(), presented, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
               presented_state);
+    }
+    {
+      auto menu_target = rtv->GetCPUDescriptorHandleForHeapStart();
+      menu_target.ptr += slot * rtv_step;
+      list->OMSetRenderTargets(1, &menu_target, FALSE, nullptr);
+      overlay_renderer.Record(device.Get(), list.Get(), slot, output_width,
+                              output_height, DXGI_FORMAT_R8G8B8A8_UNORM);
     }
     if (audit_frame) {
       list->ResolveQueryData(draw_queries.Get(),
@@ -6542,8 +7057,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
              image.format != DXGI_FORMAT_R32_FLOAT))
           continue;
         ImageReadback capture;
-        capture.width = image.width;
-        capture.height = image.height;
+        capture.width = image.width * render_scale;
+        capture.height = image.height * render_scale;
         capture.format = image.format;
         capture.name = "resolve_" + std::to_string(frame) + "_" +
                        std::to_string(index) + "_" +
@@ -6597,7 +7112,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
     double submit_ms =
         std::chrono::duration<double, std::milli>(Clock::now() - start).count();
     auto present_start = Clock::now();
-    Check(swap->Present(0, 0), "Present");
+    Check(swap->Present(
+              video_options.vsync.load(std::memory_order_relaxed) ? 1 : 0, 0),
+          "Present");
     double present_ms =
         std::chrono::duration<double, std::milli>(Clock::now() - present_start)
             .count();
@@ -6706,10 +7223,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
             "Readback map");
       std::ofstream ppm(output / ("frame_" + std::to_string(frame) + ".ppm"),
                         std::ios::binary);
-      ppm << "P6\n" << Width << " " << Height << "\n255\n";
-      std::vector<uint8_t> row(Width * 3);
-      for (unsigned y = 0; y < Height; ++y) {
-        for (unsigned x = 0; x < Width; ++x)
+      const uint32_t capture_width = footprint.Footprint.Width;
+      const uint32_t capture_height = footprint.Footprint.Height;
+      ppm << "P6\n" << capture_width << " " << capture_height << "\n255\n";
+      std::vector<uint8_t> row(size_t(capture_width) * 3);
+      for (unsigned y = 0; y < capture_height; ++y) {
+        for (unsigned x = 0; x < capture_width; ++x)
           std::memcpy(row.data() + x * 3,
                       data + footprint.Offset +
                           size_t(y) * footprint.Footprint.RowPitch + x * 4,
@@ -7064,24 +7583,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
         DumpDraws(false);
       }
     }
-    for (auto &draw : job.draws) {
-      draw.pipeline.Reset();
-      draw.pending_pipeline = {};
-      draw.alias_clear_target.reset();
-      draw.vertices.reset();
-      draw.indices.reset();
-      draw.depth_target.reset();
-      draw.colors.fill({});
-      draw.textures.clear();
-      draw.swizzles.clear();
-      draw.texture_dimensions.clear();
-      draw.samplers.clear();
-      draw.vertex_offset = 0;
-      reusable_draws.push_back(std::move(draw));
-    }
     job.draws.clear();
     job.commands.clear();
     job.draws.swap(draws);
+    std::swap(job.constants, constant_store);
+    constant_store.Reset();
     job.commands.swap(commands);
     job.uniform_depth_candidates.clear();
     job.uniform_depth_candidates.swap(uniform_depth_candidates);
@@ -7096,6 +7602,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                       float(entry & 1023) / 1023.0f, 1};
     }
     job.snapshot = frame == snapshot_frame;
+    frames_ended.fetch_add(1, std::memory_order_relaxed);
     if (replay_active)
       replay_frame.store(frame, std::memory_order_relaxed);
     job.capture_bindings = CaptureWindow();
@@ -7140,6 +7647,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
 
     job.csv_prefix = prefix.str();
     job.csv_suffix = suffix.str();
+    if (geometry_waits || geometry_skips) {
+      resources << "{\"kind\":\"geometry_full\",\"frame\":" << frame
+                << ",\"waits\":" << geometry_waits
+                << ",\"skipped_draws\":" << geometry_skips << "}\n";
+      geometry_waits = geometry_skips = 0;
+    }
     job.geometry_stats = {geometry_arena.LiveBytes(), geometry_arena.Cursor(),
                           geometry_arena.AllocatedTotal(), geometry_arena.ReusedTotal(),
                           geometry_arena.RetiredTotal()};
@@ -7326,6 +7839,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     if (!initialized)
       return;
     Wait(next_fence - 1);
+    overlay_renderer.Release();
     DebugMessages();
     initialized = false;
     std::ofstream coverage(output / "primitive-coverage.json");
@@ -7398,7 +7912,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
     color_targets.clear();
     last_main_color.reset();
     draws.clear();
-    reusable_draws.clear();
     frame_textures.clear();
     pipelines.clear();
     pending_pipelines.clear();
@@ -7441,6 +7954,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
   }
 } renderer;
 extern "C" void IronManReplayArm() { replay_armed.store(true); }
+extern "C" uint64_t IronManFramesEnded() {
+  return frames_ended.load(std::memory_order_relaxed);
+}
 extern "C" uint64_t IronManReplayFrame() { return replay_frame.load(); }
 extern "C" uint64_t IronManReplayRejects() { return replay_rejects.load(); }
 extern "C" bool IronManReplayFatal() { return renderer_failed.load(); }
@@ -7460,6 +7976,52 @@ const uint32_t hooks[] = {0x822EE610, 0x82247E80, 0x8224A3E8, 0x82241E38,
 std::array<std::atomic<uint64_t>, 20> hook_counts{};
 std::mutex hook_mutex;
 } // namespace
+extern "C" void IronManSelectRenderScale(void *hwnd, uint32_t scale) {
+  if (!scale) {
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    scale = 1;
+    if (GetMonitorInfoW(MonitorFromWindow(static_cast<HWND>(hwnd),
+                                          MONITOR_DEFAULTTOPRIMARY),
+                        &info)) {
+      const double wide =
+          double(info.rcMonitor.right - info.rcMonitor.left) / Width;
+      const double tall =
+          double(info.rcMonitor.bottom - info.rcMonitor.top) / Height;
+      scale = uint32_t(std::max(1.0, std::ceil(std::min(wide, tall) - 0.01)));
+    }
+  }
+  render_scale = std::clamp(scale, 1u, 4u);
+}
+extern "C" uint32_t IronManRenderScale() { return render_scale; }
+extern "C" bool IronManSceneMeter(float mean[4]) {
+  if (!scene_meter.valid.load(std::memory_order_acquire))
+    return false;
+  for (size_t c = 0; c < 4; ++c)
+    mean[c] = scene_meter.mean[c].load(std::memory_order_relaxed);
+  return true;
+}
+extern "C" void IronManSetVideoOptions(const IronManVideoOptions *options) {
+  video_options.vsync.store(options->vsync, std::memory_order_relaxed);
+  video_options.keep_aspect.store(options->keep_aspect,
+                                  std::memory_order_relaxed);
+  video_options.anisotropy.store(std::clamp(options->anisotropy, 1u, 16u),
+                                 std::memory_order_relaxed);
+  video_options.brightness.store(options->brightness,
+                                 std::memory_order_relaxed);
+}
+extern "C" void IronManGetVideoStatus(IronManVideoStatus *status) {
+  *status = {Width * render_scale, Height * render_scale,
+          video_options.output_width.load(std::memory_order_relaxed),
+          video_options.output_height.load(std::memory_order_relaxed)};
+}
+extern "C" void IronManSubmitOverlay(const IronManOverlayFrame *frame) {
+  try {
+    overlay_renderer.Submit(frame);
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "NATIVE_OVERLAY submit: %s\n", e.what());
+  }
+}
 extern "C" bool IronManInitialize(void *hwnd) {
   try {
     renderer.Init(static_cast<HWND>(hwnd));
@@ -7520,7 +8082,12 @@ extern "C" void IronManDraw(const NativeIronManDraw *draw) {
   try {
     renderer.Add(*draw);
   } catch (const GeometryArenaExhausted &e) {
-    renderer.Fail("draw", e.what(), renderer.frame, renderer.guest_draws);
+    // One object missing for a frame, not the end of the game.
+    if (renderer.geometry_test)
+      renderer.Fail("draw", e.what(), renderer.frame, renderer.guest_draws);
+    else if (++renderer.skipped[1]; !renderer.geometry_skips++)
+      std::fprintf(stderr, "NATIVE_GEOMETRY_FULL frame=%llu: %s\n",
+                   static_cast<unsigned long long>(renderer.frame), e.what());
   } catch (const std::exception &e) {
     std::fprintf(stderr, "NATIVE_FATAL draw: %s\n", e.what());
     ++renderer.skipped[1];

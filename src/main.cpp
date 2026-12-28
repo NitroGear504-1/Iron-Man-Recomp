@@ -26,6 +26,11 @@
 #include "native_camera_probe.h"
 #include "native_camera_control.h"
 #include "native_mouse_camera.h"
+#include "added_files.h"
+#include "graphics_menu.h"
+#include "portable.h"
+#include "slow_frames.h"
+#include "video_settings.h"
 #include "runtime/gameplay_replay.h"
 #include "runtime/flight_steering.h"
 
@@ -37,14 +42,6 @@ bool EnvironmentFlag(const char* name) {
   return rex::platform::GetEnvironmentValue(name).value_or("0") == "1";
 }
 
-class FlightSettings final : public rex::SettingOwner {
- public:
-  FlightSettings() : SettingOwner("ironman") {}
-  REX_SETTING(bool, flight_down_ascends, false,
-              "Opt into down-to-ascend forward-flight steering without changing guest saves",
-              rex::kRequiresRestart);
-};
-
 }
 
 class IronmanApp : public rex::app::TitleApp {
@@ -55,7 +52,14 @@ class IronmanApp : public rex::app::TitleApp {
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {
     if (auto configured = TitleApp::OnConfigure(settings); !configured)
       return configured;
-    return settings.Register(flight_settings_);
+    return settings.Register(game_settings_);
+  }
+
+  rex::Result<void> OnInit() override {
+    if (auto ready = TitleApp::OnInit(); !ready)
+      return ready;
+    ironman::AddVideoMenu(game_settings_);
+    return rex::Ok();
   }
 
   void OnRun() override {
@@ -69,6 +73,7 @@ class IronmanApp : public rex::app::TitleApp {
       seconds = 0;
     std::jthread shutdown_timer;
     std::jthread frame_monitor;
+    std::jthread slow_frames([](std::stop_token stop) { ironman::WatchSlowFrames(stop); });
     std::jthread keyboard_mouse;
     std::jthread mouse_probe;
     std::jthread mouse_inject;
@@ -123,8 +128,13 @@ class IronmanApp : public rex::app::TitleApp {
           g_input->SetPointerMode(rex::PointerMode::kLocked);
         }
         while (!stop.stop_requested()) {
+          const bool menu_open = GetUI().IsExclusiveInputActive();
+          if (ironman::replay::menu_owns_pointer.exchange(menu_open) != menu_open) {
+            ironman::native_mouse::Reset();
+            ironman::camera_control::Reset(menu_open ? "menu_opened" : "menu_closed");
+          }
           const bool down = g_input->IsKeyDown(rex::VirtualKey::kF2);
-          if (down && !held) {
+          if (down && !held && !menu_open) {
             captured = !captured;
             (void)g_input->GetSettings().mnk_mouse.Set(captured);
             if (!captured) {
@@ -563,9 +573,10 @@ class IronmanApp : public rex::app::TitleApp {
   }
 
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    ironman::AddFiles(title.GetFileSystem());
     const auto pitch = ironman::ResolveFlightPitch(
         rex::platform::GetEnvironmentValue("IRONMAN_PC_FLIGHT_PITCH").value_or(""),
-        flight_settings_.flight_down_ascends.Get());
+        game_settings_.flight_down_ascends.Get());
     ironman::host_flight_pitch.store(pitch, std::memory_order_relaxed);
     REXLOG_INFO("IronMan: host flight pitch {}", pitch == ironman::FlightPitch::DownAscends
                     ? "DownAscends" : "Guest");
@@ -580,7 +591,7 @@ class IronmanApp : public rex::app::TitleApp {
     return TitleApp::OnTitleLaunch(title);
   }
 
-  FlightSettings flight_settings_;
+  ironman::GameSettings game_settings_;
 
   // This diagnostic host reports failures to the captured log rather than a
   // modal dialog that would block the controlled first-boot timeout.
@@ -600,4 +611,15 @@ class IronmanApp : public rex::app::TitleApp {
   }
 };
 
-REX_TITLE_APP(IronmanApp)
+static int IronmanEntry(const rex::CLIArgList& args) {
+  // First, because the libraries read their settings as they start.
+  const auto prepared = ironman::PreparePortable(args);
+  if (!prepared)
+    return 1;
+  IronmanApp app;
+  if (app.Init(*prepared) && app.LaunchTitle())
+    app.Run();
+  return app.Shutdown();
+}
+
+REX_DETAIL_ENTRY_POINTS(IronmanEntry)

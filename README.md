@@ -1,3 +1,4 @@
+>
 <div align="center">
 
 <img src="docs/assets/iron-man-recomp-banner.svg" alt="Iron Man Recomp — unofficial work in progress, Windows x64, no game files or binaries; abstract project banner" width="100%">
@@ -87,6 +88,50 @@ Development continues with a focus on rendering accuracy, gameplay compatibility
 Use the [Windows x64 setup guide](docs/BUILD.md) to validate your own extracted game, build from the pinned SDK and launch with the PC controls. No binaries or game files are provided. Preparation requires the exact SDK revision, not the latest SDK release.
 
 Extract the ISO to a local folder first and select that folder in Set Up. The folder must contain `Default.xex` at its top level together with the original packages, movies and audio; the ISO itself or a bare `Default.xex` is not accepted. The first-time Set Up needs the [documented prerequisites](docs/BUILD.md#prerequisites), including the LunarG Vulkan SDK with `glslc` and the `com.lunarg.vulkan.vma` component. If you install or change Vulkan SDK components, completely close and reopen RecompLauncher before retrying. After a successful Set Up, Play does not repeat the toolchain preparation.
+
+### How to build
+
+You need Windows x64, about 24 GB of free space, an internet connection and these free tools:
+
+- [PowerShell 7.4 or newer](https://aka.ms/powershell), [Git](https://git-scm.com) and [Python 3](https://www.python.org)
+- [Visual Studio C++ Build Tools](https://visualstudio.microsoft.com/downloads/) with the "Desktop development with C++" workload, which includes the Windows SDK, CMake and Ninja
+- [LLVM/Clang 20 or newer](https://github.com/llvm/llvm-project/releases), x64
+
+`Build.bat` does not need the Vulkan SDK.
+
+1. Get the source: `git clone --recursive` this repository, or download the ZIP and extract it to a short path.
+2. Put your own complete extracted Xbox 360 game in a folder named `extracted_game` inside the project, so that `extracted_game\Default.xex` exists. Only the [supported version](docs/BUILD.md) works.
+3. Run `Build.bat`. The first build downloads and builds the SDK and takes a long time. Later builds are much faster.
+4. Run `Play.bat`.
+
+If your game is in another folder, create the file `.local\development.psd1` with this content instead of step 2:
+
+```powershell
+@{ GameRoot = 'D:\Path\To\Iron Man' }
+```
+
+If a build fails, the full log is in `.local\logs`.
+
+### Optional: portable folder
+
+After a build, `out\native-release\runtime` runs on its own, without this project and from any place you move it to:
+
+```
+runtime\
+  IronMan.exe and its .dll files
+  disc_path.txt  the folder with the game, normally just: game
+  game\          your extracted game, with game\Default.xex
+  user\          saves and settings
+  ps3-files\     optional, for the Ultimate suit
+```
+
+Put your game into `game` and start `IronMan.exe`. A path in `disc_path.txt` without a drive starts at the folder of `IronMan.exe`, so it stays right when the folder moves. A full path works too. To keep the saves you made with `Play.bat`, copy the contents of `runtime\user` in the project into this `user` folder.
+
+`Make-Portable.bat` makes the same folder without the debug files in `dist\IronMan-Portable`. Run it again after a new build: it replaces only the program files. The folder is meant for your own use, because `IronMan.exe` contains code translated from the game.
+
+### Optional: Ultimate suit
+
+The Ultimate suit is only on the PlayStation 3 version. If you own that version, copy `IronMan_Ultimate.pkg` from `PS3_GAME/USRDIR` of your own disc into the [`ps3-files`](ps3-files/README.txt) folder. The game converts it at the next start and adds the suit to the suit selection menu. Without the file the suit is not listed. This project does not include any part of it.
 
 ## Known limitations
 

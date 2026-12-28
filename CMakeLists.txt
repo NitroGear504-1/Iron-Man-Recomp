@@ -42,7 +42,7 @@ target_link_options(ironman_native_backend PRIVATE -Wl,/DEBUG)
 target_compile_definitions(ironman_native_backend PRIVATE REX_GPU_XENOS_STATIC)
 target_include_directories(ironman_native_backend PRIVATE "${SDK}/src" "${SDK}/out/build/win-amd64/include" "${SDK}/thirdparty/renderdoc" "${SDK}")
 target_link_libraries(ironman_native_backend PRIVATE d3d12 dxgi dxguid d3dcompiler rex::base rex::xenos "${SDK}/out/win-amd64/Release/xxhash.lib")
-add_library(ironman_xenos_bridge SHARED renderer/d3d12/guest_driver.cpp "${SDK}/src/gpu/xenos/null/null_xenos_provider.cpp")
+add_library(ironman_xenos_bridge SHARED renderer/d3d12/guest_driver.cpp renderer/d3d12/ironman_provider.cpp)
 target_sources(ironman_xenos_bridge PRIVATE
  "${CMAKE_BINARY_DIR}/pm4_command_processor.cpp"
  "${SDK}/src/gpu/xenos/pipeline/shader/dxbc.cpp"
@@ -71,7 +71,7 @@ rexglue_recomp_options(REXGLUE_RECOMP_OPTIONS REXGLUE_RECOMP_OPTIMIZED)
 target_compile_options(ironman_guest_objects PRIVATE ${REXGLUE_RECOMP_OPTIONS})
 target_precompile_headers(ironman_guest_objects PRIVATE "${GUEST_DIR}/${GENERATED_PREFIX}_pch.h")
 set(GUEST_OBJECTS $<TARGET_OBJECTS:ironman_guest_objects>)
-add_executable(IronMan "${WORKSPACE}/src/main.cpp" "${WORKSPACE}/src/native_mouse_camera.cpp" "${WORKSPACE}/src/native_camera_probe.cpp" "${WORKSPACE}/src/native_camera_control.cpp" "${WORKSPACE}/src/mouse_input_probe.cpp" "${CMAKE_BINARY_DIR}/playable_hooks.cpp" "${CMAKE_BINARY_DIR}/guest_hooks.cpp" "${CMAKE_BINARY_DIR}/profiled_update.cpp" "${CMAKE_BINARY_DIR}/profiled_scene_update.cpp" src/runtime/validation_input.cpp ${GUEST_OBJECTS})
+add_executable(IronMan "${WORKSPACE}/src/main.cpp" "${WORKSPACE}/src/graphics_menu.cpp" "${WORKSPACE}/src/button_icons.cpp" "${WORKSPACE}/src/auto_exposure.cpp" "${WORKSPACE}/src/shadow_maps.cpp" "${WORKSPACE}/src/draw_distance.cpp" "${WORKSPACE}/src/added_files.cpp" "${WORKSPACE}/src/suit_converter.cpp" "${WORKSPACE}/src/portable.cpp" "${WORKSPACE}/src/slow_frames.cpp" "${WORKSPACE}/src/native_mouse_camera.cpp" "${WORKSPACE}/src/native_camera_probe.cpp" "${WORKSPACE}/src/native_camera_control.cpp" "${WORKSPACE}/src/mouse_input_probe.cpp" "${CMAKE_BINARY_DIR}/playable_hooks.cpp" "${CMAKE_BINARY_DIR}/guest_hooks.cpp" "${CMAKE_BINARY_DIR}/profiled_update.cpp" "${CMAKE_BINARY_DIR}/profiled_scene_update.cpp" src/runtime/validation_input.cpp ${GUEST_OBJECTS})
 target_include_directories(IronMan PRIVATE "${GUEST_INCLUDE_ROOT}" "${GUEST_DIR}" "${WORKSPACE}" "${CMAKE_CURRENT_SOURCE_DIR}" "${SDK}/src")
 target_link_libraries(IronMan PRIVATE rex::sdk ironman_native_backend
  "${SDK}/out/win-amd64/Release/rexhid.lib")

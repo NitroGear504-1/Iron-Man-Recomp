@@ -1,0 +1,422 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Changes the title's scripts while its packages load, and is the host side of
+// the Resolution, Draw Distance, Anisotropic Filtering and Shadow Resolution rows in
+// Settings > Video.
+// video_menu_script.h and suit_script.h have the script side.
+#include "graphics_menu.h"
+
+#include "generated/default/IronMan_funcs.h"
+#include <rex/ppc/hook.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <charconv>
+#include <cstring>
+#include <filesystem>
+#include <mutex>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+
+#include <rex/kernel/heap.h>
+#include <rex/kernel/thread_state.h>
+#include <rex/logging/log_category.h>
+#include <rex/path_settings.h>
+#include <rex/settings_registry.h>
+
+#include "added_files.h"
+#include "button_icons.h"
+#include "cheat_script.h"
+#include "long_beach_script.h"
+#include "popup_script.h"
+#include "suit_script.h"
+#include "video_menu_script.h"
+
+namespace ironman {
+namespace {
+
+constexpr auto kLabels =
+    Join(Join(Join(video_menu::kLabels, suits::kLabels), long_beach::kLabels),
+         cheats::kLabels);
+constexpr auto kScripts =
+    Join(Join(Join(video_menu::kScripts, suits::kScripts), long_beach::kScripts),
+         Join(popup::kScripts, video_menu::kControllerScripts));
+
+struct Choice {
+  std::string_view value;  // As in IronMan.toml.
+  std::string_view label;
+};
+
+constexpr std::array kResolutions = {
+    Choice{"720p", "1280 X 720"},  Choice{"1440p", "2560 X 1440"},
+    Choice{"2160p", "3840 X 2160"}, Choice{"2880p", "5120 X 2880"},
+    Choice{"auto", "MATCH DISPLAY"},
+};
+constexpr std::array kAnisotropy = {
+    Choice{"1", "OFF"}, Choice{"2", "2X"}, Choice{"4", "4X"}, Choice{"8", "8X"},
+    Choice{"16", "16X"},
+};
+
+// Shadow Resolution and Draw Distance.
+constexpr std::array kDetail = {
+    Choice{"standard", "STANDARD"}, Choice{"high", "HIGH"}, Choice{"ultra", "ULTRA"},
+};
+
+constexpr std::array kIconSets = {Choice{"xbox", "XBOX"}, Choice{"playstation", "PLAYSTATION"}};
+
+constexpr std::array kSwitch = {Choice{"false", "OFF"}, Choice{"true", "ON"}};
+
+std::atomic<GameSettings*> game_settings{nullptr};
+std::atomic<bool> restart_notice{false};
+std::atomic<int> draw_distance{-1};  // Read for every object, so it is kept here.
+
+// The macros add the offset that physical addresses have on the host.
+uint32_t Load(uint8_t* base, uint32_t address) { return REX_LOAD_U32(address); }
+void Store(uint8_t* base, uint32_t address, uint32_t value) { REX_STORE_U32(address, value); }
+char* Host(uint8_t* base, uint32_t address) {
+  return reinterpret_cast<char*>(REX_RAW_ADDR(address));
+}
+
+// Guest memory for the life of the title. Zero when there is none.
+uint32_t Allocate(uint32_t size) {
+  auto* thread = rex::kernel::ThreadState::Get();
+  if (!thread || !thread->GetAddressSpace()) return 0;
+  return thread->GetAddressSpace()->SystemHeapAlloc(size);
+}
+
+// ---- Settings ---------------------------------------------------------------
+
+void Save() {
+  const std::filesystem::path file = REX_PATHS().config_file.Get();
+  std::error_code ignored;
+  std::filesystem::create_directories(file.parent_path(), ignored);
+  if (auto saved = rex::GetSettingsRegistry().Save(file); !saved)
+    REXLOG_WARN("IronMan: video settings not saved, {}", saved.error().message);
+}
+
+int IndexOf(std::span<const Choice> choices, std::string_view value) {
+  int best = 0;
+  for (size_t i = 0; i < choices.size(); ++i)
+    if (choices[i].value == value) return int(i);
+  // The file accepts every anisotropy from 1 to 16. Show the step below it.
+  int number = 0;
+  std::from_chars(value.data(), value.data() + value.size(), number);
+  for (size_t i = 0; i < choices.size(); ++i) {
+    int step = 0;
+    std::from_chars(choices[i].value.data(), choices[i].value.data() + choices[i].value.size(),
+                    step);
+    if (step && step <= number) best = int(i);
+  }
+  return best;
+}
+
+std::string_view NextWord(std::string_view& text) {
+  const size_t end = text.find(' ');
+  const std::string_view word = text.substr(0, end);
+  text = end == text.npos ? std::string_view{} : text.substr(end + 1);
+  return word;
+}
+
+// The suit of the level that was loaded last, which can differ from the setting:
+// some levels bring their own.
+std::atomic<bool> titanium_worn{false};
+
+// The two bosses as suits: "suit get", "suit set <name>|none", "suit has <name>"
+// and "suit unlock <name>", which answers 1 when it was locked until now.
+// "suit worn <name>|none" tells what the level is loaded with, "suit worn" asks.
+std::string AnswerSuit(GameSettings& settings, std::string_view request) {
+  const std::string_view verb = NextWord(request), name = NextWord(request);
+  const auto made = [](std::string_view suit) {
+    return suit == "mongersuit" ? HasBossSuit(0) : suit == "titaniumsuit" && HasBossSuit(1);
+  };
+  if (verb == "get") {
+    const std::string suit(settings.suit.Get());
+    return made(suit) ? suit : "none";
+  }
+  if (verb == "worn") {
+    if (name.empty()) return titanium_worn ? "titaniumsuit" : "none";
+    titanium_worn = name == "titaniumsuit";
+    return "1";
+  }
+  if (verb == "set") {
+    if (settings.suit.Get() == name) return "1";
+    if (!settings.suit.Set(rex::SettingLayer::kRuntime, std::string(name))) return "0";
+    Save();
+    return "1";
+  }
+  if (name != "mongersuit" && name != "titaniumsuit") return "0";
+  auto& unlocked =
+      name == "mongersuit" ? settings.unlocked_mongersuit : settings.unlocked_titaniumsuit;
+  if (verb == "has") return made(name) && unlocked.Get() ? "1" : "0";
+  if (verb != "unlock" || unlocked.Get()) return "0";
+  if (!unlocked.Set(rex::SettingLayer::kRuntime, true)) return "0";
+  Save();
+  REXLOG_INFO("IronMan: {} unlocked", name);
+  return made(name) ? "1" : "0";
+}
+
+// Answers "get|default|count <row>", "label|set|preview <row> <index>",
+// "cheat Health|Energy|Reload", "notice", "ultimate", "ultimatefilm" and "suit ...". "note <text>" writes to the log.
+std::string Answer(std::string_view request) {
+  GameSettings* settings = game_settings.load(std::memory_order_acquire);
+  const std::string_view verb = NextWord(request);
+  if (verb == "notice") return restart_notice.exchange(false) ? "1" : "0";
+  if (verb == "note") {
+    REXLOG_INFO("IronMan: {}", request);
+    return "1";
+  }
+  if (verb == "ultimate") return HasUltimateSuit() ? "1" : "0";
+  if (verb == "ultimatefilm") return HasUltimateFilm() ? "1" : "0";
+  if (verb == "suit") return settings ? AnswerSuit(*settings, request) : "none";
+  const std::string_view row = NextWord(request);
+  const bool resolution = row == "Resolution", shadows = row == "Shadows",
+             distance = row == "Distance", health = row == "Health", energy = row == "Energy",
+             reload = row == "Reload", icons = row == "Icons";
+  if (verb == "cheat") {
+    const bool on = settings && ((health && settings->cheat_health.Get()) ||
+                                 (energy && settings->cheat_energy.Get()) ||
+                                 (reload && settings->cheat_reload.Get()));
+    return on ? "1" : "0";
+  }
+  const bool at_start = resolution || shadows;
+  if (!settings || (!at_start && !distance && !health && !energy && !reload && !icons &&
+                    row != "Anisotropy"))
+    return "0";
+  const std::span<const Choice> choices = resolution ? std::span<const Choice>(kResolutions)
+                                          : shadows || distance
+                                              ? std::span<const Choice>(kDetail)
+                                          : health || energy || reload
+                                              ? std::span<const Choice>(kSwitch)
+                                          : icons ? std::span<const Choice>(kIconSets)
+                                              : std::span<const Choice>(kAnisotropy);
+  rex::SettingBase& setting =
+      resolution ? static_cast<rex::SettingBase&>(settings->video_resolution)
+      : shadows  ? static_cast<rex::SettingBase&>(settings->video_shadows)
+      : distance ? static_cast<rex::SettingBase&>(settings->video_draw_distance)
+      : health   ? static_cast<rex::SettingBase&>(settings->cheat_health)
+      : energy   ? static_cast<rex::SettingBase&>(settings->cheat_energy)
+      : reload   ? static_cast<rex::SettingBase&>(settings->cheat_reload)
+      : icons    ? static_cast<rex::SettingBase&>(settings->button_icons)
+                 : static_cast<rex::SettingBase&>(settings->video_anisotropy);
+  if (verb == "count") return std::to_string(choices.size());
+  if (verb == "get") return std::to_string(IndexOf(choices, setting.GetText()));
+  if (verb == "default") return std::to_string(IndexOf(choices, setting.GetDefaultText()));
+
+  int index = -1;
+  const std::string_view number = NextWord(request);
+  std::from_chars(number.data(), number.data() + number.size(), index);
+  if (index < 0 || index >= int(choices.size())) return "";
+  const Choice& choice = choices[size_t(index)];
+  if (verb == "label") return std::string(choice.label);
+
+  // Filtering and distance change at once, so the player sees them while choosing. The
+  // render targets are made at the start, so the resolutions wait for the set.
+  if (verb == "set" || (verb == "preview" && !at_start)) {
+    if (index != IndexOf(choices, setting.GetText())) {
+      const std::string text(choice.value);
+      const auto stored =
+          resolution ? settings->video_resolution.Set(rex::SettingLayer::kRuntime, text)
+          : shadows  ? settings->video_shadows.Set(rex::SettingLayer::kRuntime, text)
+          : distance ? settings->video_draw_distance.Set(rex::SettingLayer::kRuntime, text)
+          : health   ? settings->cheat_health.Set(rex::SettingLayer::kRuntime, index == 1)
+          : energy   ? settings->cheat_energy.Set(rex::SettingLayer::kRuntime, index == 1)
+          : reload   ? settings->cheat_reload.Set(rex::SettingLayer::kRuntime, index == 1)
+          : icons    ? settings->button_icons.Set(rex::SettingLayer::kRuntime, text)
+                     : settings->video_anisotropy.Set(rex::SettingLayer::kRuntime,
+                                                      rex::i32(std::stoi(text)));
+      if (!stored) {
+        REXLOG_WARN("IronMan: {} not changed, {}", row, stored.error().message);
+        return "0";
+      }
+      if (distance) draw_distance = index;
+      if (icons) ShowPlayStationIcons(index == 1);
+      // Either row can ask for the notice, so one must not cancel the other.
+      if (at_start && setting.IsRestartPending()) restart_notice = true;
+    }
+    if (verb == "set") {
+      REXLOG_INFO("IronMan: settings menu set {} to {}", row, choice.value);
+      Save();
+    }
+  }
+  return "1";
+}
+
+// ---- Guest strings ----------------------------------------------------------
+
+// One string table entry for each label, in the form the title's table holds:
+// two header words, the distance to the text, the id hash, the length, the text.
+uint32_t LabelEntry(uint8_t* base, size_t index) {
+  static std::mutex mutex;
+  static std::array<uint32_t, kLabels.size()> entries{};
+  std::lock_guard lock(mutex);
+  if (!entries[index]) {
+    const Label& label = kLabels[index];
+    const uint32_t entry = Allocate(uint32_t(label.text.size()) + 32);
+    if (!entry) return 0;
+    Store(base, entry, 0);
+    Store(base, entry + 4, 4);
+    Store(base, entry + 8, 8);
+    Store(base, entry + 12, HashStringId(label.id));
+    Store(base, entry + 16, uint32_t(label.text.size()));
+    std::memcpy(Host(base, entry + 20), label.text.data(), label.text.size());
+    std::memset(Host(base, entry + 20) + label.text.size(), 0, 4);
+    entries[index] = entry;
+  }
+  return entries[index];
+}
+
+// ---- Scripts ----------------------------------------------------------------
+
+struct GuestText {
+  uint32_t address = 0, size = 0;
+};
+
+// Returns the edited script in guest memory, or nothing to compile the
+// original. A package loads again with every level, so the copy is kept.
+GuestText EditedScript(uint8_t* base, std::string_view source) {
+  size_t index = 0;
+  while (index < kScripts.size() && !source.starts_with(kScripts[index].start)) ++index;
+  if (index == kScripts.size()) return {};
+  static std::mutex mutex;
+  static std::array<GuestText, kScripts.size()> copies{};
+  static std::array<bool, kScripts.size()> tried{};
+  std::lock_guard lock(mutex);
+  if (tried[index]) return copies[index];
+  tried[index] = true;
+  const Script& script = kScripts[index];
+  const auto text = EditScript(script, source);
+  const uint32_t address = text ? Allocate(uint32_t(text->size()) + 1) : 0;
+  if (!address) {
+    REXLOG_WARN("IronMan: script '{}' {}", script.start,
+                text ? "has no memory" : "is not the expected one, left as it is");
+    return {};
+  }
+  std::memcpy(Host(base, address), text->c_str(), text->size() + 1);
+  copies[index] = {address, uint32_t(text->size())};
+  REXLOG_INFO("IronMan: script '{}' changed", script.start);
+  return copies[index];
+}
+
+}  // namespace
+
+void AddVideoMenu(GameSettings& settings) {
+  ShowPlayStationIcons(settings.button_icons.Get() == "playstation");
+  game_settings.store(&settings, std::memory_order_release);
+}
+
+int ShadowMapScale() {
+  const GameSettings* settings = game_settings.load(std::memory_order_acquire);
+  if (!settings) return 1;
+  const std::string value(settings->video_shadows.Get());
+  return value == "ultra" ? 4 : value == "high" ? 2 : 1;
+}
+
+int DrawDistance() {
+  int value = draw_distance.load(std::memory_order_relaxed);
+  if (value < 0) {
+    const GameSettings* settings = game_settings.load(std::memory_order_acquire);
+    if (!settings) return 0;
+    value = IndexOf(kDetail, settings->video_draw_distance.Get());
+    draw_distance = value;
+  }
+  return value;
+}
+
+}  // namespace ironman
+
+// lua_load(L, reader, data, name). Every script in a package comes through one
+// of the title's two string readers, whose data is {text, size}.
+extern "C" REX_FUNC(__imp__sub_82114660);
+REX_HOOK_RAW(sub_82114660) {
+  const uint32_t reader = ctx.r4.u32, data = ctx.r5.u32;
+  if ((reader == 0x821122C8 || reader == 0x82115ED0) && data) {
+    const uint32_t text = ironman::Load(base, data), size = ironman::Load(base, data + 4);
+    if (text && size) {
+      const auto edited = ironman::EditedScript(
+          base, std::string_view(ironman::Host(base, text), size));
+      if (edited.address) {
+        ironman::Store(base, data, edited.address);
+        ironman::Store(base, data + 4, edited.size);
+      }
+    }
+  }
+  __imp__sub_82114660(ctx, base);
+}
+
+// Finds an entry by id hash. The title asks its string tables last, so an id it
+// does not have ends here with no result.
+extern "C" REX_FUNC(__imp__sub_822715C8);
+REX_HOOK_RAW(sub_822715C8) {
+  const uint32_t id = ctx.r4.u32;
+  __imp__sub_822715C8(ctx, base);
+  if (ctx.r3.u32) return;
+  static const auto hashes = [] {
+    std::array<uint32_t, ironman::kLabels.size()> out{};
+    for (size_t i = 0; i < out.size(); ++i)
+      out[i] = ironman::HashStringId(ironman::kLabels[i].id);
+    return out;
+  }();
+  for (size_t i = 0; i < hashes.size(); ++i) {
+    if (hashes[i] == id) {
+      ctx.r3.u64 = ironman::LabelEntry(base, i);
+      return;
+    }
+  }
+}
+
+// snprintf(text, size, format, ...). The player's thrusters are effects with
+// names made from the suit's thruster type, and the call is the one that makes
+// them. Titanium Man gets the ones that he has as a boss, which the title puts on
+// the same four points.
+extern "C" REX_FUNC(__imp__sub_8210F9C8);
+REX_HOOK_RAW(sub_8210F9C8) {
+  const bool thruster = uint32_t(ctx.lr) == 0x822BAE74 && ironman::titanium_worn;
+  const uint32_t text = ctx.r3.u32, size = ctx.r4.u32, part = ctx.r7.u32, level = ctx.r8.u32;
+  __imp__sub_8210F9C8(ctx, base);
+  if (!thruster || !text || !part) return;
+  const bool hand = *ironman::Host(base, part) == 'H';
+  const std::string name = std::string("TitaniumMan_Thruster_Default_") +
+                           (hand ? "Hand" : "Foot") + "_Level" + std::to_string(level) + "_VFX";
+  if (level < 1 || level > 5 || name.size() >= size) return;
+  std::memcpy(ironman::Host(base, text), name.c_str(), name.size() + 1);
+  ctx.r3.u64 = name.size();
+}
+
+// lua_pushstring(L, text).
+extern "C" REX_FUNC(sub_82113E40);
+
+// stringTable.lookup(id), a Lua C function. It is also the way the edited
+// scripts reach the host. No id of the title starts with "pcvideo:".
+extern "C" REX_FUNC(__imp__sub_821FA298);
+REX_HOOK_RAW(sub_821FA298) {
+  constexpr std::string_view kRequest = ironman::video_menu::kRequest;
+  const uint32_t lua = ctx.r3.u32;
+  const uint32_t top = ironman::Load(base, lua + 8), arguments = ironman::Load(base, lua + 12);
+  // A value is {payload, type}. Type 4 is a string: a 16-byte header with the
+  // length at +12, then the text.
+  if (top == arguments + 8 && ironman::Load(base, arguments + 4) == 4) {
+    const uint32_t string = ironman::Load(base, arguments);
+    const std::string_view text(ironman::Host(base, string + 16),
+                                ironman::Load(base, string + 12));
+    if (text.starts_with(kRequest)) {
+      const std::string answer = ironman::Answer(text.substr(kRequest.size()));
+      // Lua copies the text at once, so one buffer for each thread is enough.
+      static thread_local uint32_t buffer = 0;
+      if (!buffer) buffer = ironman::Allocate(64);
+      const size_t size = buffer ? std::min<size_t>(answer.size(), 63) : 0;
+      if (buffer) {
+        char* out = ironman::Host(base, buffer);
+        std::memcpy(out, answer.data(), size);
+        out[size] = 0;
+      }
+      ctx.r3.u64 = lua;
+      ctx.r4.u64 = buffer;
+      sub_82113E40(ctx, base);
+      ctx.r3.s64 = 1;
+      return;
+    }
+  }
+  __imp__sub_821FA298(ctx, base);
+}

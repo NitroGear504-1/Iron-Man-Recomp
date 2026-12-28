@@ -470,8 +470,10 @@ uint32_t Poll(uint32_t user, uint32_t result, rex::xam::X_INPUT_STATE* state) {
 }
 
 rex::PointerDelta Motion(rex::hid::IInputSystem* input, uint32_t site) {
-  if (CurrentMode() == Mode::Off)
-    return input->TakeMotion();
+  if (CurrentMode() == Mode::Off) {
+    const auto motion = input->TakeMotion();
+    return menu_owns_pointer.load(std::memory_order_relaxed) ? rex::PointerDelta{} : motion;
+  }
   if (CurrentMode() == Mode::Guest)
     return {};
   auto& session = State();
