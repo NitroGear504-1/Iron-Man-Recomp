@@ -1,39 +1,3 @@
-This is a fork of NitroGear504-1's original recomp project, with several enhancements.
-
-[Cut content restored]
->
-- The Iron Man Mark I suit is now playable in other missions, with flight and repulsors. The game's data suggests this was always planned, but removed. Uses Tin Can Armor icons as placeholders.
-- One Man Army vs. Home Defense, a mission over Long Beach left unfinished on the disc, unlocks after the last story mission. It uses the objectives of the Maggia mission, and replaces four enemy types that have no model in that level. Completing it is not recorded in the save.
-- Iron Monger and Titanium Man as suits, made from the boss models on your own disc at the first start. Titanium Man unlocks with "On Defense", Iron Monger with One Man Army vs. Home Defense. The animations are fitted to their proportions. Iron Monger handles like the Hulkbuster, Titanium Man like the Ultimate suit.
-- The developers' Debug Archive: press X in the main menu to switch "Mission Archive" to it.
-
-[Enhancements]
->
-- You can now use other suits without finishing the mission first.
-- Settings > Controls has Button Icons, to show Xbox or PlayStation buttons in menus, hints and the HUD. The Xbox 360 disc has both.
-- Settings > Cheats, in the main menu and the pause menu, has Unlimited Health, Unlimited Energy and No Missile Reload.
-- Hulkbuster armor unlocked by default.
-- If you have the PS3 version of the game, the Ultimate Iron Man Armor can be converted and added to the suits list. Details in ps3-files\README.txt. No game files are provided. You must provide your own.
->
-[InGame Graphics Menu]
->
-- Resolution options
-- Aniso Filtering up to 16x
-- Draw Distance
-- Shadow Resolution
-
-[Bug fixes]
->
-- Fixed draw distance
-- Fixed several performance issues (issues are being fixed per level, could take some time)
-- Fixed overexposure
-- Fixed low res blocks when using high resolutions
-
-<img width="3840" height="2160" alt="image" src="https://github.com/user-attachments/assets/9b8e636c-3922-4037-b38b-cfd47127f037" />
-
-
-=================================ORIGINAL README.md=================================
-
 >
 <div align="center">
 
