@@ -16,11 +16,12 @@ inline constexpr std::string_view kRequest = "pcvideo:";
 
 // Display strings the title does not have. The scripts name them by id, like
 // every other string of the title.
-inline constexpr std::array<Label, 5> kLabels = {{
+inline constexpr std::array<Label, 6> kLabels = {{
     {"sPC_VIDEO_RESOLUTION", "RESOLUTION"},
     {"sPC_VIDEO_DISTANCE", "DRAW DISTANCE"},
     {"sPC_VIDEO_ANISOTROPY", "ANISOTROPIC FILTERING"},
     {"sPC_VIDEO_SHADOWS", "SHADOW RESOLUTION"},
+    {"sPC_CONTROLS_ICONS", "BUTTON ICONS"},
     {"sPC_VIDEO_RESTART", "The new settings will be used the next time you start the game."},
 }};
 
@@ -112,6 +113,80 @@ inline constexpr std::array kFrontEndVideo = {
          "				brightnessChild.properties.Scale = vector2.new(0.42,0.42)\n"},
 };
 
+// Button Icons, in Settings > Controls.
+inline constexpr std::array kFrontEndControls = {
+    Edit{R"lua(				for i = 1, 4 do
+					self.settingsCalloutChild.properties["ButtonName" .. i] = "sUI_SETTINGS_ControlsMenu_ButtonName" .. i
+				end
+
+				self.settingsCalloutChild.self.menuItem1Child:SetSettingsWidget("Controls/LookControls")
+				self.settingsCalloutChild.self.menuItem2Child:SetSettingsWidget("Controls/LookSensitivity")
+				self.settingsCalloutChild.self.menuItem3Child:SetSettingsWidget("Controls/FlightControls")
+				self.settingsCalloutChild.self.menuItem4Child:SetSettingsWidget("Controls/Rumble")
+)lua",
+         R"lua(				self.settingsCalloutChild.self:SetPCList({
+					{"sUI_SETTINGS_ControlsMenu_ButtonName1", "Controls/LookControls"},
+					{"sUI_SETTINGS_ControlsMenu_ButtonName2", "Controls/LookSensitivity"},
+					{"sUI_SETTINGS_ControlsMenu_ButtonName3", "Controls/FlightControls"},
+					{"sUI_SETTINGS_ControlsMenu_ButtonName4", "Controls/Rumble"},
+					{"sPC_CONTROLS_ICONS", "PC/Icons"},
+				})
+)lua"},
+};
+
+inline constexpr std::array kPauseControls = {
+    Edit{R"lua(		self.settingsMenu:findChild("menuItem5").self.active = false
+
+		self.settingsMenu:findChild("menuItem1"):SetSettingsWidget("Controls/LookControls")
+)lua",
+         R"lua(		self.settingsMenu.properties.ButtonName5 = "sPC_CONTROLS_ICONS"
+		self.settingsMenu:findChild("menuItem5").self:EnableMenuItem()
+
+		self.settingsMenu:findChild("menuItem5"):SetSettingsWidget("PC/Icons")
+		self.settingsMenu:findChild("menuItem1"):SetSettingsWidget("Controls/LookControls")
+)lua"},
+};
+
+// The page with the picture of the controller. The disc has one for the PlayStation
+// 3 too, seen from behind, with R1 and R2 on the left. Its four labels there are on
+// the wrong side for L1 as fly, L2 as hover, R1 as unibeam and R2 as main weapon.
+#define IRONMAN_CONTROLLER_EDITS(NAME)                                                           \
+  Edit{"	if debugTool.isHardwareXenon() then	\n", "	if true then\n"},                          \
+      Edit{"	self.__entity:setWatchPropertyField(\"State\", true)\n",                           \
+           "	self:PC_ShowController()\n"                                                        \
+           "	self.__entity:setWatchPropertyField(\"State\", true)\n"},                          \
+      Edit{"function " NAME ":OnEntityPropertyChanged(event)\n",                                \
+           "function " NAME ":PC_ShowController()\n"                                            \
+           "	local controllers = self.__entity:findChild(\"controllers\")\n"                    \
+           "	local xbox = controllers:findChild(\"controlsXbox\")\n"                            \
+           "	local ps3 = controllers:findChild(\"controlsPS3\")\n"                              \
+           "	local icons = stringTable.lookup(\"pcvideo:get Icons\") == \"1\"\n"                \
+           "	xbox.properties.Color = icons and SidecarUI_INVISIBLE or SidecarUI_VISIBLE\n"      \
+           "	ps3.properties.Color = icons and SidecarUI_VISIBLE or SidecarUI_INVISIBLE\n"       \
+           "	self.controllerChild = icons and ps3 or xbox\n"                                    \
+           "	if icons and not self.pcSides then\n"                                              \
+           "		self.pcSides = true\n"                                                            \
+           "		local tags = ps3:findChild(\"controlTags1\")\n"                                   \
+           "		for _, button in ipairs({\"tButton_tag1\", \"bButton_tag1\"}) do\n"               \
+           "			local left, right = tags:findChild(\"L\" .. button), tags:findChild(\"R\" .. button)\n" \
+           "			local text = left.properties.tagContent\n"                                       \
+           "			left.properties.tagContent = right.properties.tagContent\n"                      \
+           "			right.properties.tagContent = text\n"                                            \
+           "			for _, tag in ipairs({left, right}) do\n"                                        \
+           "				tag:findChild(\"controllerTagText\").properties.String = tag.properties.tagContent\n" \
+           "			end\n"                                                                           \
+           "		end\n"                                                                            \
+           "	end\n"                                                                             \
+           "end\n\n"                                                                           \
+           "function " NAME ":OnEntityPropertyChanged(event)\n"                                 \
+           "	self:PC_ShowController()\n"}
+
+inline constexpr std::array kFrontEndController = {
+    IRONMAN_CONTROLLER_EDITS("Settings_calloutController")};
+inline constexpr std::array kPauseController = {
+    IRONMAN_CONTROLLER_EDITS("IGCSettingsControllerMenu")};
+#undef IRONMAN_CONTROLLER_EDITS
+
 inline constexpr std::array kPauseVideo = {
     Edit{R"lua(		self.settingsMenu.properties.ButtonName1 = "sUI_SETTINGS_VideoMenu_ButtonName1"
 		self.settingsMenu:findChild("menuItem1").self:EnableMenuItem()
@@ -171,7 +246,7 @@ function Settings_callout:ShowPCRows()
 		if kept then
 			row.self.originalValue = kept.original
 			row.self.inputEntity.properties.SettingValue = kept.value
-			if row.self.pcSetting then
+			if row.self.numOptions ~= 0 then
 				row.self.inputEntity.self.toggleTextChild.properties.String = row.self.inputEntity.self.togglers[kept.value]
 			end
 		end
@@ -306,9 +381,9 @@ inline constexpr std::array kPauseCallout = {
 )lua"},
 };
 
-// One script takes one list of edits, and these have some for Settings > Cheats.
-inline constexpr auto kFrontEndMenu = Join(kFrontEndVideo, cheats::kFrontEndMenu);
-inline constexpr auto kPauseMenu = Join(kPauseVideo, cheats::kPauseMenu);
+// One script takes one list of edits, and these have some for several pages.
+inline constexpr auto kFrontEndMenu = Join(Join(kFrontEndVideo, kFrontEndControls), cheats::kFrontEndMenu);
+inline constexpr auto kPauseMenu = Join(Join(kPauseVideo, kPauseControls), cheats::kPauseMenu);
 inline constexpr auto kPausePage = Join(kPauseCallout, cheats::kPauseList);
 
 inline constexpr std::array<Script, 6> kScripts = {{
@@ -318,6 +393,11 @@ inline constexpr std::array<Script, 6> kScripts = {{
     {"local IGSettings_menuItem = {", kPauseRow},
     {"local UI_Pause = {", kPauseMenu},
     {"local IGCSettingsMenu = {", kPausePage},
+}};
+
+inline constexpr std::array<Script, 2> kControllerScripts = {{
+    {"local Settings_calloutController = {", kFrontEndController},
+    {"local IGCSettingsControllerMenu = {", kPauseController},
 }};
 
 }  // namespace ironman::video_menu

@@ -27,6 +27,7 @@
 #include <rex/settings_registry.h>
 
 #include "added_files.h"
+#include "button_icons.h"
 #include "cheat_script.h"
 #include "long_beach_script.h"
 #include "popup_script.h"
@@ -41,7 +42,7 @@ constexpr auto kLabels =
          cheats::kLabels);
 constexpr auto kScripts =
     Join(Join(Join(video_menu::kScripts, suits::kScripts), long_beach::kScripts),
-         popup::kScripts);
+         Join(popup::kScripts, video_menu::kControllerScripts));
 
 struct Choice {
   std::string_view value;  // As in IronMan.toml.
@@ -62,6 +63,8 @@ constexpr std::array kAnisotropy = {
 constexpr std::array kDetail = {
     Choice{"standard", "STANDARD"}, Choice{"high", "HIGH"}, Choice{"ultra", "ULTRA"},
 };
+
+constexpr std::array kIconSets = {Choice{"xbox", "XBOX 360"}, Choice{"playstation", "PS3"}};
 
 constexpr std::array kSwitch = {Choice{"false", "OFF"}, Choice{"true", "ON"}};
 
@@ -170,7 +173,7 @@ std::string Answer(std::string_view request) {
   const std::string_view row = NextWord(request);
   const bool resolution = row == "Resolution", shadows = row == "Shadows",
              distance = row == "Distance", health = row == "Health", energy = row == "Energy",
-             reload = row == "Reload";
+             reload = row == "Reload", icons = row == "Icons";
   if (verb == "cheat") {
     const bool on = settings && ((health && settings->cheat_health.Get()) ||
                                  (energy && settings->cheat_energy.Get()) ||
@@ -178,12 +181,15 @@ std::string Answer(std::string_view request) {
     return on ? "1" : "0";
   }
   const bool at_start = resolution || shadows;
-  if (!settings || (!at_start && !distance && !health && !energy && !reload && row != "Anisotropy")) return "0";
+  if (!settings || (!at_start && !distance && !health && !energy && !reload && !icons &&
+                    row != "Anisotropy"))
+    return "0";
   const std::span<const Choice> choices = resolution ? std::span<const Choice>(kResolutions)
                                           : shadows || distance
                                               ? std::span<const Choice>(kDetail)
                                           : health || energy || reload
                                               ? std::span<const Choice>(kSwitch)
+                                          : icons ? std::span<const Choice>(kIconSets)
                                               : std::span<const Choice>(kAnisotropy);
   rex::SettingBase& setting =
       resolution ? static_cast<rex::SettingBase&>(settings->video_resolution)
@@ -192,6 +198,7 @@ std::string Answer(std::string_view request) {
       : health   ? static_cast<rex::SettingBase&>(settings->cheat_health)
       : energy   ? static_cast<rex::SettingBase&>(settings->cheat_energy)
       : reload   ? static_cast<rex::SettingBase&>(settings->cheat_reload)
+      : icons    ? static_cast<rex::SettingBase&>(settings->button_icons)
                  : static_cast<rex::SettingBase&>(settings->video_anisotropy);
   if (verb == "count") return std::to_string(choices.size());
   if (verb == "get") return std::to_string(IndexOf(choices, setting.GetText()));
@@ -216,6 +223,7 @@ std::string Answer(std::string_view request) {
           : health   ? settings->cheat_health.Set(rex::SettingLayer::kRuntime, index == 1)
           : energy   ? settings->cheat_energy.Set(rex::SettingLayer::kRuntime, index == 1)
           : reload   ? settings->cheat_reload.Set(rex::SettingLayer::kRuntime, index == 1)
+          : icons    ? settings->button_icons.Set(rex::SettingLayer::kRuntime, text)
                      : settings->video_anisotropy.Set(rex::SettingLayer::kRuntime,
                                                       rex::i32(std::stoi(text)));
       if (!stored) {
@@ -223,6 +231,7 @@ std::string Answer(std::string_view request) {
         return "0";
       }
       if (distance) draw_distance = index;
+      if (icons) ShowPlayStationIcons(index == 1);
       // Either row can ask for the notice, so one must not cancel the other.
       if (at_start && setting.IsRestartPending()) restart_notice = true;
     }
@@ -293,6 +302,7 @@ GuestText EditedScript(uint8_t* base, std::string_view source) {
 }  // namespace
 
 void AddVideoMenu(GameSettings& settings) {
+  ShowPlayStationIcons(settings.button_icons.Get() == "playstation");
   game_settings.store(&settings, std::memory_order_release);
 }
 

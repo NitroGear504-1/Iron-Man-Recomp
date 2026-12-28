@@ -30,6 +30,8 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, video_draw_distance, "ultra",
               "How far away objects and ground keep their detail. standard is the title's own",
               rex::Allowed("standard", "high", "ultra"));
+  REX_SETTING(std::string, button_icons, "xbox", "The button icons in menus, hints and the HUD",
+              rex::Allowed("xbox", "playstation"));
   REX_SETTING(bool, cheat_health, false, "Settings > Cheats: hits take no health");
   REX_SETTING(bool, cheat_energy, false, "Settings > Cheats: energy is always full");
   REX_SETTING(bool, cheat_reload, false, "Settings > Cheats: missiles need no time to reload");
