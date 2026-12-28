@@ -3437,7 +3437,7 @@ REX_HOOK_RAW(sub_822E9228) {
 // entry and exit timestamps, the caller LR, the verified actor pointer, and the
 // actor+160 orientation basis before and after the call. Guarded behind
 // ActorEnabled(); the original guest function always executes exactly once.
-extern "C" REX_FUNC(__imp__sub_822BC718);
+extern "C" REX_FUNC(IronManEven_sub_822BC718);  // See runtime/even_frames.h.
 REX_HOOK_RAW(sub_822BC718) {
   const uint32_t authority_actor = ctx.r3.u32, authority_caller = uint32_t(ctx.lr);
   const uint32_t authority_mode = ctx.r5.u32;
@@ -3493,7 +3493,7 @@ REX_HOOK_RAW(sub_822BC718) {
       event.before[index] = LoadGuestFloat(base, actor + 160 + 4 * index);
     }
   }
-  __imp__sub_822BC718(ctx, base);
+  IronManEven_sub_822BC718(ctx, base);
   if (ironman::camera_control::CameraAuthorityEnabled())
     ironman::camera_control::ObserveAuthorityGroundSink(base, authority_actor,
         authority_caller, authority_mode, authority_dt, authority_scale, authority_flags, airborne.qualified || landing.qualified || chest_beam || boost);

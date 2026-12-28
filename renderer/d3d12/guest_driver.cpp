@@ -31,6 +31,7 @@
 #include "gpu/xenos/pipeline/shader/shader.h"
 #include "gpu_draw.h"
 #include "index_range.h"
+#include "repeated_draw.h"
 #include "shader_constants.h"
 #include "uniform_depth_shader.h"
 
@@ -62,8 +63,17 @@ public:
       CommandProcessor::WriteRegistersFromMem(start_index, base, num_registers);
       return;
     }
+    for (u32 i = std::max(start_index, 0x4800u); i < start_index + num_registers; ++i)
+      if (register_file_->values[i] != memory::load<be_u32>(base + (i - start_index)))
+        last_draw_.Changes(i);
     memory::copy_and_swap_32_unaligned(&register_file_->values[start_index],
                                        base, num_registers);
+  }
+  void WriteRegister(u32 index, u32 value) override {
+    if (index < xenos::RegisterFile::kRegisterCount &&
+        register_file_->values[index] != value)
+      last_draw_.Changes(index);
+    CommandProcessor::WriteRegister(index, value);
   }
   void IssueSwap(u32 address, u32 w, u32 h) override {
     diagnostic::Report();
@@ -212,6 +222,34 @@ protected:
     }
     auto *vs = static_cast<CaptureShader *>(active_vertex_shader_);
     auto *ps = static_cast<CaptureShader *>(active_pixel_shader_);
+    const ironman::d3d12::DrawRequest request{
+        vs, ps, uint32_t(primitive), count, major, ib != nullptr,
+        ib ? ib->guest_base : 0, ib ? uint32_t(ib->format) : 0,
+        ib ? uint32_t(ib->endianness) : 0, ib ? uint64_t(ib->length) : 0};
+    uint32_t textures = 0;
+    if (last_draw_.Same(request, regs.values, textures)) {
+      auto &draw = scratch_draw_;
+      ironman::d3d12::PackShaderConstants(
+          regs, &last_vs_->GetConstantRegisterMap(), xenos::ShaderType::kVertex,
+          draw.vs_constants);
+      ironman::d3d12::PackShaderConstants(
+          regs, last_ps_ ? &last_ps_->GetConstantRegisterMap() : nullptr,
+          xenos::ShaderType::kPixel, draw.ps_constants);
+      if (textures)
+        for (auto &texture : draw.textures) {
+          const uint32_t slot = texture.binding.fetch_constant;
+          if (!(textures >> slot & 1)) continue;
+          texture = PrepareTexture(DXBCShader::TextureBinding(texture.binding));
+          const uint32_t shift = (slot % 4) * 8;
+          auto &signs = draw.system.texture_swizzled_signs[slot / 4];
+          signs = (signs & ~(0xFFu << shift)) | uint32_t(texture.swizzled_signs) << shift;
+        }
+      if (!IronManRepeatDraw(&draw, &last_info_, textures)) {
+        if (textures) last_draw_.TakeTextures(textures, regs.values);
+        return true;
+      }
+    }
+    last_draw_.Forget();
     if (vs)
       vs->AnalyzeUcode(disassembly_, "");
     if (ps)
@@ -512,7 +550,10 @@ protected:
     draw.ps_key =
         tp ? info.ps_hash ^ (tp->GetModification() * 0x9e3779b97f4a7c15ull) : 0;
     const auto depth = draw_state::GetNormalizedDepthControl(regs);
-    draw_state::GetHostViewport(settings_, regs, 1, 1, true, 32767, 32767,
+    // Direct3D takes viewports up to 32767. The renderer enlarges them by the render
+    // scale, and those of direct particles by two more.
+    const u32 most = 32767 / (IronManRenderScale() * (direct_particle ? 2 : 1));
+    draw_state::GetHostViewport(settings_, regs, 1, 1, true, most, most,
                                 false, depth, false, false,
                                 ps && ps->IsDepthWritten(), draw.viewport);
     draw_state::GetScissor(regs, draw.scissor);
@@ -925,46 +966,7 @@ protected:
           draw.textures.push_back(texture);
           continue;
         }
-        NativeTexture texture{};
-        texture.binding = binding;
-        texture.fetch = regs.GetTextureFetch(binding.fetch_constant);
-        texture.fetch_key = HashXXH3(std::span<const uint8_t>(
-            reinterpret_cast<const uint8_t *>(&texture.fetch),
-            sizeof(texture.fetch)));
-        auto metadata = texture_metadata_.find(texture.fetch_key);
-        if (metadata == texture_metadata_.end()) {
-          TextureMetadata entry{};
-          if (texture.fetch.type == xenos::FetchConstantType::kTexture &&
-              xenos::TextureInfo::FromFetchConstant(texture.fetch,
-                                                    &entry.info) &&
-              (entry.info.dimension == xenos::DataDimension::k2DOrStacked ||
-              entry.info.dimension == xenos::DataDimension::kCube) &&
-              entry.info.memory.base_address &&
-              entry.info.memory.base_size <= 32 * 1024 * 1024) {
-            const auto layout = xenos::GetGuestTextureLayout(
-                entry.info.dimension, texture.fetch.pitch,
-                entry.info.width_minus_1 + 1, entry.info.height_minus_1 + 1,
-                entry.info.depth_or_array_size_minus_1 + 1, entry.info.is_tiled,
-                entry.info.format, entry.info.has_packed_mips, true, 0);
-            entry.size = layout.base.level_data_extent_bytes;
-            if (entry.size > 32 * 1024 * 1024)
-              entry.size = 0;
-          }
-          if (texture_metadata_.size() > 8192)
-            texture_metadata_.clear();
-          metadata = texture_metadata_.emplace(texture.fetch_key, entry).first;
-        }
-        texture.info = metadata->second.info;
-        texture.size = metadata->second.size;
-        if (texture.size) {
-          // Only immutable descriptor/layout metadata is cached. Resident
-          // memory and dirty-page generations are validated afresh for
-          // execution.
-          texture.data = GetPhysicalForRead(
-              physical_memory_, texture.info.memory.base_address, texture.size);
-        }
-
-        texture.swizzled_signs = xenos::SwizzleSigns(texture.fetch);
+        NativeTexture texture = PrepareTexture(binding);
         sys.texture_swizzled_signs[binding.fetch_constant / 4] |=
             uint32_t(texture.swizzled_signs) << ((binding.fetch_constant % 4) * 8);
         first_binding[binding.fetch_constant] = draw.textures.size();
@@ -1577,14 +1579,80 @@ protected:
       }
     }
     profile.Next(5);
-    if (!draw.indices.empty())
+    if (!draw.indices.empty()) {
       IronManDraw(&draw);
+      // Clears are more than a draw, and quads can be clears, depending on the constants.
+      // One shader gets constants of its own above.
+      if (count > 6 && draw.alias_clear_kind == NativeAliasClearKind::kNone && !draw.alias_clear &&
+          !(ps && ps->GetUcodeDataHash() == 11455884218694628412ull)) {
+        last_vs_ = vs;
+        last_ps_ = ps;
+        last_info_ = info;
+        uint32_t vertex_slots = 0, texture_slots = 0;
+        for (const auto &binding : vs->Bindings())
+          vertex_slots |= 1u << (binding.fetch_constant / 3);
+        for (auto *shader : {vs, ps}) {
+          if (!shader) continue;
+          for (const auto &binding : shader->GetTextureBindings())
+            texture_slots |= 1u << binding.fetch_constant;
+          for (const auto &binding : shader->GetTextureBindingsAfterTranslation())
+            texture_slots |= 1u << binding.fetch_constant;
+        }
+        last_draw_.Remember(request, regs.values, vertex_slots, texture_slots);
+      }
+    }
     return true;
   }
 
 private:
+  NativeTexture PrepareTexture(const DXBCShader::TextureBinding &binding) {
+    NativeTexture texture{};
+    texture.binding = binding;
+    texture.fetch = register_file_->GetTextureFetch(binding.fetch_constant);
+    texture.fetch_key = HashXXH3(std::span<const uint8_t>(
+        reinterpret_cast<const uint8_t *>(&texture.fetch),
+        sizeof(texture.fetch)));
+    auto metadata = texture_metadata_.find(texture.fetch_key);
+    if (metadata == texture_metadata_.end()) {
+      TextureMetadata entry{};
+      if (texture.fetch.type == xenos::FetchConstantType::kTexture &&
+          xenos::TextureInfo::FromFetchConstant(texture.fetch,
+                                                &entry.info) &&
+          (entry.info.dimension == xenos::DataDimension::k2DOrStacked ||
+          entry.info.dimension == xenos::DataDimension::kCube) &&
+          entry.info.memory.base_address &&
+          entry.info.memory.base_size <= 32 * 1024 * 1024) {
+        const auto layout = xenos::GetGuestTextureLayout(
+            entry.info.dimension, texture.fetch.pitch,
+            entry.info.width_minus_1 + 1, entry.info.height_minus_1 + 1,
+            entry.info.depth_or_array_size_minus_1 + 1, entry.info.is_tiled,
+            entry.info.format, entry.info.has_packed_mips, true, 0);
+        entry.size = layout.base.level_data_extent_bytes;
+        if (entry.size > 32 * 1024 * 1024)
+          entry.size = 0;
+      }
+      if (texture_metadata_.size() > 8192)
+        texture_metadata_.clear();
+      metadata = texture_metadata_.emplace(texture.fetch_key, entry).first;
+    }
+    texture.info = metadata->second.info;
+    texture.size = metadata->second.size;
+    if (texture.size) {
+      // Only immutable descriptor/layout metadata is cached. Resident
+      // memory and dirty-page generations are validated afresh for
+      // execution.
+      texture.data = GetPhysicalForRead(
+          physical_memory_, texture.info.memory.base_address, texture.size);
+    }
+    texture.swizzled_signs = xenos::SwizzleSigns(texture.fetch);
+    return texture;
+  }
   uint64_t swap_count_ = 0;
   NativeIronManDraw scratch_draw_;
+  // The last draw, whose results are still in scratch_draw_.
+  ironman::d3d12::RepeatedDraw last_draw_;
+  CaptureShader *last_vs_ = nullptr, *last_ps_ = nullptr;
+  IronManDrawInfo last_info_{};
   const XenosSettings &settings_ = GetXenosSettings();
   DXBCOptions options_;
   DXBCShaderTranslator translator_{

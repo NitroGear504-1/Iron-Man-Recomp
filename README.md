@@ -1,4 +1,3 @@
->
 <div align="center">
 
 <img src="docs/assets/iron-man-recomp-banner.svg" alt="Iron Man Recomp — unofficial work in progress, Windows x64, no game files or binaries; abstract project banner" width="100%">
@@ -81,6 +80,7 @@ Development continues with a focus on rendering accuracy, gameplay compatibility
 | **PC controls** | Native keyboard and mouse verified on the accepted development build; controller support is conditional |
 | **Runtime integration** | Host scaffold, guest selectors, telemetry and staging implemented |
 | **Validation** | Automated input, guest selector and targeted renderer regression checks completed in the development workspace |
+| **Frame rate** | Choose 30, 60, 120 or 240 FPS in Settings → Video. The default is 60 FPS. The game uses elapsed time to keep movement and combat at normal speed when the frame rate drops. |
 | **Campaign compatibility** | Not fully validated |
 
 ## Getting started
@@ -141,8 +141,9 @@ The maintainer accepted normal startup, save restoration and gameplay through Es
 
 | Focus | Status |
 | --- | --- |
-| [PR #4](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4), including PlayStation button prompts · [NitroGear504](https://github.com/NitroGear504-1) | In review |
-| Performance overlay and higher frame rates without affecting game speed or physics · [Wastelander121](https://github.com/Wastelander121) | In progress |
+| [Restored content, video options and PlayStation button prompts](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) · [Wastelander121](https://github.com/Wastelander121) | Merged |
+| [Higher frame rates and gameplay timing fixes](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/5) · [Wastelander121](https://github.com/Wastelander121) | Merged |
+| Performance overlay · [Wastelander121](https://github.com/Wastelander121) | In progress |
 | CPU and GPU optimization, VRAM usage and frame pacing on modest hardware | Ongoing |
 | Mod support, including a standalone PKG editor, texture replacement, FBX import/export and custom suits · NitroGear504 | Planned |
 | Gameplay stability, full campaign compatibility, widescreen and ultrawide support, in-game upscaling and simpler setup | Planned |

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Edits to the title's own menu scripts that add Resolution, Draw Distance,
-// Anisotropic Filtering and Shadow Resolution to Settings > Video, in the front end and in the pause menu.
+// Edits to the title's own menu scripts that add Resolution, Frame Rate, Draw Distance,
+// Anisotropic Filtering and Shadow Resolution to Settings > Video, in the front end and in
+// the pause menu.
 #pragma once
 
 #include <array>
@@ -16,8 +17,9 @@ inline constexpr std::string_view kRequest = "pcvideo:";
 
 // Display strings the title does not have. The scripts name them by id, like
 // every other string of the title.
-inline constexpr std::array<Label, 6> kLabels = {{
+inline constexpr std::array<Label, 7> kLabels = {{
     {"sPC_VIDEO_RESOLUTION", "RESOLUTION"},
+    {"sPC_VIDEO_FRAMERATE", "FRAME RATE"},
     {"sPC_VIDEO_DISTANCE", "DRAW DISTANCE"},
     {"sPC_VIDEO_ANISOTROPY", "ANISOTROPIC FILTERING"},
     {"sPC_VIDEO_SHADOWS", "SHADOW RESOLUTION"},
@@ -91,7 +93,7 @@ inline constexpr std::array kPauseRow = {IRONMAN_ROW_EDITS("IGSettings_menuItem"
 
 // The brightness test picture is off screen until the Brightness row is
 // selected. It fits between that row and the button prompts at 42% size, or at
-// 35% in the pause menu. That one has five rows, and the front end only four.
+// 35% in the pause menu.
 inline constexpr std::array kFrontEndVideo = {
     Edit{R"lua(				self.settingsCalloutChild.properties.ButtonName1 = "sUI_SETTINGS_VideoMenu_ButtonName1"
 				for i = 2, 4 do
@@ -100,6 +102,7 @@ inline constexpr std::array kFrontEndVideo = {
 )lua",
          R"lua(				self.settingsCalloutChild.self:SetPCList({
 					{"sPC_VIDEO_RESOLUTION", "PC/Resolution"},
+					{"sPC_VIDEO_FRAMERATE", "PC/FrameRate"},
 					{"sPC_VIDEO_DISTANCE", "PC/Distance"},
 					{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
 					{"sPC_VIDEO_SHADOWS", "PC/Shadows"},
@@ -194,6 +197,7 @@ inline constexpr std::array kPauseVideo = {
 )lua",
          R"lua(		local rows = {
 			{"sPC_VIDEO_RESOLUTION", "PC/Resolution"},
+			{"sPC_VIDEO_FRAMERATE", "PC/FrameRate"},
 			{"sPC_VIDEO_DISTANCE", "PC/Distance"},
 			{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
 			{"sPC_VIDEO_SHADOWS", "PC/Shadows"},
@@ -207,15 +211,19 @@ inline constexpr std::array kPauseVideo = {
 				{"sPC_CHEAT_RELOAD", "PC/Reload"},
 			}
 		end
-		for i = 1, #rows do
+		local shown = #rows > 5 and 5 or #rows
+		self.settingsMenu.self.pcList = #rows > 5 and rows or nil
+		self.settingsMenu.self.pcFirst = 1
+		self.settingsMenu.self.pcKept = {}
+		for i = 1, shown do
 			self.settingsMenu.properties["ButtonName" .. i] = rows[i][1]
 			self.settingsMenu:findChild("menuItem" .. i).self:EnableMenuItem()
 		end
-		for i = #rows + 1, 5 do
+		for i = shown + 1, 5 do
 )lua"},
     Edit{R"lua(self.settingsMenu:findChild("menuItem1"):SetSettingsWidget("Video/Brightness")
 )lua",
-         R"lua(for i = 1, #rows do
+         R"lua(for i = 1, shown do
 			self.settingsMenu:findChild("menuItem" .. i):SetSettingsWidget(rows[i][2])
 		end
 )lua"},
@@ -224,72 +232,81 @@ inline constexpr std::array kPauseVideo = {
          "		brightnessChild.properties.Scale = vector2.new(0.35,0.35)\n"},
 };
 
-// The front end page has four rows for five settings, so its list scrolls by
-// one. What the player chose in a row is kept while the row shows another
-// setting. Confirming a changed resolution shows a notice before the page closes.
+// Both pages have fewer rows than there are settings, so their lists scroll. What
+// the player chose in a row is kept while the row shows another setting.
+#define IRONMAN_SCROLL(CLASS, ROWS, TEXT)                                                           \
+  "function " CLASS ":ShowPCRows()\n"                                                               \
+  "	for i = 1, " ROWS " do\n"                                                                      \
+  "		local item = self.pcList[self.pcFirst + i - 1]\n"                                             \
+  "		local row = self[\"menuItem\" .. i .. \"Child\"]\n"                                           \
+  "		self.__entity.properties[\"ButtonName\" .. i] = item[1]\n"                                    \
+  "		" TEXT "\n"                                                                                   \
+  "		row:SetSettingsWidget(item[2])\n"                                                             \
+  "		local kept = self.pcKept[item[2]]\n"                                                          \
+  "		if kept then\n"                                                                               \
+  "			row.self.originalValue = kept.original\n"                                                    \
+  "			row.self.inputEntity.properties.SettingValue = kept.value\n"                                 \
+  "			if row.self.numOptions ~= 0 then\n"                                                          \
+  "				row.self.inputEntity.self.toggleTextChild.properties.String = "                             \
+  "row.self.inputEntity.self.togglers[kept.value]\n"                                                \
+  "			end\n"                                                                                       \
+  "		end\n"                                                                                        \
+  "	end\n"                                                                                         \
+  "end\n\n"                                                                                        \
+  "function " CLASS ":ScrollPCRows(first)\n"                                                        \
+  "	for i = 1, " ROWS " do\n"                                                                      \
+  "		local row = self[\"menuItem\" .. i .. \"Child\"].self\n"                                      \
+  "		self.pcKept[row.settingKeyName] = { value = row.inputEntity.self:GetSetting(), "              \
+  "original = row.originalValue }\n"                                                                \
+  "	end\n"                                                                                         \
+  "	self.pcFirst = first\n"                                                                        \
+  "	self:ShowPCRows()\n"                                                                           \
+  "end\n\n"                                                                                        \
+  "function " CLASS ":PassEnd(direction)\n"                                                         \
+  "	if not self.pcList then\n"                                                                     \
+  "		return self:SetMenuItem(direction > 0 and 1 or self.numMenuItems)\n"                          \
+  "	end\n"                                                                                         \
+  "	local first, last = self.pcFirst + direction, #self.pcList - " ROWS " + 1\n"                   \
+  "	local wraps = first < 1 or first > last\n"                                                     \
+  "	if wraps then\n"                                                                               \
+  "		first = direction > 0 and 1 or last\n"                                                        \
+  "	end\n"                                                                                         \
+  "	self:ScrollPCRows(first)\n"                                                                    \
+  "	return self:SetMenuItem((direction > 0) ~= wraps and " ROWS " or 1)\n"                         \
+  "end\n\n"                                                                                        \
+  "function " CLASS ":ForAllRows(method)\n"                                                         \
+  "	local done, start = {}, self.pcFirst\n"                                                        \
+  "	local function visit()\n"                                                                      \
+  "		for i = 1, self.numMenuItems do\n"                                                            \
+  "			local row = self[\"menuItem\" .. i .. \"Child\"].self\n"                                     \
+  "			if not done[row.settingKeyName] then\n"                                                      \
+  "				done[row.settingKeyName] = true\n"                                                          \
+  "				row[method](row)\n"                                                                         \
+  "			end\n"                                                                                       \
+  "		end\n"                                                                                        \
+  "	end\n"                                                                                         \
+  "	visit()\n"                                                                                     \
+  "	if self.pcList then\n"                                                                         \
+  "		self:ScrollPCRows(1)\n"                                                                       \
+  "		visit()\n"                                                                                    \
+  "		self:ScrollPCRows(#self.pcList - " ROWS " + 1)\n"                                             \
+  "		visit()\n"                                                                                    \
+  "		self:ScrollPCRows(start)\n"                                                                   \
+  "	end\n"                                                                                         \
+  "end\n\n"
+
+// Confirming a changed resolution shows a notice before the page closes.
 inline constexpr std::array kFrontEndPage = {
-    Edit{"function Settings_callout:ResetMenuItem()\n", R"lua(function Settings_callout:SetPCList(list)
-	self.pcList = list
-	self.pcFirst = 1
-	self.pcKept = {}
-	self:ShowPCRows()
-end
-
-function Settings_callout:ShowPCRows()
-	for i = 1, 4 do
-		local item = self.pcList[self.pcFirst + i - 1]
-		local row = self["menuItem" .. i .. "Child"]
-		self.__entity.properties["ButtonName" .. i] = item[1]
-		row.properties.ButtonName = self.__entity.properties["ButtonName" .. i]
-		row:SetSettingsWidget(item[2])
-		local kept = self.pcKept[item[2]]
-		if kept then
-			row.self.originalValue = kept.original
-			row.self.inputEntity.properties.SettingValue = kept.value
-			if row.self.numOptions ~= 0 then
-				row.self.inputEntity.self.toggleTextChild.properties.String = row.self.inputEntity.self.togglers[kept.value]
-			end
-		end
-	end
-end
-
-function Settings_callout:ScrollPCRows()
-	for i = 1, 4 do
-		local row = self["menuItem" .. i .. "Child"].self
-		self.pcKept[row.settingKeyName] = { value = row.inputEntity.self:GetSetting(), original = row.originalValue }
-	end
-	self.pcFirst = 3 - self.pcFirst
-	self:ShowPCRows()
-end
-
-function Settings_callout:PassEnd(direction)
-	if not self.pcList then
-		return self:SetMenuItem(direction > 0 and 1 or self.numMenuItems)
-	end
-	local first = self.pcFirst
-	self:ScrollPCRows()
-	if direction > 0 then
-		return self:SetMenuItem(first == 1 and 4 or 1)
-	end
-	return self:SetMenuItem(first == 2 and 1 or 4)
-end
-
-function Settings_callout:ForAllRows(method)
-	for i = 1, self.numMenuItems do
-		local row = self["menuItem" .. i .. "Child"].self
-		row[method](row)
-	end
-	if self.pcList then
-		self:ScrollPCRows()
-		local i = self.pcFirst == 1 and 1 or 4
-		local row = self["menuItem" .. i .. "Child"].self
-		row[method](row)
-		self:ScrollPCRows()
-	end
-end
-
-function Settings_callout:ResetMenuItem()
-)lua"},
+    Edit{"function Settings_callout:ResetMenuItem()\n",
+         "function Settings_callout:SetPCList(list)\n"
+         "	self.pcList = list\n"
+         "	self.pcFirst = 1\n"
+         "	self.pcKept = {}\n"
+         "	self:ShowPCRows()\n"
+         "end\n\n" IRONMAN_SCROLL("Settings_callout", "4",
+                                  "row.properties.ButtonName = "
+                                  "self.__entity.properties[\"ButtonName\" .. i]")
+             "function Settings_callout:ResetMenuItem()\n"},
     Edit{"wasHandled = self:SetMenuItem(1)\n", "wasHandled = self:PassEnd(1)\n"},
     Edit{"wasHandled = self:SetMenuItem(self.numMenuItems)\n", "wasHandled = self:PassEnd(-1)\n"},
     Edit{"		self.numMenuItems = 0\n",
@@ -356,12 +373,34 @@ inline constexpr std::array kPauseCallout = {
 		brightnessChild.properties.Position = vector2.new(500,-1000)
 	end
 )lua"},
-    Edit{R"lua(					self["menuItem" .. i .. "Child"].self:SaveSetting()
+    // The other pages of this menu have no list of their own and set none.
+    Edit{"	self.screenType = screenType\n",
+         "	self.screenType = screenType\n"
+         "	if screenType ~= self.pauseParent.self.SCREENS.PauseSettingsVideo then\n"
+         "		self.pcList = nil\n"
+         "	end\n"},
+    Edit{"function IGCSettingsMenu:ResetDefaultSettingsConfirmed()\n",
+         IRONMAN_SCROLL("IGCSettingsMenu", "5",
+                        "row.self:SetText(self.__entity.properties[\"ButtonName\" .. i])")
+         "function IGCSettingsMenu:ResetDefaultSettingsConfirmed()\n"},
+    Edit{"wasHandled = self:SetMenuItem(1)\n", "wasHandled = self:PassEnd(1)\n"},
+    Edit{"wasHandled = self:SetMenuItem(self.numMenuItems)\n", "wasHandled = self:PassEnd(-1)\n"},
+    Edit{R"lua(	for i = 1, self.numMenuItems do
+		self["menuItem" .. i .. "Child"].self:ResetDefaultSettings()
+	end
+)lua",
+         "	self:ForAllRows(\"ResetDefaultSettings\")\n"},
+    Edit{R"lua(	for i = 1, self.numMenuItems do
+		self["menuItem" .. i .. "Child"].self:ResetOriginalSettings()
+	end
+)lua",
+         "	self:ForAllRows(\"ResetOriginalSettings\")\n"},
+    Edit{R"lua(				for i = 1, self.numMenuItems do
+					self["menuItem" .. i .. "Child"].self:SaveSetting()
 				end
 				_G.director.self.sidecarMgr.self.flow:_FlowBack()
 )lua",
-         R"lua(					self["menuItem" .. i .. "Child"].self:SaveSetting()
-				end
+         R"lua(				self:ForAllRows("SaveSetting")
 				if stringTable.lookup("pcvideo:notice") == "1" then
 					UI_OpenPopup(myParent, "sPC_VIDEO_RESTART", "sUI_GLOBALS_Empty", "sUI_GLOBALS_Empty", "sUI_GLOBAL_BUTTONS_OK", "sUI_GLOBALS_Empty", "sUI_GLOBALS_Empty", false)
 					self.popup = 3
@@ -380,6 +419,8 @@ inline constexpr std::array kPauseCallout = {
 	elseif self.popup == 1 then
 )lua"},
 };
+
+#undef IRONMAN_SCROLL
 
 // One script takes one list of edits, and these have some for several pages.
 inline constexpr auto kFrontEndMenu = Join(Join(kFrontEndVideo, kFrontEndControls), cheats::kFrontEndMenu);

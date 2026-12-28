@@ -40,11 +40,9 @@ $taskHooks='#include "guest_probe.h"'+"`n"+$taskHooks
 $taskHooks='#include "simulation_trace.h"'+"`n"+$taskHooks
 $taskHooks=$taskHooks.Replace('extern "C" REX_FUNC(__imp__sub_822EDB20);','extern "C" REX_FUNC(__imp__sub_822EDB20);'+"`n"+'extern "C" REX_FUNC(IronManProfiledUpdate);')
 $taskHooks=$taskHooks.Replace('__imp__sub_822EDB20(ctx, base);','if(ironman_probe::Enabled() || IronManManualTelemetryActive()) IronManProfiledUpdate(ctx,base); else __imp__sub_822EDB20(ctx, base);')
-$taskHooks=$taskHooks.Replace('const double bounded = std::clamp(elapsed, 0.0, 1.0 / 20.0);','const double bounded = ironman_tick::Smooth(std::clamp(elapsed, 0.0, 1.0 / 20.0),first);')
+if(!$taskHooks.Contains('ironman_tick::Step(elapsed, first)')){throw 'Frame step anchor changed'}
 $taskHooks=$taskHooks.Replace('StoreGuestFloat(base, kFrameDelta, delta);','ironman_tick::Publish(base,delta);')
-$taskHooks=$taskHooks.Replace('const float delta = realtime','float delta = realtime')
-$taskHooks=$taskHooks.Replace('state.written = delta;', 'if(ironman_tick::SafeSimulation()) delta=std::clamp(std::isfinite(delta)?delta:0.0f,0.0f,1.0f/60.0f); state.written = delta;')
-$taskHooks=$taskHooks.Replace('if (first) state.report = now;', 'if (first) { state.report = now; REXGPU_INFO("IRONMAN_SIMULATION safe_fixed60={} max_step_ms=16.667",ironman_tick::SafeSimulation()); }')
+$taskHooks=$taskHooks.Replace('if (first) state.report = now;', 'if (first) { state.report = now; REXGPU_INFO("IRONMAN_SIMULATION realtime=true split_physics={}",ironman_tick::SafeSimulation()); }')
 # The integration hook is not called during the cinematic. Don't attribute the
 # whole inactive interval to the first resumed Havok step's real-time rate.
 $taskHooks=$taskHooks.Replace('const double wall = std::chrono::duration<double>(now - last).count();',@"
@@ -196,8 +194,16 @@ REX_HOOK_RAW(sub_82219058) {
 
 extern "C" REX_FUNC(__imp__sub_82536900);
 REX_HOOK_RAW(sub_82536900) {
- ironman_sim::WorldTrace trace(base,ctx.r3.u32,float(ctx.f1.f64));
- __imp__sub_82536900(ctx,base);
+ const uint64_t world=ctx.r3.u64;
+ const float delta=float(ctx.f1.f64);
+ const int steps=ironman_sim::PhysicsSteps(delta);
+ for(int step=0;step<steps;++step) {
+  ctx.r3.u64=world;
+  ctx.f1.f64=delta/float(steps);
+  ironman_sim::WorldTrace trace(base,uint32_t(world),float(ctx.f1.f64));
+  __imp__sub_82536900(ctx,base);
+  if(ctx.r3.u32) break;
+ }
 }
 '@)
 [IO.File]::AppendAllText((Join-Path $taskBuild 'guest_hooks.cpp'),@'
@@ -213,6 +219,49 @@ foreach($taskPhysics in 'sub_825519D8','sub_82553E30'){
  $taskPC=$taskPhysics.Replace('sub_','0x')
  [IO.File]::AppendAllText((Join-Path $taskBuild 'guest_hooks.cpp'),"`nextern `"C`" REX_FUNC(__imp__$taskPhysics); REX_HOOK_RAW($taskPhysics) { ctx.f1.f64=ironman_sim::PhysicsDelta(float(ctx.f1.f64),$taskPC); __imp__$taskPhysics(ctx,base); }`n")
 }
+# Routines that count frames where they should count time. Each copy differs from the
+# original in the lines named here, see src/runtime/even_frames.h.
+$taskEven=@(
+ # How gunships and other hovering enemies turn, lean and come up to speed.
+ @{Symbol='sub_822C56C8';Loads=@('f20,-21640(r11)=Blend','f27,-21644(r11)=Blend','f12,0(r24)=Blend','f12,-22200(r11)=Blend')},
+ @{Symbol='sub_822C7EC8';Loads=@('f13,-16688(r11)=Blend','f12,-21128(r11)=Blend','f12,-21640(r11)=Blend')},
+ @{Symbol='sub_822C43C0';Loads=@('f13,17412(r11)=Keep');Hooked=$true},
+ # How the hero stops spinning, and how he drifts while he hovers.
+ @{Symbol='sub_822BC718';Loads=@('f1,-22200(r9)=Blend');Hooked=$true},
+ @{Symbol='sub_822BE280';Loads=@('f27,-2112(r28)=Push','f26,-21536(r11)=Keep')},
+ # The enemies' guns.
+ @{Symbol='sub_822B74D0';Line='ctx.f0.f64 = f64(f32(std::fma(ctx.f1.f64, ctx.f31.f64, ctx.f31.f64)));';Add='ctx.f0.f64 = f64(f32(ironman_even::Reload(ctx.f0.f64, ironman_even::GuestFloat(base, ctx.r31.u32 + 12), ctx.f21.f64)));'},
+ # The timers of the scripts.
+ @{Symbol='sub_822EE040';Line='ctx.cr6.Compare(ctx.f1.f64, ctx.f0.f64);';Add='ctx.cr6.Compare(ironman_even::Due(ctx.r31.u32, ctx.f1.f64, ctx.f30.f64, ctx.f0.f64) ? 1.0 : 0.0, 1.0);';Hooked=$true},
+ # The clock of the animated materials.
+ @{Symbol='sub_82247D90';Line='ctx.f0.f64 = f64(f32(ctx.f13.f64 + ctx.f0.f64));';Add='ctx.f0.f64 = f64(f32(ctx.f13.f64 + ironman_even::Frames(base)));'}
+)
+$taskEvenText=[Text.StringBuilder]::new()
+[void]$taskEvenText.AppendLine('#include "IronMan_funcs.h"')
+[void]$taskEvenText.AppendLine('#include "even_frames.h"')
+foreach($taskSpec in $taskEven){
+ $taskBody=[regex]::Match((Read-GeneratedUnit $taskSpec.Symbol),'(?ms)^DEFINE_REX_FUNC\('+$taskSpec.Symbol+'\) \{.*?^\}').Value
+ if(!$taskBody){throw "Frame time anchor missing: $($taskSpec.Symbol)"}
+ $taskName='IronManEven_'+$taskSpec.Symbol
+ $taskBody=$taskBody.Replace('DEFINE_REX_FUNC('+$taskSpec.Symbol+')','extern "C" REX_FUNC('+$taskName+')')
+ foreach($taskLoad in $taskSpec.Loads){
+  $taskParts=$taskLoad.Split('=')
+  $taskRegister=$taskParts[0].Split(',')[0]
+  $taskPattern='(?m)^(\t// lfs '+[regex]::Escape($taskParts[0])+'\r?\n(?:\tctx\.fpscr\.DisableFlushMode\(\);\r?\n)?\ttemp\.u32 = [^\r\n]+\r?\n\tctx\.'+$taskRegister+'\.f64 = )f64\(temp\.f32\);'
+  if([regex]::Matches($taskBody,$taskPattern).Count -ne 1){throw "Frame time anchor changed: $($taskSpec.Symbol) $($taskParts[0])"}
+  $taskBody=[regex]::Replace($taskBody,$taskPattern,'${1}f64(f32(ironman_even::'+$taskParts[1]+'(base, temp.f32)));')
+ }
+ if($taskSpec.Line){
+  if([regex]::Matches($taskBody,[regex]::Escape($taskSpec.Line)).Count -ne 1){throw "Frame time anchor changed: $($taskSpec.Symbol)"}
+  $taskBody=$taskBody.Replace($taskSpec.Line,$taskSpec.Line+' '+$taskSpec.Add)
+ }
+ [void]$taskEvenText.AppendLine($taskBody)
+ # The others have a hook in src that ends in the copy.
+ if(!$taskSpec.Hooked){
+  [IO.File]::AppendAllText((Join-Path $taskBuild 'guest_hooks.cpp'),"`nextern `"C`" REX_FUNC($taskName); REX_HOOK_RAW($($taskSpec.Symbol)) { $taskName(ctx,base); }`n")
+ }
+}
+[IO.File]::WriteAllText((Join-Path $taskBuild 'IronManEvenFrames.cpp'),$taskEvenText.ToString())
 # Compile a matching, instrumented command processor into this experimental
 # frontend. The SDK checkout and installed SDK remain unchanged.
 $taskPacket=Get-Content (Join-Path $SdkSource 'src/gpu/xenos/command_processor.cpp') -Raw

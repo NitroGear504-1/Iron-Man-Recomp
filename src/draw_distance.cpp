@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 
@@ -236,9 +237,12 @@ REX_HOOK_RAW(sub_822456B8) {
         __imp__sub_822456B8(ctx, base);
       });
   // Shows in the log how far above the title's limit the views are.
-  static uint32_t reported = ironman::kPiecesPerPass;
-  if (pieces > reported) {
-    reported = pieces + pieces / 4;
+  static auto next = std::chrono::steady_clock::time_point{};
+  static int lines = 0;
+  if (pieces <= 2 * ironman::kPiecesPerPass || lines >= 20) return;
+  if (const auto now = std::chrono::steady_clock::now(); now >= next) {
+    next = now + std::chrono::seconds(10);
+    ++lines;
     REXLOG_INFO("IronMan: {} pieces of scenery in view, the title draws {}", pieces,
                 ironman::kPiecesPerPass);
   }

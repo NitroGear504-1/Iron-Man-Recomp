@@ -4,6 +4,7 @@
 #include <rex/ppc/hook.h>
 #include <rex/platform/process.h>
 #include <rex/platform/thread.h>
+#include "tick_clock.h"
 #include <chrono>
 #include <algorithm>
 #include <bit>
@@ -96,10 +97,9 @@ REX_HOOK_RAW(sub_822EDB20) {
   if (first || incoming != state.written) state.nominal = incoming;
   const double elapsed = first ? 1.0 / 60.0 : std::chrono::duration<double>(now - state.last).count();
   state.last = now;
-  // No minimum clamp: increasing tiny deltas would accelerate gameplay above
-  // 120 FPS. The maximum discards long loading/focus hitches rather than making
-  // physics integrate a huge step. Existing intentional time scaling survives.
-  const double bounded = std::clamp(elapsed, 0.0, 1.0 / 20.0);
+  // Real time, evened out, and without loading gaps. The physics splits long
+  // steps, see PhysicsSteps. Existing intentional time scaling survives.
+  const double bounded = ironman_tick::Step(elapsed, first);
   const float delta = realtime && std::isfinite(state.nominal)
       ? static_cast<float>(bounded * (state.nominal * 60.0)) : state.nominal;
   state.written = delta;

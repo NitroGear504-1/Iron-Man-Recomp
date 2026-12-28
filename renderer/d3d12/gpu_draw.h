@@ -145,6 +145,13 @@ struct NativeIronManResolve {
            dest_height = 0;
 };
 extern "C" IRONMAN_BACKEND_API void IronManDraw(const NativeIronManDraw *draw);
+// Draws the last one again with other shader constants and, in the slots with a bit in
+// textures, other textures, and gives 0. If that is not
+// possible (1), something came between them (2) or the guest wrote near the vertices (3),
+// the draw has to go to IronManDraw.
+extern "C" IRONMAN_BACKEND_API uint32_t IronManRepeatDraw(const NativeIronManDraw *draw,
+                                                          const IronManDrawInfo *info,
+                                                          uint32_t textures);
 extern "C" IRONMAN_BACKEND_API void IronManHudAliasProbeRecord(const NativeHudAliasProbe *probe);
 extern "C" IRONMAN_BACKEND_API bool IronManHudAliasProbeEnabled();
 extern "C" IRONMAN_BACKEND_API void

@@ -74,6 +74,40 @@ inline constexpr std::array kMaggiaMission = {
 )lua"},
 };
 
+// For the log: what was created when and where, to find what a long frame was spent on, and
+// trucks that are above the ground.
+inline constexpr std::array kUnits = {
+    Edit{R"lua(function UnitMgr:_CreateUnit( spawner, m, unitID )
+)lua",
+         R"lua(local function PC_Place( p )
+	return string.format( "%.1f %.1f %.1f", p.x, p.y, p.z )
+end
+
+function UnitMgr:PC_NoteTrucks()
+	for id, unit in pairs( self.__units ) do
+		local ai = unit and unit.AI and unit.AI.self
+		local name = ai and _G.Enum.Enemy[ai.type]
+		if name and ai.physicsHook and (string.find( name, "Truck" ) or string.find( name, "Convoy" )) then
+			local p = vector.new( ai.physicsHook.position )
+			local ground = _G.physicsHook.pollGroundHeightBelow( p )
+			if ground ~= -1 and p.y - ground > 4 and (self.pcTruckNotes or 0) < 60 then
+				self.pcTruckNotes = (self.pcTruckNotes or 0) + 1
+				stringTable.lookup( "pcvideo:note high " .. name .. " " .. tostring( ai.group ) .. " at " .. PC_Place( p ) .. ", ground " .. string.format( "%.1f", ground ) )
+			end
+		end
+	end
+end
+
+function UnitMgr:_CreateUnit( spawner, m, unitID )
+	stringTable.lookup("pcvideo:note new " .. tostring(_G.Enum.Enemy[spawner.properties.Type]) .. " from " .. tostring(spawner.name) .. " at " .. PC_Place( m.position ) .. ", carries " .. tostring(spawner.properties.DropShipSoldierCount) .. " " .. tostring(spawner.properties.DropShipVehicleValid))
+)lua"},
+    Edit{R"lua(function UnitMgr:OnTimer( event )
+)lua",
+         R"lua(function UnitMgr:OnTimer( event )
+	self:PC_NoteTrucks()
+)lua"},
+};
+
 inline constexpr std::array kSpawner = {
     Edit{R"lua(function UnitSpawner:OnCreateEntity( event )
 )lua",
@@ -244,12 +278,13 @@ inline constexpr std::array kArchive = {
 )lua"},
 };
 
-inline constexpr std::array<Script, 8> kScripts = {{
+inline constexpr std::array<Script, 9> kScripts = {{
     {"local LevelMgr = {", kLevelMgr},
     {"local Mission = {", kMission},
     {"local MissionObjective = {", kObjective},
     {"local MaggiaBattleOMA1 = {", kMaggiaMission},
     {"local UnitSpawner = {", kSpawner},
+    {"local UnitMgr = {", kUnits},
     {"local UI_Reward_Movie = {", kReward},
     {"local menu = {", kMainMenu},
     {"local MissionArchive_callout = {", kArchive},

@@ -930,6 +930,15 @@ struct Renderer {
   ComPtr<ID3D12DescriptorHeap> rtv, dsv;
   ComPtr<ID3D12RootSignature> root;
   ComPtr<ID3D12GraphicsCommandList> list;
+  // What the frame that is recorded changed so far, in case it is lost.
+  struct Undo {
+    std::shared_ptr<CachedResource> resource;
+    D3D12_RESOURCE_STATES state;
+    ComPtr<ID3D12Resource> upload;
+  };
+  std::vector<Undo> undo;
+  std::vector<std::shared_ptr<ColorTarget>> undo_colors;
+  uint32_t lost_in_row = 0, lost_frames = 0, rejected_notes = 0;
   ComPtr<ID3D12Fence> fence;
   ComPtr<ID3D12QueryHeap> queries;
   ComPtr<ID3D12Resource> times;
@@ -3525,7 +3534,149 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     info->ClearStoredMessages();
   }
+  // Where the shader finds the components of a texture.
+  static uint32_t Swizzle(const NativeTexture &t, const CachedResource *image) {
+    uint32_t swizzle = 0;
+    const auto format = uint32_t(xenos::GetBaseFormat(t.info.format));
+    for (unsigned c = 0; c < 4; ++c) {
+      auto source = (t.fetch.swizzle >> (c * 3)) & 7;
+      if (source < 4) {
+        if (image && image->native_resolve && image->swap_rb) {
+          if (source == 0)
+            source = 2;
+          else if (source == 2)
+            source = 0;
+        }
+        if (format == 2 || format == 22 || format == 23 || format == 36 ||
+            format == 58)
+          source = 0;
+        else if (format == 49)
+          source = std::min(source, 1);
+      }
+      swizzle |= source << (c * 3);
+    }
+    return swizzle;
+  }
+  D3D12_SAMPLER_DESC Sampler(const rex::gpu::DXBCShader::SamplerBinding &s,
+                             const xenos::RegisterFile &regs) const {
+    auto f = regs.GetTextureFetch(s.fetch_constant);
+    D3D12_SAMPLER_DESC sd{};
+    auto filter = [&](xenos::TextureFilter i, xenos::TextureFilter v) {
+      return uint32_t(i == xenos::TextureFilter::kUseFetchConst ? v : i) == 1;
+    };
+    sd.Filter = D3D12_ENCODE_BASIC_FILTER(
+        filter(s.min_filter, f.min_filter) ? D3D12_FILTER_TYPE_LINEAR
+                                           : D3D12_FILTER_TYPE_POINT,
+        filter(s.mag_filter, f.mag_filter) ? D3D12_FILTER_TYPE_LINEAR
+                                           : D3D12_FILTER_TYPE_POINT,
+        D3D12_FILTER_TYPE_POINT, D3D12_FILTER_REDUCTION_TYPE_STANDARD);
+    xenos::ClampMode clamp_x, clamp_y, clamp_z;
+    xenos::GetClampModesForDimension(f, clamp_x, clamp_y, clamp_z);
+    sd.AddressU = Address(uint32_t(clamp_x));
+    sd.AddressV = Address(uint32_t(clamp_y));
+    sd.AddressW = Address(uint32_t(clamp_z));
+    sd.MaxAnisotropy = 1;
+    // World materials repeat; menus, shadows and full-screen passes clamp
+    // and keep the title's own filter.
+    const auto repeats = [](D3D12_TEXTURE_ADDRESS_MODE mode) {
+      return mode == D3D12_TEXTURE_ADDRESS_MODE_WRAP ||
+             mode == D3D12_TEXTURE_ADDRESS_MODE_MIRROR;
+    };
+    if (const uint32_t level =
+            video_options.anisotropy.load(std::memory_order_relaxed);
+        level > 1 && sd.Filter == D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT &&
+        repeats(sd.AddressU) && repeats(sd.AddressV)) {
+      sd.Filter = D3D12_FILTER_ANISOTROPIC;
+      sd.MaxAnisotropy = level;
+    }
+    sd.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+    sd.MinLOD = 0;
+    sd.MaxLOD = 0;
+    if (uint32_t(f.border_color) == 1)
+      std::fill_n(sd.BorderColor, 4, 1.0f);
+    else if (uint32_t(f.border_color) == 2)
+      sd.BorderColor[0] = sd.BorderColor[2] = 0.5f;
+    else if (uint32_t(f.border_color) == 3)
+      sd.BorderColor[1] = sd.BorderColor[2] = 0.5f;
+    return sd;
+  }
+  // Changes when the guest writes near the vertices of a draw.
+  uint64_t StreamsEpoch(const NativeIronManDraw &in) const {
+    uint64_t latest = 0;
+    for (const auto &stream : in.streams)
+      latest = std::max(latest, texture_watch.RangeEpoch(stream.address, stream.size));
+    return latest;
+  }
+  // Set while the last draw can be done again.
+  bool repeat_possible = false;
+  uint64_t repeat_epoch = 0;
+  // The first and the last but one of the constants of the last draw.
+  rex::gpu::DXBCShaderTranslator::SystemConstants repeat_system{};
+  std::array<uint32_t, 192> repeat_fetch{};
+  // Gives the draw the textures of some slots.
+  void ReplaceTextures(const NativeIronManDraw &in, uint32_t slots, Draw &d) {
+    const auto &regs = *in.registers;
+    std::copy(std::begin(in.system.texture_swizzled_signs),
+              std::end(in.system.texture_swizzled_signs),
+              std::begin(repeat_system.texture_swizzled_signs));
+    repeat_system.textures_resolution_scaled &= ~slots;
+    for (size_t i = 0; i < in.textures.size(); ++i) {
+      const auto &t = in.textures[i];
+      const uint32_t slot = t.binding.fetch_constant;
+      if (!(slots >> slot & 1))
+        continue;
+      auto image = GetTexture(t);
+      if (render_scale > 1 && image && image->native_resolve && !image->guest_resolution)
+        repeat_system.textures_resolution_scaled |= 1u << slot;
+      d.swizzles[i] = Swizzle(t, image.get());
+      d.textures[i] = std::move(image);
+    }
+    for (size_t i = 0; i < in.samplers.size(); ++i)
+      if (slots >> in.samplers[i].fetch_constant & 1)
+        d.samplers[i] = Sampler(in.samplers[i], regs);
+    const uint32_t *fetch =
+        &regs.values[uint32_t(xenos::Register::SHADER_CONSTANT_FETCH_00_0)];
+    for (uint32_t slot = 0; slot < 32; ++slot)
+      if (slots >> slot & 1)
+        std::copy_n(fetch + slot * 6, 6, repeat_fetch.data() + slot * 6);
+    d.constants[0] = constant_store.Add(0, &repeat_system, sizeof(repeat_system));
+    d.constants[4] = constant_store.Add(4, repeat_fetch.data(), sizeof(repeat_fetch));
+  }
+  // The last draw once more, with other constants for its shaders and textures in some
+  // slots. Everything else is as it was, see repeated_draw.h. Gives what IronManRepeatDraw
+  // does.
+  uint32_t Repeat(const NativeIronManDraw &in, uint32_t textures) {
+    if (!repeat_possible)
+      return 1;
+    if (draws.empty() || commands.empty() || commands.back().draw != draws.size() - 1)
+      return 2;
+    if (StreamsEpoch(in) != repeat_epoch)
+      return 3;
+    const size_t last = draws.size() - 1;
+    draws.Append();  // This can move the others.
+    try {
+      Draw &d = draws[last + 1];
+      d = draws[last];
+      d.guest_packet = guest_draws;
+      d.constants[1] = constant_store.Add(1, in.vs_constants.data(),
+                                          in.vs_constants.size() * 4);
+      d.constants[2] = constant_store.Add(2, in.ps_constants.data(),
+                                          in.ps_constants.size() * 4);
+      if (textures)
+        ReplaceTextures(in, textures, d);
+      index_count += d.index_count;
+      Command command;
+      command.draw = last + 1;
+      command.guest_packet = d.guest_packet;
+      commands.push_back(std::move(command));
+    } catch (...) {
+      draws.Drop();
+      throw;
+    }
+    return 0;
+  }
   void Add(const NativeIronManDraw &in) {
+    repeat_possible = false;
     // One draw of 16 is measured and counted 16 times.
     const bool timed = guest_draws % 16 == 0;
     const auto start = timed ? Clock::now() : Clock::time_point{};
@@ -4308,69 +4459,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                      fields.str());
       }
       d.texture_dimensions.push_back(t.binding.dimension);
-      uint32_t swizzle = 0;
-      const auto format = uint32_t(xenos::GetBaseFormat(t.info.format));
-      for (unsigned c = 0; c < 4; ++c) {
-        auto source = (t.fetch.swizzle >> (c * 3)) & 7;
-        if (source < 4) {
-          if (image && image->native_resolve && image->swap_rb) {
-            if (source == 0)
-              source = 2;
-            else if (source == 2)
-              source = 0;
-          }
-          if (format == 2 || format == 22 || format == 23 || format == 36 ||
-              format == 58)
-            source = 0;
-          else if (format == 49)
-            source = std::min(source, 1);
-        }
-        swizzle |= source << (c * 3);
-      }
-      d.swizzles.push_back(swizzle);
+      d.swizzles.push_back(Swizzle(t, image.get()));
     }
-    for (const auto &s : in.samplers) {
-      auto f = regs.GetTextureFetch(s.fetch_constant);
-      D3D12_SAMPLER_DESC sd{};
-      auto filter = [&](xenos::TextureFilter i, xenos::TextureFilter v) {
-        return uint32_t(i == xenos::TextureFilter::kUseFetchConst ? v : i) == 1;
-      };
-      sd.Filter = D3D12_ENCODE_BASIC_FILTER(
-          filter(s.min_filter, f.min_filter) ? D3D12_FILTER_TYPE_LINEAR
-                                             : D3D12_FILTER_TYPE_POINT,
-          filter(s.mag_filter, f.mag_filter) ? D3D12_FILTER_TYPE_LINEAR
-                                             : D3D12_FILTER_TYPE_POINT,
-          D3D12_FILTER_TYPE_POINT, D3D12_FILTER_REDUCTION_TYPE_STANDARD);
-      xenos::ClampMode clamp_x, clamp_y, clamp_z;
-      xenos::GetClampModesForDimension(f, clamp_x, clamp_y, clamp_z);
-      sd.AddressU = Address(uint32_t(clamp_x));
-      sd.AddressV = Address(uint32_t(clamp_y));
-      sd.AddressW = Address(uint32_t(clamp_z));
-      sd.MaxAnisotropy = 1;
-      // World materials repeat; menus, shadows and full-screen passes clamp
-      // and keep the title's own filter.
-      const auto repeats = [](D3D12_TEXTURE_ADDRESS_MODE mode) {
-        return mode == D3D12_TEXTURE_ADDRESS_MODE_WRAP ||
-               mode == D3D12_TEXTURE_ADDRESS_MODE_MIRROR;
-      };
-      if (const uint32_t level =
-              video_options.anisotropy.load(std::memory_order_relaxed);
-          level > 1 && sd.Filter == D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT &&
-          repeats(sd.AddressU) && repeats(sd.AddressV)) {
-        sd.Filter = D3D12_FILTER_ANISOTROPIC;
-        sd.MaxAnisotropy = level;
-      }
-      sd.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-      sd.MinLOD = 0;
-      sd.MaxLOD = 0;
-      if (uint32_t(f.border_color) == 1)
-        std::fill_n(sd.BorderColor, 4, 1.0f);
-      else if (uint32_t(f.border_color) == 2)
-        sd.BorderColor[0] = sd.BorderColor[2] = 0.5f;
-      else if (uint32_t(f.border_color) == 3)
-        sd.BorderColor[1] = sd.BorderColor[2] = 0.5f;
-      d.samplers.push_back(sd);
-    }
+    for (const auto &s : in.samplers)
+      d.samplers.push_back(Sampler(s, regs));
     d.viewport = {float(in.viewport.xy_offset[0]),
                   float(in.viewport.xy_offset[1]),
                   float(in.viewport.xy_extent[0]),
@@ -4456,6 +4548,16 @@ void main(uint3 thread : SV_DispatchThreadID) {
       hud03_candidates.push_back(commands.size());
     commands.push_back(std::move(command));
     rollback.list = nullptr;
+    // Not while something is written down about each draw, nor without a pipeline yet.
+    repeat_possible = d.pipeline && d.alias_clear_kind == NativeAliasClearKind::kNone &&
+                      !suppress_bc1_producer && !d.snapshot_capture && !AuditFrame() && !CaptureWindow() &&
+                      !hud03_probe && !ptc_trace && !texture_probe && !metadata && !audit &&
+                      frame != snapshot_frame;
+    if (repeat_possible) {
+      repeat_epoch = StreamsEpoch(in);
+      repeat_system = system;
+      repeat_fetch = fetch;
+    }
     if (timed) {
       const auto end = Clock::now();
       cache_ms +=
@@ -5046,6 +5148,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
   }
   void InitializeColor(const std::shared_ptr<ColorTarget> &r) {
     if (r && !r->initialized_frame) {
+      undo_colors.push_back(r);
       const float zero[4] = {};
       list->ClearRenderTargetView(r->rtv->GetCPUDescriptorHandleForHeapStart(),
                                   zero, 0, nullptr);
@@ -5107,7 +5210,142 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                 std::memory_order_relaxed);
     scene_meter.valid.store(true, std::memory_order_release);
   }
+  // Direct3D refuses all of a frame for one command that is out of bounds. What this
+  // finds is left out of the frame and noted in rejected-commands.txt.
+  void NoteRejected(const std::string &what) {
+    if (rejected_notes >= 60)
+      return;
+    std::ofstream record(output / "rejected-commands.txt", std::ios::app);
+    record << "frame=" << render_frame << ' ' << what << '\n';
+    ++rejected_notes;
+  }
+  static bool ValidViewport(const D3D12_VIEWPORT &v) {
+    return std::isfinite(v.TopLeftX) && std::isfinite(v.TopLeftY) &&
+           v.Width >= 0 && v.Height >= 0 &&
+           v.TopLeftX >= float(D3D12_VIEWPORT_BOUNDS_MIN) &&
+           v.TopLeftY >= float(D3D12_VIEWPORT_BOUNDS_MIN) &&
+           v.TopLeftX + v.Width <= float(D3D12_VIEWPORT_BOUNDS_MAX) &&
+           v.TopLeftY + v.Height <= float(D3D12_VIEWPORT_BOUNDS_MAX) &&
+           v.MinDepth >= 0 && v.MinDepth <= 1 && v.MaxDepth >= 0 &&
+           v.MaxDepth <= 1;
+  }
+  // Copies `box` of an image, or all of it without one, to x, y of another.
+  void CopyImage(ID3D12Resource *to, uint32_t x, uint32_t y,
+                 ID3D12Resource *from, const D3D12_BOX *box) {
+    const auto a = to->GetDesc(), b = from->GetDesc();
+    const bool fits =
+        to != from && a.Format == b.Format &&
+        a.SampleDesc.Count == b.SampleDesc.Count &&
+        (box ? box->left < box->right && box->top < box->bottom &&
+                   box->right <= b.Width && box->bottom <= b.Height &&
+                   uint64_t(x) + box->right - box->left <= a.Width &&
+                   uint64_t(y) + box->bottom - box->top <= a.Height
+             : a.Width == b.Width && a.Height == b.Height);
+    if (!fits) {
+      std::ostringstream what;
+      what << "copy same=" << (to == from) << " to=" << a.Width << 'x' << a.Height
+           << " format=" << uint32_t(a.Format) << " at=" << x << ',' << y
+           << " from=" << b.Width << 'x' << b.Height
+           << " format=" << uint32_t(b.Format);
+      if (box)
+        what << " box=" << box->left << ',' << box->top << ',' << box->right
+             << ',' << box->bottom;
+      NoteRejected(what.str());
+      return;
+    }
+    if (!box) {
+      list->CopyResource(to, from);
+      return;
+    }
+    D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+    dst.pResource = to;
+    src.pResource = from;
+    dst.Type = src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    list->CopyTextureRegion(&dst, x, y, 0, &src, box);
+  }
+  // Direct3D refused the frame, so nothing in it happened. Takes back what was noted as
+  // done, starts a new list and lets the game go on with the next frame.
+  void LoseFrame(Frame &f, HRESULT error) {
+    Check(device->GetDeviceRemovedReason(), "Close list, device removed");
+    if (++lost_in_row > 240)
+      Check(error, "Close list");
+    if (++lost_frames <= 5) {
+      std::ofstream record(output / "rejected-commands.txt", std::ios::app);
+      record << "frame=" << render_frame << " LOST hresult=" << uint32_t(error)
+             << " draws=" << job.draws.size() << '\n';
+      for (const auto &c : job.commands) {
+        if (c.draw != SIZE_MAX)
+          continue;
+        record << "  resolve at=" << c.guest_packet << " s=" << c.sx << ',' << c.sy
+               << " d=" << c.dx << ',' << c.dy << " size=" << c.width << 'x'
+               << c.height << " crop=" << bool(c.crop_source)
+               << " previous=" << bool(c.previous) << " exposure=" << c.exposure
+               << " clear=" << c.clear_color << c.clear_depth << c.clear_sparse;
+        if (c.resolve)
+          record << " image=" << c.resolve->width << 'x' << c.resolve->height
+                 << " format=" << uint32_t(c.resolve->format);
+        if (c.color_target)
+          record << " color=" << c.color_target->width << 'x'
+                 << c.color_target->height;
+        if (c.clear_depth)
+          record << " depth=" << c.depth;
+        record << '\n';
+      }
+      std::set<std::array<float, 10>> seen;
+      for (size_t i = 0; i < job.draws.size(); ++i) {
+        const auto &d = job.draws[i];
+        const auto &v = d.viewport;
+        const std::array<float, 10> key{
+            v.TopLeftX, v.TopLeftY, v.Width, v.Height, v.MinDepth, v.MaxDepth,
+            float(d.scissor.left), float(d.scissor.top), float(d.scissor.right),
+            float(d.scissor.bottom)};
+        if (!d.pipeline || !d.index_count)
+          record << "  draw=" << i << " pipeline=" << bool(d.pipeline)
+                 << " indices=" << d.index_count << '\n';
+        if (!seen.insert(key).second)
+          continue;
+        record << "  draw=" << i << " viewport,scissor=";
+        for (float value : key)
+          record << value << ' ';
+        record << '\n';
+      }
+    }
+    for (size_t i = undo.size(); i-- > 0;) {
+      auto &u = undo[i];
+      u.resource->State() = u.state;
+      if (u.upload) {
+        u.resource->upload = std::move(u.upload);
+        u.resource->ready = false;
+      }
+    }
+    for (auto &target : undo_colors)
+      target->initialized_frame = 0;
+    f.untile_source.Reset();
+    f.untile_scratch.Reset();
+    f.untile_source_size = f.untile_size = 0;
+    f.untile_source_readable = false;
+    f.meter_recorded = false;
+    Check(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                         IID_PPV_ARGS(&f.allocator)),
+          "Allocator");
+    list.Reset();
+    Check(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                    f.allocator.Get(), nullptr,
+                                    IID_PPV_ARGS(&list)),
+          "List");
+    list->Close();
+    undo.clear();
+    undo_colors.clear();
+  }
   void ExecuteResolve(Command &cmd, Frame &f, uint32_t &view_index) {
+    if ((cmd.resolve && (!cmd.resolve->gpu || !cmd.resolve->clear_uav)) ||
+        (cmd.crop_source && !cmd.crop_source->gpu) ||
+        (cmd.previous && !cmd.previous->gpu)) {
+      NoteRejected("resolve without an image");
+      return;
+    }
+    if (cmd.resolve)
+      undo.push_back({cmd.resolve, cmd.resolve->State(), nullptr});
     if (cmd.crop_source) {
       auto &image = *cmd.resolve;
       f.keep.push_back(cmd.resolve);
@@ -5125,19 +5363,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 D3D12_RESOURCE_STATE_COPY_SOURCE);
         if (image.width == cmd.previous->width &&
             image.height == cmd.previous->height)
-          list->CopyResource(image.gpu.Get(), cmd.previous->gpu.Get());
+          CopyImage(image.gpu.Get(), 0, 0, cmd.previous->gpu.Get(), nullptr);
         else {
-          D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
-          dst.pResource = image.gpu.Get();
-          src.pResource = cmd.previous->gpu.Get();
-          dst.Type = src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
           D3D12_BOX region{0,
                            0,
                            0,
                            std::min(image.width, cmd.previous->width) * render_scale,
                            std::min(image.height, cmd.previous->height) * render_scale,
                            1};
-          list->CopyTextureRegion(&dst, 0, 0, 0, &src, &region);
+          CopyImage(image.gpu.Get(), 0, 0, cmd.previous->gpu.Get(), &region);
         }
         Barrier(list.Get(), cmd.previous->gpu.Get(),
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -5163,15 +5397,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_COPY_DEST);
       }
-      D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
-      src.pResource = cmd.crop_source->gpu.Get();
-      dst.pResource = image.gpu.Get();
-      src.Type = dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
       D3D12_BOX box{0, 0, 0, cmd.width * render_scale,
                     cmd.height * render_scale, 1};
       if (cmd.width && cmd.height)
-        list->CopyTextureRegion(&dst, cmd.dx * render_scale,
-                                cmd.dy * render_scale, 0, &src, &box);
+        CopyImage(image.gpu.Get(), cmd.dx * render_scale, cmd.dy * render_scale,
+                  cmd.crop_source->gpu.Get(), &box);
       Barrier(list.Get(), cmd.crop_source->gpu.Get(),
               D3D12_RESOURCE_STATE_COPY_SOURCE,
               D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -5239,19 +5469,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 D3D12_RESOURCE_STATE_COPY_SOURCE);
         if (image.width == cmd.previous->width &&
             image.height == cmd.previous->height)
-          list->CopyResource(image.gpu.Get(), cmd.previous->gpu.Get());
+          CopyImage(image.gpu.Get(), 0, 0, cmd.previous->gpu.Get(), nullptr);
         else {
-          D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
-          dst.pResource = image.gpu.Get();
-          src.pResource = cmd.previous->gpu.Get();
-          dst.Type = src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
           D3D12_BOX region{0,
                            0,
                            0,
                            std::min(image.width, cmd.previous->width) * render_scale,
                            std::min(image.height, cmd.previous->height) * render_scale,
                            1};
-          list->CopyTextureRegion(&dst, 0, 0, 0, &src, &region);
+          CopyImage(image.gpu.Get(), 0, 0, cmd.previous->gpu.Get(), &region);
         }
         Barrier(list.Get(), cmd.previous->gpu.Get(),
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -5298,11 +5524,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
       } else {
         Barrier(list.Get(), source, source_state,
                 D3D12_RESOURCE_STATE_COPY_SOURCE);
-        D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
-        dst.pResource = image.gpu.Get();
-        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        src.pResource = source;
-        src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
         D3D12_BOX box{cmd.sx * render_scale,
                       cmd.sy * render_scale,
                       0,
@@ -5310,8 +5531,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
                       (cmd.sy + cmd.height) * render_scale,
                       1};
         if (cmd.width && cmd.height)
-          list->CopyTextureRegion(&dst, cmd.dx * render_scale,
-                                  cmd.dy * render_scale, 0, &src, &box);
+          CopyImage(image.gpu.Get(), cmd.dx * render_scale,
+                    cmd.dy * render_scale, source, &box);
         Barrier(list.Get(), image.gpu.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_GENERIC_READ);
         Barrier(list.Get(), source, D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -5361,6 +5582,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
     f.keep.push_back(r);
     if (r->ready)
       return;
+    if (!r->upload || !r->gpu) {
+      NoteRejected("upload without memory");
+      return;
+    }
+    undo.push_back({r, r->State(), r->upload});
     if (r->texture) {
       if (r->State() != D3D12_RESOURCE_STATE_COPY_DEST)
         Barrier(list.Get(), r->gpu.Get(), r->State(),
@@ -6262,6 +6488,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
             .count();
     Check(f.allocator->Reset(), "Reset allocator");
     Check(list->Reset(f.allocator.Get(), nullptr), "Reset list");
+    undo.clear();
+    undo_colors.clear();
     list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 2);
     const auto upload_record_start = Clock::now();
     double resolve_record_ms = 0, constant_copy_ms = 0,
@@ -6536,6 +6764,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
         scaled.TopLeftY *= float(render_scale);
         scaled.Width *= float(render_scale);
         scaled.Height *= float(render_scale);
+        if (!ValidViewport(scaled)) {
+          std::ostringstream what;
+          what << "viewport packet=" << d.guest_packet << " at=" << scaled.TopLeftX
+               << ',' << scaled.TopLeftY << " size=" << scaled.Width << 'x'
+               << scaled.Height << " depth=" << scaled.MinDepth << ','
+               << scaled.MaxDepth;
+          NoteRejected(what.str());
+          continue;
+        }
         list->RSSetViewports(1, &scaled);
         bound_viewport = d.viewport;
       }
@@ -7103,7 +7340,14 @@ void main(uint3 thread : SV_DispatchThreadID) {
             screenshot ? D3D12_RESOURCE_STATE_COPY_SOURCE
                        : D3D12_RESOURCE_STATE_RENDER_TARGET,
             D3D12_RESOURCE_STATE_PRESENT);
-    Check(list->Close(), "Close list");
+    if (const HRESULT closed = list->Close(); FAILED(closed)) {
+      LoseFrame(f, closed);
+      return;
+    }
+    lost_in_row = 0;
+    // These would keep the images from being used again.
+    undo.clear();
+    undo_colors.clear();
     ID3D12CommandList *submission[] = {list.Get()};
     queue->ExecuteCommandLists(1, submission);
     Check(queue->Signal(fence.Get(), next_fence), "Signal");
@@ -8092,6 +8336,27 @@ extern "C" void IronManDraw(const NativeIronManDraw *draw) {
     std::fprintf(stderr, "NATIVE_FATAL draw: %s\n", e.what());
     ++renderer.skipped[1];
   }
+}
+extern "C" uint32_t IronManRepeatDraw(const NativeIronManDraw *draw,
+                                      const IronManDrawInfo *info, uint32_t textures) {
+  if (renderer_failed.load(std::memory_order_acquire) || !renderer.repeat_possible)
+    return 1;
+  uint32_t result = 1;
+  try {
+    ++renderer.guest_draws;
+    result = renderer.Repeat(*draw, textures);
+    if (!result) {
+      renderer.indexed_draws += info->indexed;
+      ++renderer.primitive_counts[info->primitive];
+      return 0;
+    }
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "NATIVE_FATAL repeated draw: %s\n", e.what());
+  }
+  // The whole draw counts itself.
+  --renderer.guest_draws;
+  renderer.repeat_possible = false;
+  return result;
 }
 extern "C" bool IronManResolve(const NativeIronManResolve *request) {
   if (renderer_failed.load(std::memory_order_acquire))

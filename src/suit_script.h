@@ -17,6 +17,7 @@
 
 #include "long_beach_script.h"
 #include "cheat_script.h"
+#include "frame_rate_script.h"
 #include "script_edit.h"
 
 namespace ironman::suits {
@@ -320,6 +321,12 @@ inline constexpr std::array kPackageLoader = {
 // The Ultimate suit's package is not in the folder of the title. A save game can
 // still name the suit when the package is gone.
 inline constexpr std::array kDirector = {
+    // The files of the next level are read ahead, see warm_files.h. The menu is one too.
+    Edit{R"lua(function Director:LaunchLevel()
+)lua",
+         R"lua(function Director:LaunchLevel()
+	stringTable.lookup("pcvideo:note loading " .. tostring(self.NextLevelLoadEvent.LevelName))
+)lua"},
     // For the log, so that a report can be matched to a level.
     Edit{R"lua(	self.ironMan.self:IronManSetup( id, m, suitRegTree:getValueAsString() )
 )lua",
@@ -502,7 +509,7 @@ inline constexpr std::array kSuitProfile = {
 };
 
 // One script takes one list of edits, and these have some for other features.
-inline constexpr auto kBody = Join(kSuitBody, cheats::kBody);
+inline constexpr auto kBody = Join(Join(kSuitBody, cheats::kBody), frame_rate_script::kBody);
 inline constexpr auto kScreen = Join(kSuitScreen, long_beach::kBriefing);
 inline constexpr auto kProfile = Join(kSuitProfile, long_beach::kProfile);
 

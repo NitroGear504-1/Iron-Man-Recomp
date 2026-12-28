@@ -95,11 +95,20 @@ inline void Entity(const uint8_t *base, uint32_t object,
       << F32(base, object + 272) << ',' << F32(base, object + 276) << ','
       << F32(base, object + 280) << '\n';
 }
+// One step of the physics is never longer than a frame of the console, since fast
+// bodies can go through walls otherwise. A longer frame gets several steps.
+inline constexpr float kPhysicsStep = 1.0f / 60.0f;
+inline int PhysicsSteps(float delta) {
+  if (!ironman_tick::SafeSimulation() || !std::isfinite(delta))
+    return 1;
+  // A frame at 59 FPS does not need two.
+  return std::clamp(int(std::ceil(delta / kPhysicsStep - 0.1f)), 1, 8);
+}
 inline float PhysicsDelta(float requested, uint32_t pc) {
   const float safe =
       ironman_tick::SafeSimulation()
           ? std::clamp(std::isfinite(requested) ? requested : 0.0f, 0.0f,
-                       1.0f / 60.0f)
+                       kPhysicsStep * 1.1f)
           : requested;
   IronManManualPhysicsGuard(pc, requested, safe);
   if (TraceEnabled()) {
