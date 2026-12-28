@@ -30,11 +30,13 @@
 #include "button_icons.h"
 #include "runtime/frame_rate.h"
 #include "cheat_script.h"
+#include "difficulty_script.h"
 #include "frame_rate_script.h"
 #include "long_beach_script.h"
 #include "popup_script.h"
 #include "suit_script.h"
 #include "video_menu_script.h"
+#include "warm_files.h"
 
 namespace ironman {
 namespace {
@@ -44,7 +46,8 @@ constexpr auto kLabels =
          cheats::kLabels);
 constexpr auto kScripts =
     Join(Join(Join(video_menu::kScripts, suits::kScripts), long_beach::kScripts),
-         Join(Join(popup::kScripts, video_menu::kControllerScripts), frame_rate_script::kScripts));
+         Join(Join(popup::kScripts, video_menu::kControllerScripts),
+              Join(frame_rate_script::kScripts, difficulty::kScripts)));
 
 struct Choice {
   std::string_view value;  // As in IronMan.toml.
@@ -191,6 +194,8 @@ std::string Answer(std::string_view request) {
   if (verb == "notice") return restart_notice.exchange(false) ? "1" : "0";
   if (verb == "note") {
     REXLOG_INFO("IronMan: {}", request);
+    if (const std::string_view what = NextWord(request); what == "level" || what == "loading")
+      WarmLevel(NextWord(request));
     return "1";
   }
   if (verb == "ultimate") return HasUltimateSuit() ? "1" : "0";

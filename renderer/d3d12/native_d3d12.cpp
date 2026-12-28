@@ -930,6 +930,15 @@ struct Renderer {
   ComPtr<ID3D12DescriptorHeap> rtv, dsv;
   ComPtr<ID3D12RootSignature> root;
   ComPtr<ID3D12GraphicsCommandList> list;
+  // What the frame that is recorded changed so far, in case it is lost.
+  struct Undo {
+    std::shared_ptr<CachedResource> resource;
+    D3D12_RESOURCE_STATES state;
+    ComPtr<ID3D12Resource> upload;
+  };
+  std::vector<Undo> undo;
+  std::vector<std::shared_ptr<ColorTarget>> undo_colors;
+  uint32_t lost_in_row = 0, lost_frames = 0, rejected_notes = 0;
   ComPtr<ID3D12Fence> fence;
   ComPtr<ID3D12QueryHeap> queries;
   ComPtr<ID3D12Resource> times;
@@ -5046,6 +5055,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
   }
   void InitializeColor(const std::shared_ptr<ColorTarget> &r) {
     if (r && !r->initialized_frame) {
+      undo_colors.push_back(r);
       const float zero[4] = {};
       list->ClearRenderTargetView(r->rtv->GetCPUDescriptorHandleForHeapStart(),
                                   zero, 0, nullptr);
@@ -5107,7 +5117,142 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                 std::memory_order_relaxed);
     scene_meter.valid.store(true, std::memory_order_release);
   }
+  // Direct3D refuses all of a frame for one command that is out of bounds. What this
+  // finds is left out of the frame and noted in rejected-commands.txt.
+  void NoteRejected(const std::string &what) {
+    if (rejected_notes >= 60)
+      return;
+    std::ofstream record(output / "rejected-commands.txt", std::ios::app);
+    record << "frame=" << render_frame << ' ' << what << '\n';
+    ++rejected_notes;
+  }
+  static bool ValidViewport(const D3D12_VIEWPORT &v) {
+    return std::isfinite(v.TopLeftX) && std::isfinite(v.TopLeftY) &&
+           v.Width >= 0 && v.Height >= 0 &&
+           v.TopLeftX >= float(D3D12_VIEWPORT_BOUNDS_MIN) &&
+           v.TopLeftY >= float(D3D12_VIEWPORT_BOUNDS_MIN) &&
+           v.TopLeftX + v.Width <= float(D3D12_VIEWPORT_BOUNDS_MAX) &&
+           v.TopLeftY + v.Height <= float(D3D12_VIEWPORT_BOUNDS_MAX) &&
+           v.MinDepth >= 0 && v.MinDepth <= 1 && v.MaxDepth >= 0 &&
+           v.MaxDepth <= 1;
+  }
+  // Copies `box` of an image, or all of it without one, to x, y of another.
+  void CopyImage(ID3D12Resource *to, uint32_t x, uint32_t y,
+                 ID3D12Resource *from, const D3D12_BOX *box) {
+    const auto a = to->GetDesc(), b = from->GetDesc();
+    const bool fits =
+        to != from && a.Format == b.Format &&
+        a.SampleDesc.Count == b.SampleDesc.Count &&
+        (box ? box->left < box->right && box->top < box->bottom &&
+                   box->right <= b.Width && box->bottom <= b.Height &&
+                   uint64_t(x) + box->right - box->left <= a.Width &&
+                   uint64_t(y) + box->bottom - box->top <= a.Height
+             : a.Width == b.Width && a.Height == b.Height);
+    if (!fits) {
+      std::ostringstream what;
+      what << "copy same=" << (to == from) << " to=" << a.Width << 'x' << a.Height
+           << " format=" << uint32_t(a.Format) << " at=" << x << ',' << y
+           << " from=" << b.Width << 'x' << b.Height
+           << " format=" << uint32_t(b.Format);
+      if (box)
+        what << " box=" << box->left << ',' << box->top << ',' << box->right
+             << ',' << box->bottom;
+      NoteRejected(what.str());
+      return;
+    }
+    if (!box) {
+      list->CopyResource(to, from);
+      return;
+    }
+    D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+    dst.pResource = to;
+    src.pResource = from;
+    dst.Type = src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    list->CopyTextureRegion(&dst, x, y, 0, &src, box);
+  }
+  // Direct3D refused the frame, so nothing in it happened. Takes back what was noted as
+  // done, starts a new list and lets the game go on with the next frame.
+  void LoseFrame(Frame &f, HRESULT error) {
+    Check(device->GetDeviceRemovedReason(), "Close list, device removed");
+    if (++lost_in_row > 240)
+      Check(error, "Close list");
+    if (++lost_frames <= 5) {
+      std::ofstream record(output / "rejected-commands.txt", std::ios::app);
+      record << "frame=" << render_frame << " LOST hresult=" << uint32_t(error)
+             << " draws=" << job.draws.size() << '\n';
+      for (const auto &c : job.commands) {
+        if (c.draw != SIZE_MAX)
+          continue;
+        record << "  resolve at=" << c.guest_packet << " s=" << c.sx << ',' << c.sy
+               << " d=" << c.dx << ',' << c.dy << " size=" << c.width << 'x'
+               << c.height << " crop=" << bool(c.crop_source)
+               << " previous=" << bool(c.previous) << " exposure=" << c.exposure
+               << " clear=" << c.clear_color << c.clear_depth << c.clear_sparse;
+        if (c.resolve)
+          record << " image=" << c.resolve->width << 'x' << c.resolve->height
+                 << " format=" << uint32_t(c.resolve->format);
+        if (c.color_target)
+          record << " color=" << c.color_target->width << 'x'
+                 << c.color_target->height;
+        if (c.clear_depth)
+          record << " depth=" << c.depth;
+        record << '\n';
+      }
+      std::set<std::array<float, 10>> seen;
+      for (size_t i = 0; i < job.draws.size(); ++i) {
+        const auto &d = job.draws[i];
+        const auto &v = d.viewport;
+        const std::array<float, 10> key{
+            v.TopLeftX, v.TopLeftY, v.Width, v.Height, v.MinDepth, v.MaxDepth,
+            float(d.scissor.left), float(d.scissor.top), float(d.scissor.right),
+            float(d.scissor.bottom)};
+        if (!d.pipeline || !d.index_count)
+          record << "  draw=" << i << " pipeline=" << bool(d.pipeline)
+                 << " indices=" << d.index_count << '\n';
+        if (!seen.insert(key).second)
+          continue;
+        record << "  draw=" << i << " viewport,scissor=";
+        for (float value : key)
+          record << value << ' ';
+        record << '\n';
+      }
+    }
+    for (size_t i = undo.size(); i-- > 0;) {
+      auto &u = undo[i];
+      u.resource->State() = u.state;
+      if (u.upload) {
+        u.resource->upload = std::move(u.upload);
+        u.resource->ready = false;
+      }
+    }
+    for (auto &target : undo_colors)
+      target->initialized_frame = 0;
+    f.untile_source.Reset();
+    f.untile_scratch.Reset();
+    f.untile_source_size = f.untile_size = 0;
+    f.untile_source_readable = false;
+    f.meter_recorded = false;
+    Check(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                         IID_PPV_ARGS(&f.allocator)),
+          "Allocator");
+    list.Reset();
+    Check(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                    f.allocator.Get(), nullptr,
+                                    IID_PPV_ARGS(&list)),
+          "List");
+    list->Close();
+    undo.clear();
+    undo_colors.clear();
+  }
   void ExecuteResolve(Command &cmd, Frame &f, uint32_t &view_index) {
+    if ((cmd.resolve && (!cmd.resolve->gpu || !cmd.resolve->clear_uav)) ||
+        (cmd.crop_source && !cmd.crop_source->gpu) ||
+        (cmd.previous && !cmd.previous->gpu)) {
+      NoteRejected("resolve without an image");
+      return;
+    }
+    if (cmd.resolve)
+      undo.push_back({cmd.resolve, cmd.resolve->State(), nullptr});
     if (cmd.crop_source) {
       auto &image = *cmd.resolve;
       f.keep.push_back(cmd.resolve);
@@ -5125,19 +5270,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 D3D12_RESOURCE_STATE_COPY_SOURCE);
         if (image.width == cmd.previous->width &&
             image.height == cmd.previous->height)
-          list->CopyResource(image.gpu.Get(), cmd.previous->gpu.Get());
+          CopyImage(image.gpu.Get(), 0, 0, cmd.previous->gpu.Get(), nullptr);
         else {
-          D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
-          dst.pResource = image.gpu.Get();
-          src.pResource = cmd.previous->gpu.Get();
-          dst.Type = src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
           D3D12_BOX region{0,
                            0,
                            0,
                            std::min(image.width, cmd.previous->width) * render_scale,
                            std::min(image.height, cmd.previous->height) * render_scale,
                            1};
-          list->CopyTextureRegion(&dst, 0, 0, 0, &src, &region);
+          CopyImage(image.gpu.Get(), 0, 0, cmd.previous->gpu.Get(), &region);
         }
         Barrier(list.Get(), cmd.previous->gpu.Get(),
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -5163,15 +5304,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_COPY_DEST);
       }
-      D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
-      src.pResource = cmd.crop_source->gpu.Get();
-      dst.pResource = image.gpu.Get();
-      src.Type = dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
       D3D12_BOX box{0, 0, 0, cmd.width * render_scale,
                     cmd.height * render_scale, 1};
       if (cmd.width && cmd.height)
-        list->CopyTextureRegion(&dst, cmd.dx * render_scale,
-                                cmd.dy * render_scale, 0, &src, &box);
+        CopyImage(image.gpu.Get(), cmd.dx * render_scale, cmd.dy * render_scale,
+                  cmd.crop_source->gpu.Get(), &box);
       Barrier(list.Get(), cmd.crop_source->gpu.Get(),
               D3D12_RESOURCE_STATE_COPY_SOURCE,
               D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -5239,19 +5376,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 D3D12_RESOURCE_STATE_COPY_SOURCE);
         if (image.width == cmd.previous->width &&
             image.height == cmd.previous->height)
-          list->CopyResource(image.gpu.Get(), cmd.previous->gpu.Get());
+          CopyImage(image.gpu.Get(), 0, 0, cmd.previous->gpu.Get(), nullptr);
         else {
-          D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
-          dst.pResource = image.gpu.Get();
-          src.pResource = cmd.previous->gpu.Get();
-          dst.Type = src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
           D3D12_BOX region{0,
                            0,
                            0,
                            std::min(image.width, cmd.previous->width) * render_scale,
                            std::min(image.height, cmd.previous->height) * render_scale,
                            1};
-          list->CopyTextureRegion(&dst, 0, 0, 0, &src, &region);
+          CopyImage(image.gpu.Get(), 0, 0, cmd.previous->gpu.Get(), &region);
         }
         Barrier(list.Get(), cmd.previous->gpu.Get(),
                 D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -5298,11 +5431,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
       } else {
         Barrier(list.Get(), source, source_state,
                 D3D12_RESOURCE_STATE_COPY_SOURCE);
-        D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
-        dst.pResource = image.gpu.Get();
-        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        src.pResource = source;
-        src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
         D3D12_BOX box{cmd.sx * render_scale,
                       cmd.sy * render_scale,
                       0,
@@ -5310,8 +5438,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
                       (cmd.sy + cmd.height) * render_scale,
                       1};
         if (cmd.width && cmd.height)
-          list->CopyTextureRegion(&dst, cmd.dx * render_scale,
-                                  cmd.dy * render_scale, 0, &src, &box);
+          CopyImage(image.gpu.Get(), cmd.dx * render_scale,
+                    cmd.dy * render_scale, source, &box);
         Barrier(list.Get(), image.gpu.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_GENERIC_READ);
         Barrier(list.Get(), source, D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -5361,6 +5489,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
     f.keep.push_back(r);
     if (r->ready)
       return;
+    if (!r->upload || !r->gpu) {
+      NoteRejected("upload without memory");
+      return;
+    }
+    undo.push_back({r, r->State(), r->upload});
     if (r->texture) {
       if (r->State() != D3D12_RESOURCE_STATE_COPY_DEST)
         Barrier(list.Get(), r->gpu.Get(), r->State(),
@@ -6262,6 +6395,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
             .count();
     Check(f.allocator->Reset(), "Reset allocator");
     Check(list->Reset(f.allocator.Get(), nullptr), "Reset list");
+    undo.clear();
+    undo_colors.clear();
     list->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, slot * 2);
     const auto upload_record_start = Clock::now();
     double resolve_record_ms = 0, constant_copy_ms = 0,
@@ -6536,6 +6671,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
         scaled.TopLeftY *= float(render_scale);
         scaled.Width *= float(render_scale);
         scaled.Height *= float(render_scale);
+        if (!ValidViewport(scaled)) {
+          std::ostringstream what;
+          what << "viewport packet=" << d.guest_packet << " at=" << scaled.TopLeftX
+               << ',' << scaled.TopLeftY << " size=" << scaled.Width << 'x'
+               << scaled.Height << " depth=" << scaled.MinDepth << ','
+               << scaled.MaxDepth;
+          NoteRejected(what.str());
+          continue;
+        }
         list->RSSetViewports(1, &scaled);
         bound_viewport = d.viewport;
       }
@@ -7103,7 +7247,14 @@ void main(uint3 thread : SV_DispatchThreadID) {
             screenshot ? D3D12_RESOURCE_STATE_COPY_SOURCE
                        : D3D12_RESOURCE_STATE_RENDER_TARGET,
             D3D12_RESOURCE_STATE_PRESENT);
-    Check(list->Close(), "Close list");
+    if (const HRESULT closed = list->Close(); FAILED(closed)) {
+      LoseFrame(f, closed);
+      return;
+    }
+    lost_in_row = 0;
+    // These would keep the images from being used again.
+    undo.clear();
+    undo_colors.clear();
     ID3D12CommandList *submission[] = {list.Get()};
     queue->ExecuteCommandLists(1, submission);
     Check(queue->Signal(fence.Get(), next_fence), "Signal");

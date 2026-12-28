@@ -35,8 +35,8 @@ class FrameClock {
     raw = std::clamp(raw, 0.0, kLongest);
     double step = raw;
     // A frame that comes a little late at a high rate is not a lost one.
-    const bool late = raw > average_ * 1.5 && raw > average_ + 0.004;
-    if (late || raw * 1.5 < average_ - 0.004) {
+    const bool late = raw > average_ * 1.5 && raw > average_ + 0.003;
+    if (late || raw * 1.5 < average_ - 0.003) {
       // A lost frame counts for as long as it was. When more follow, this is the new rate.
       if (++unusual_ > 3) {
         average_ = raw;
@@ -48,15 +48,15 @@ class FrameClock {
       // At the chosen rate all steps are the same, to the last digit. The title compares
       // what moved in one frame with the frame before, see camera_motion.h. A slower
       // computer gets the average.
-      steady_ = std::abs(average_ - interval) < (steady_ ? 0.2 : 0.06) * interval;
+      steady_ = std::abs(average_ - interval) < (steady_ ? 0.05 : 0.02) * interval;
       step = steady_ ? interval : average_;
+      // What the even steps leave out or add goes into later ones, but only little by
+      // little. All of it at once makes everything that moves jump ahead: the hero in
+      // flight, whenever the frame rate dipped. At the chosen rate it waits until it is
+      // more than two frames.
+      if (!steady_ || std::abs(debt_) > 2 * interval)
+        step += std::clamp(0.05 * debt_, -kRepay * step, kRepay * step);
     }
-    // What the even steps leave out or add goes into later ones, little by little, and at
-    // the chosen rate only once it is more than two frames.
-    if (!steady_)
-      step = std::max(0.0, step + 0.1 * debt_);
-    else if (std::abs(debt_) > 2 * interval)
-      step += std::clamp(debt_, -0.02 * interval, 0.02 * interval);
     debt_ = std::clamp(debt_ + raw - step, -kLongest, kLongest);
     return std::min(step, kLongest);
   }
@@ -65,6 +65,8 @@ class FrameClock {
   static constexpr double kGap = 0.25;
   // The title has a 20 FPS mode of its own, and no longer steps than that.
   static constexpr double kLongest = 1.0 / 20;
+  // The most that a step makes up for others, as a part of it.
+  static constexpr double kRepay = 0.04;
   double average_ = 1.0 / 60, debt_ = 0;
   int unusual_ = 0;
   bool steady_ = true;

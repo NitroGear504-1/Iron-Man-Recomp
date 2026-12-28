@@ -225,7 +225,7 @@ $taskEven=@(
  # How gunships and other hovering enemies turn, lean and come up to speed.
  @{Symbol='sub_822C56C8';Loads=@('f20,-21640(r11)=Blend','f27,-21644(r11)=Blend','f12,0(r24)=Blend','f12,-22200(r11)=Blend')},
  @{Symbol='sub_822C7EC8';Loads=@('f13,-16688(r11)=Blend','f12,-21128(r11)=Blend','f12,-21640(r11)=Blend')},
- @{Symbol='sub_822C43C0';Loads=@('f13,17412(r11)=Keep')},
+ @{Symbol='sub_822C43C0';Loads=@('f13,17412(r11)=Keep');Hooked=$true},
  # How the hero stops spinning, and how he drifts while he hovers.
  @{Symbol='sub_822BC718';Loads=@('f1,-22200(r9)=Blend');Hooked=$true},
  @{Symbol='sub_822BE280';Loads=@('f27,-2112(r28)=Push','f26,-21536(r11)=Keep')},

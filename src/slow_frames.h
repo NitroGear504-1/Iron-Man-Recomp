@@ -6,9 +6,9 @@
 
 namespace ironman {
 
-// Waits for a run of slow frames, then notes what the busiest threads are doing
-// for a second and writes it to slow-frames.txt in the folder of the logs. While
-// the game runs well it only counts frames.
+// Waits for a single frame that takes much longer than the others, notes what every thread
+// does while it lasts, and writes it to slow-frames.txt in the folder of the logs. While the
+// game runs well it only counts frames. Only with IRONMAN_SLOW_FRAMES=1.
 void WatchSlowFrames(std::stop_token stop);
 
 }  // namespace ironman

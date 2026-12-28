@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The hero's animations in the air do not end quite as they begin, and some poses follow
+// others at once: the flaps on his legs turn by 5 degrees in a single frame every two
+// seconds. More frames make that easier to see. This finds a bone that turns or moves much
+// more in one frame than in those before, keeps it where it was, and lets it go to its new
+// place over kLength.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace ironman {
+
+using Rows = std::array<std::array<float, 3>, 3>;
+using Offset = std::array<float, 3>;
+
+inline Rows Multiply(const Rows& a, const Rows& b) {
+  Rows out{};
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 3; ++c)
+      for (int k = 0; k < 3; ++k) out[r][c] += a[r][k] * b[k][c];
+  return out;
+}
+// The other way round, for matrices that only turn.
+inline Rows Inverse(const Rows& a) {
+  Rows out;
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 3; ++c) out[r][c] = a[c][r];
+  return out;
+}
+// A turn as its axis, as long as its angle. For the small ones of a jump, less than half a
+// turn.
+inline Offset ToAxis(const Rows& m) {
+  const Offset twice = {m[1][2] - m[2][1], m[2][0] - m[0][2], m[0][1] - m[1][0]};
+  const float sine = std::sqrt(twice[0] * twice[0] + twice[1] * twice[1] + twice[2] * twice[2]) / 2;
+  const float angle = std::atan2(sine, (m[0][0] + m[1][1] + m[2][2] - 1) / 2);
+  const float scale = sine > 1e-6f ? angle / (2 * sine) : 0.5f;
+  return {twice[0] * scale, twice[1] * scale, twice[2] * scale};
+}
+inline Rows FromAxis(const Offset& v) {
+  const float angle = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+  if (angle < 1e-7f) return {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+  const float x = v[0] / angle, y = v[1] / angle, z = v[2] / angle;
+  const float c = std::cos(angle), s = std::sin(angle), t = 1 - c;
+  return {{{t * x * x + c, t * x * y + s * z, t * x * z - s * y},
+           {t * x * y - s * z, t * y * y + c, t * y * z + s * x},
+           {t * x * z + s * y, t * y * z - s * x, t * z * z + c}}};
+}
+inline float Length(const Offset& v) { return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+
+class SmoothBone {
+ public:
+  // Changes the turn and the place of a bone, `step` seconds after the last ones. Looks for
+  // jumps only if `find`. Returns the degrees of a jump, or 0.
+  float Update(Rows& turn, Offset& place, float step, bool find) {
+    if (!(step > 0)) return 0;
+    float jump = 0;
+    if (count_ > 0) {
+      const float turned = Length(ToAxis(Multiply(Inverse(last_turn_), turn)));
+      Offset way;
+      for (int k = 0; k < 3; ++k) way[k] = place[k] - last_place_[k];
+      const float moved = Length(way);
+      if (find && count_ > 3 &&
+          (IsJump(turned, turns_, step, 0.017f) || IsJump(moved, moves_, step, 0.005f))) {
+        // From where the player saw it last.
+        turn_ = ToAxis(Multiply(Inverse(turn), shown_turn_));
+        for (int k = 0; k < 3; ++k) place_[k] = shown_place_[k] - place[k];
+        time_ = 0;
+        jump = std::max(turned * 57.29578f, 0.01f);
+        // Another pose altogether, which the title wanted at once.
+        if (Length(turn_) > 1.2f || Length(place_) > 0.5f) time_ = kLength;
+      }
+      turns_ = {turned / step, turns_[0], turns_[1]};
+      moves_ = {moved / step, moves_[0], moves_[1]};
+    }
+    count_ = std::min(count_ + 1, 100);
+    last_turn_ = turn;
+    last_place_ = place;
+    if (time_ < kLength) {
+      const float t = time_ / kLength, part = (1 - t) * (1 - t) * (1 + 2 * t);
+      turn = Multiply(turn, FromAxis({turn_[0] * part, turn_[1] * part, turn_[2] * part}));
+      for (int k = 0; k < 3; ++k) place[k] += place_[k] * part;
+      time_ += step;
+    }
+    shown_turn_ = turn;
+    shown_place_ = place;
+    return jump;
+  }
+
+ private:
+  static constexpr float kLength = 0.12f;
+  static bool IsJump(float now, const std::array<float, 3>& speeds, float step, float least) {
+    return now > least && now > 3 * std::max({speeds[0], speeds[1], speeds[2]}) * step + least * 0.6f;
+  }
+  Rows last_turn_{}, shown_turn_{};
+  Offset last_place_{}, shown_place_{}, turn_{}, place_{};
+  std::array<float, 3> turns_{}, moves_{};
+  float time_ = kLength;
+  int count_ = 0;
+};
+
+}  // namespace ironman

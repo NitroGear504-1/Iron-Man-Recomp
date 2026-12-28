@@ -27,6 +27,16 @@ inline constexpr std::array kBody = {
          "		end\n"},
 };
 
+// The camera follows the hero's head by a tenth of the way in each frame.
+inline constexpr std::array kCamera = {
+    Edit{"	self.averageYOffset = _G:DampExponential(self.averageYOffset, self.desiredYOffset, 0.1)\n",
+         R"lua(	local part = 1 - math.pow(0.9, timeUtil.GetSecondsPerFrame() * 60)
+	self.averageYOffset = _G:DampExponential(self.averageYOffset, self.desiredYOffset, part)
+)lua"},
+    Edit{"self.desiredRotateXMagnitude, 0.1)", "self.desiredRotateXMagnitude, part)"},
+    Edit{"self.desiredRotateYMagnitude, 0.1)", "self.desiredRotateYMagnitude, part)"},
+};
+
 // At 30 FPS the title turned the camera at 70 % of the speed and nearly stopped it from
 // following the hero's body, and halved how fast a hit can move his limbs. That was to
 // keep the console's physics steady, which has shorter steps here.
@@ -40,8 +50,9 @@ inline constexpr std::array kPlaces = {
     Edit{"timeUtil.GetSecondsPerFrame()", "(1 / 60)", true},
 };
 
-inline constexpr std::array<Script, 7> kScripts = {{
+inline constexpr std::array<Script, 8> kScripts = {{
     {"function EntityValid( entity )", kUtilities},
+    {"local ScriptCamera = {", kCamera},
     {"local WayPoint = {", kPlaces},
     {"local AIAvoidanceZone = {", kPlaces},
     {"local AmbienceEmitter = {", kPlaces},

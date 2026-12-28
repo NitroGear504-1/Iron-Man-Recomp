@@ -321,6 +321,12 @@ inline constexpr std::array kPackageLoader = {
 // The Ultimate suit's package is not in the folder of the title. A save game can
 // still name the suit when the package is gone.
 inline constexpr std::array kDirector = {
+    // The files of the next level are read ahead, see warm_files.h. The menu is one too.
+    Edit{R"lua(function Director:LaunchLevel()
+)lua",
+         R"lua(function Director:LaunchLevel()
+	stringTable.lookup("pcvideo:note loading " .. tostring(self.NextLevelLoadEvent.LevelName))
+)lua"},
     // For the log, so that a report can be matched to a level.
     Edit{R"lua(	self.ironMan.self:IronManSetup( id, m, suitRegTree:getValueAsString() )
 )lua",

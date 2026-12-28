@@ -512,7 +512,10 @@ protected:
     draw.ps_key =
         tp ? info.ps_hash ^ (tp->GetModification() * 0x9e3779b97f4a7c15ull) : 0;
     const auto depth = draw_state::GetNormalizedDepthControl(regs);
-    draw_state::GetHostViewport(settings_, regs, 1, 1, true, 32767, 32767,
+    // Direct3D takes viewports up to 32767. The renderer enlarges them by the render
+    // scale, and those of direct particles by two more.
+    const u32 most = 32767 / (IronManRenderScale() * (direct_particle ? 2 : 1));
+    draw_state::GetHostViewport(settings_, regs, 1, 1, true, most, most,
                                 false, depth, false, false,
                                 ps && ps->IsDepthWritten(), draw.viewport);
     draw_state::GetScissor(regs, draw.scissor);

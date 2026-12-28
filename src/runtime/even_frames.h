@@ -48,6 +48,11 @@ inline double Push(const uint8_t* base, double strength) {
   return frames == 1.0 ? strength : strength / std::sqrt(frames);
 }
 
+// Something that is done once in so many frames.
+inline int Every(const uint8_t* base, int count) {
+  return std::max(1, int(std::lround(count / Frames(base))));
+}
+
 // The title can only act on a timer in a frame, so at 60 FPS each time is a whole number
 // of 60ths. It is as long at the other rates.
 constexpr double kEarly = 0.0001;  // The sum of the steps is not exact.
