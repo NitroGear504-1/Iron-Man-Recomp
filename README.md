@@ -141,14 +141,14 @@ The maintainer accepted normal startup, save restoration and gameplay through Es
 
 | Focus | Status |
 | --- | --- |
-| ReXGlue SDK cleanup and rebase onto upstream · [NitroGear504](https://github.com/NitroGear504-1) | Next |
-| In-game key rebinding and mouse settings · [NitroGear504](https://github.com/NitroGear504-1) | Planned |
+| In-game key rebinding and mouse settings · [NitroGear504](https://github.com/NitroGear504-1) | Next |
 | Basic in-game mod support and a standalone PKG editor · [NitroGear504](https://github.com/NitroGear504-1) | Planned |
 | Texture replacement, FBX import and export, and custom suits · [NitroGear504](https://github.com/NitroGear504-1) | Planned |
-| FSR 3.1 upscaling · [Wastelander121](https://github.com/Wastelander121) | Planned after the SDK rebase |
+| FSR 3.1 upscaling · [Wastelander121](https://github.com/Wastelander121) | Planned |
 | Performance overlay · [Wastelander121](https://github.com/Wastelander121) | In progress |
 | CPU and GPU optimization, VRAM usage and frame pacing on modest hardware | Ongoing |
 | Gameplay stability, full campaign compatibility and simpler setup | Planned |
+| [ReXGlue SDK v0.16.1 rebase](https://github.com/NitroGear504-1/rexglue-sdk/commit/f27e3ff951d9df08d42bde6bab11c0b0845c989a) · [NitroGear504](https://github.com/NitroGear504-1) | Integrated |
 | [Restored content, video options and PlayStation button prompts](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) · [Wastelander121](https://github.com/Wastelander121) | Merged |
 | [Higher frame rates and gameplay timing fixes](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/5) · [Wastelander121](https://github.com/Wastelander121) | Merged |
 | [Native resolutions, live video settings, ultrawide support and Exit to Desktop](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/6) · [Wastelander121](https://github.com/Wastelander121) | Merged |

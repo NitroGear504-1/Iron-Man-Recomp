@@ -100,9 +100,10 @@ Verify the current official x64 Visual C++ Redistributable on a machine that
 does not have Build Tools. The manifest's Windows/D3D12 metadata is not clean-machine
 certification.
 
-DEV-01 provides an independently compiled, game-independent SDK install for
+For current builds, use the SDK pinned in [BUILD.md](BUILD.md). The older
+DEV-01 validation used an independently compiled, game-independent SDK install for
 `64cf64ec7db94f1c0aa8b42944bd7565a4756c26` (`0.13.0.6-dev.g64cf64ec`).
-The current title tests can consume that prebuilt checkout without Python or
+Those tests used that prebuilt checkout without Python or
 Vulkan SDK tools in the guest build environment. The local title build still
 needs the code generator and its DLLs, SDK headers, CMake exports and import
 libraries, generated SDK build headers, the four companion libraries
