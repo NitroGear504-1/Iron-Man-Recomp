@@ -157,7 +157,10 @@ $taskInfo.Environment['IRONMAN_NATIVE_CAPTURE_EVERY']=$(if($Capture){'600'}else{
 $taskInfo.Environment['IRONMAN_NATIVE_CAPTURE_FRAME']='0'
 $taskInfo.Environment['IRONMAN_NATIVE_HUD03_RADAR_READBACK']=$(if($BriefingReadback){'1'}else{'0'})
 $taskInfo.Environment['IRONMAN_NATIVE_UI_READBACK']=$(if($MarkerReadback){'1'}else{'0'})
-$taskInfo.Environment['IRONMAN_NATIVE_HUD03_ALIAS_CLEAR']=$(if($MarkerReadback){'1'}else{'0'})
+# Keep the radar clear enabled independently of UI readback. An explicit 0 opts out.
+if (!$taskInfo.Environment.ContainsKey('IRONMAN_NATIVE_HUD03_ALIAS_CLEAR')) {
+  $taskInfo.Environment['IRONMAN_NATIVE_HUD03_ALIAS_CLEAR']='1'
+}
 $taskInfo.Environment['IRONMAN_CAMERA_PROBE_FILE']=''
 $taskInfo.Environment['IRONMAN_ACTOR_PROBE']='1'
 $taskInfo.Environment['IRONMAN_MOUSE_PROBE_FILE']=''

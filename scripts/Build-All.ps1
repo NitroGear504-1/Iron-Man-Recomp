@@ -51,8 +51,8 @@ function Test-SdkSource([string]$Source) {
     try { Assert-PinnedSdk $Source } catch { return $false }
     # A plain submodule clone lacks this tag, and without it the SDK reports
     # the wrong version number.
-    $tag = git -C $Source rev-parse --verify --quiet 'refs/tags/v0.13.0' 2>$null
-    "$tag" -ceq 'c6a2915b67f2d62103a896cb5f8ff17c50dd185e'
+    $tag = git -C $Source rev-parse --verify --quiet 'refs/tags/v0.16.1' 2>$null
+    "$tag" -ceq '62ca06cdb403dcd7c3b87407d8295d6ec90d5e60'
 }
 
 try {

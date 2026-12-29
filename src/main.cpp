@@ -47,7 +47,7 @@ bool EnvironmentFlag(const char* name) {
 
 class IronmanApp : public rex::app::TitleApp {
  public:
-  IronmanApp() : TitleApp("IronMan", kPPCImageConfig) {}
+  IronmanApp() : TitleApp("IronMan", GetRecompiledModule()) {}
 
  protected:
   rex::Result<void> OnConfigure(rex::SettingsRegistry& settings) override {

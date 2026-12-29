@@ -7,7 +7,7 @@
 
 #include <rex/xenos/register.h>
 
-#include "gpu/xenos/pipeline/shader/shader.h"
+#include "xenos/shader/shader.h"
 
 namespace ironman::d3d12 {
 

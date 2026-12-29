@@ -12,8 +12,8 @@ $Destination = [IO.Path]::GetFullPath($Destination, $workspace)
 
 $repository = 'https://github.com/NitroGear504-1/rexglue-sdk.git'
 $upstream = 'https://github.com/rexglue/rexglue-sdk.git'
-$versionTag = 'v0.13.0'
-$versionTagSha = 'c6a2915b67f2d62103a896cb5f8ff17c50dd185e'
+$versionTag = 'v0.16.1'
+$versionTagSha = '62ca06cdb403dcd7c3b87407d8295d6ec90d5e60'
 
 # Initialize or reuse an existing Git submodule checkout. After a plain clone the
 # folder is there but empty, and Git run in it would work on this project's own
@@ -44,7 +44,7 @@ if ($LASTEXITCODE) { throw "Could not fetch SDK $guestSdkPin. Check network acce
 git -c core.longpaths=true -C $Destination checkout --quiet --detach $guestSdkPin
 if ($LASTEXITCODE) { throw 'Could not select the exact SDK revision.' }
 
-# Ensure the upstream v0.13.0 tag is present locally (idempotent: skip when
+# Ensure the upstream v0.16.1 tag is present locally (idempotent: skip when
 # already recorded at the expected SHA, try the fork first, then upstream).
 # Use ${versionTag} (braced) so PowerShell does not interpret the trailing ':'
 # as a drive/scope qualifier, which would mangle the Git refspec.

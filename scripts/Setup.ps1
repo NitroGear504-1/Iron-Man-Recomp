@@ -18,7 +18,7 @@ Assert-IronManCompilerCache `
     -CompilerArgs $compilerArgs
 Push-Location $sdk
 try {
-    cmake --preset win-amd64 @compilerArgs "-DPYTHON_EXECUTABLE:FILEPATH=$PythonExecutable"
+    cmake --preset win-amd64 -DREXGLUE_BUILD_TESTS:BOOL=OFF @compilerArgs "-DPYTHON_EXECUTABLE:FILEPATH=$PythonExecutable"
     if ($LASTEXITCODE) { throw 'SDK configure failed.' }
     ninja -C out/build/win-amd64 -f build-Release.ninja -j $Jobs install
     if ($LASTEXITCODE) { throw 'SDK install failed.' }

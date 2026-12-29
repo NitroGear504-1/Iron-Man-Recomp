@@ -9,7 +9,7 @@ Use Windows x64, PowerShell 7.4+, Git, Ninja, CMake 3.25 or newer, Python 3, Vis
 - Compatible x64 LLVM Clang 20 or newer, with matching `clang.exe`, `clang++.exe`, and `lld-link.exe`. Visual Studio's bundled LLVM or a standalone LLVM installation is supported.
 - LunarG Vulkan SDK with `glslc` and AMD Vulkan Memory Allocator headers (the VMA component, `com.lunarg.vulkan.vma`).
 - The current official x64 Visual C++ Redistributable.
-- About 24 GiB free for an initial managed SDK/title build and internet access to the SDK fork, upstream v0.13.0 tag, and pinned dependencies.
+- About 24 GiB free for an initial managed SDK/title build and internet access to the SDK fork, upstream v0.16.1 tag, and pinned dependencies.
 - A complete supported Xbox 360 extraction outside the install and player-data directories. Select the extraction folder, not an XEX or ISO.
 
 ## LLVM compiler selection
@@ -33,7 +33,7 @@ The managed SDK Git operations enable Git for Windows long-path support for thos
 ## First-time setup
 
 The ReXGlue SDK is tracked as a Git submodule under `external/rexglue`, pinned
-to commit `64cf64ec7db94f1c0aa8b42944bd7565a4756c26`. Initialize it recursively:
+to commit `f27e3ff951d9df08d42bde6bab11c0b0845c989a`. Initialize it recursively:
 
 ```powershell
 git submodule update --init --recursive
@@ -44,9 +44,9 @@ The submodule is registered in `.gitmodules` against
 SDK commit (never a floating branch). Use `scripts/Get-Sdk.ps1` to refresh or
 re-acquire the SDK checkout at the pinned revision.
 
-The upstream version tag must resolve to `c6a2915b67f2d62103a896cb5f8ff17c50dd185e`. The SDK version should be `0.13.0.6-dev.g64cf64ec`. Historical validation below used the source-equivalent predecessor. Keep the prior receipts with the SDK install and generated tree that produced them.
+The upstream version tag must resolve to `62ca06cdb403dcd7c3b87407d8295d6ec90d5e60`. The SDK version should be `0.16.1.1-dev.gf27e3ff9`. Historical validation below used an earlier SDK revision. Keep the prior receipts with the SDK install and generated tree that produced them.
 
-An existing checkout at the same pin can be reused outside this repository, as long as it is independent of any workspace you plan to rename. If copying a checkout, copy the Git repositories and submodule worktrees, not their build caches. `Setup.ps1` checks the SDK commit and all 18 recursive Git links and builds the Release install under that checkout's `out/install/win-amd64`.
+An existing checkout at the same pin can be reused outside this repository, as long as it is independent of any workspace you plan to rename. If copying a checkout, copy the Git repositories and submodule worktrees, not their build caches. `Setup.ps1` checks the SDK commit and all 20 recursive Git links and builds the Release install under that checkout's `out/install/win-amd64`.
 
 Put the complete, user-supplied extracted game tree in `extracted_game/`, or configure a stable external location. Keep the original media and extraction intact. The generator validates the supported `Default.xex` SHA-256 before generating guest source. The launcher also requires the game's packages, movies and audio for runtime.
 
@@ -87,7 +87,7 @@ Preparation checks a local identity receipt produced by Generate against the sup
 
 | Local path | Contents |
 | --- | --- |
-| `external/rexglue/` | Pinned SDK source, dependencies (18 recursive pins), build and install |
+| `external/rexglue/` | Pinned SDK source, dependencies (20 recursive pins), build and install |
 | `.local/` | Local paths and generated codegen manifest |
 | `extracted_game/` | Original read-only runtime inputs |
 | `generated/default/` | Locally generated guest source |
@@ -99,7 +99,7 @@ Preparation checks a local identity receipt produced by Generate against the sup
 
 ## Modernized SDK validation (SDK-01C)
 
-The historical SDK-01C validation evaluated candidate commit `70519495`, based on upstream v0.13.0 plus the Iron Man fork's five ported units. These results describe that candidate at the time; they do not identify the current workspace pin. The active workspace pin is `64cf64ec7db94f1c0aa8b42944bd7565a4756c26`, as specified in "First-time setup" and `scripts/Local-Environment.ps1`. The runtime module inventory is now derived from the SDK install instead of a remembered list, so a module the candidate adds or drops is staged automatically; the product's own native Xenos bridge keeps the `rexgpu-xenos-null` module name and is never replaced by the SDK's null provider.
+The historical SDK-01C validation evaluated candidate commit `70519495`, based on upstream v0.13.0 plus the Iron Man fork's five ported units. These results describe that candidate at the time; they do not identify the current workspace pin. The active workspace pin is `f27e3ff951d9df08d42bde6bab11c0b0845c989a`, as specified in "First-time setup" and `scripts/Local-Environment.ps1`. The runtime module inventory is now derived from the SDK install instead of a remembered list, so a module the candidate adds or drops is staged automatically; the product's own native Xenos bridge keeps the `rexgpu-xenos-null` module name and is never replaced by the SDK's null provider.
 
 - Installed ReXGlue `0.13.0.6-dev.g70519495` after checking the exact commit and all 18 recursive pins.
 - Regenerated the guest source with the candidate's generator: 216 files, the same 104 translation units and the same 28,892 guest routines as before. The emitter format is unchanged, so the selectors in `Guest-Selectors.ps1` needed no adjustment and still reject every malformed fixture.

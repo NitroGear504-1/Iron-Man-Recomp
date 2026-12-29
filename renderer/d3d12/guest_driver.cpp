@@ -27,8 +27,8 @@
 #include "gpu/xenos/diagnostic_timing.h"
 #include "gpu/xenos/host/fixed_point.h"
 #include "ironman_graphics_driver.h"
-#include "gpu/xenos/physical_memory.h"
-#include "gpu/xenos/pipeline/shader/shader.h"
+#include "xenos/physical_memory.h"
+#include "xenos/shader/shader.h"
 #include "gpu_draw.h"
 #include "index_range.h"
 #include "repeated_draw.h"
@@ -505,6 +505,8 @@ protected:
       if (!t->IsTranslated()) {
         const auto start = std::chrono::steady_clock::now();
         translator_.TranslateAnalyzedShader(*t);
+        // ReXGlue 0.16.1 leaves publication to the caller, including failures.
+        t->MarkTranslated();
         translation_ms += std::chrono::duration<double, std::milli>(
                               std::chrono::steady_clock::now() - start)
                               .count();
@@ -575,6 +577,9 @@ protected:
     const float wide = float(render_width) / 1280, high = float(render_height) / 720;
     const float factors[2][4] = {{1 / wide, 1 / high, 1, 1}, {wide, high, 1, 1}};
     std::memcpy(sys.edram_rt_clamp, factors, sizeof(factors));
+    // Non-ROV shaders read row 2 as uints to match HostWide/HostHigh exactly.
+    const u32 host_pixels[2] = {render_width, render_height};
+    std::memcpy(sys.edram_rt_clamp[2], host_pixels, sizeof(host_pixels));
     sys.flags = point ? 0 : DXBCShaderTranslator::kSysFlagPrimitivePolygonal;
     if (point) {
       auto limits = regs.Get<xenos::reg::PA_SU_POINT_MINMAX>();

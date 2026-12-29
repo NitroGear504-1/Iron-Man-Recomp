@@ -49,9 +49,9 @@ function Get-VerifiedSdkIdentity([string]$Source) {
     Assert-PinnedSdk $Source
     $changes = @(git -c core.longpaths=true -C $Source status --porcelain --untracked-files=all --ignore-submodules=none)
     if ($LASTEXITCODE -or $changes.Count) { throw 'The SDK or a dependency is dirty. Use a clean checkout of the exact SDK pin.' }
-    $tag = git -c core.longpaths=true -C $Source rev-parse refs/tags/v0.13.0
-    if ($LASTEXITCODE -or $tag -cne 'c6a2915b67f2d62103a896cb5f8ff17c50dd185e') {
-        throw 'The SDK needs the exact upstream v0.13.0 tag. See the first-time setup in docs/BUILD.md.'
+    $tag = git -c core.longpaths=true -C $Source rev-parse refs/tags/v0.16.1
+    if ($LASTEXITCODE -or $tag -cne '62ca06cdb403dcd7c3b87407d8295d6ec90d5e60') {
+        throw 'The SDK needs the exact upstream v0.16.1 tag. See the first-time setup in docs/BUILD.md.'
     }
     $install = Get-PreparationPath (Join-Path $Source 'out/install/win-amd64')
     foreach ($required in 'bin/rexglue.exe', 'lib/cmake/rexglue/rexglueConfig.cmake') {

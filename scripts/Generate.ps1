@@ -40,7 +40,7 @@ if ($managed) {
 # revision is the first line only.
 $toolVersion = @(& $tool --version)
 $toolVersion = if ($toolVersion.Count) { $toolVersion[0] } else { '' }
-if ($LASTEXITCODE -or $toolVersion -notmatch "\.g$($guestSdkPin.Substring(0,8))$") {
+if ($LASTEXITCODE -or $toolVersion -cnotmatch '^0\.16\.1\.1-dev\.g[0-9a-f]{7,40}$' -or -not $guestSdkPin.StartsWith(($toolVersion -split '\.g')[-1])) {
     throw 'The installed code generator does not report the pinned SDK revision.'
 }
 $manifest = Join-Path $WorkRoot '.local/IronMan_manifest.toml'

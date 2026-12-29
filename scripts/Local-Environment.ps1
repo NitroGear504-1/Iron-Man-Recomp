@@ -13,32 +13,31 @@ function Get-LocalPath([string]$Name, [string]$Override, [string]$Default) {
     [IO.Path]::GetFullPath($path, $workspace)
 }
 
-# The modernized SDK candidate. Upstream v0.13.0 plus the Iron Man fork's five
-# ported units; see .local/SDK-01C/ for the commit mapping and the validation.
-$guestSdkPin = '64cf64ec7db94f1c0aa8b42944bd7565a4756c26'
+# ReXGlue v0.16.1 with Iron Man input and GPU timing support.
+$guestSdkPin = 'f27e3ff951d9df08d42bde6bab11c0b0845c989a'
 
-# Every recursive submodule the pinned SDK must carry, at its exact commit.
-# v0.13.0 adds thirdparty/Vulkan-Headers and thirdparty/VulkanMemoryAllocator
-# to the fifteen pins the fork baseline carried.
+# Exact recursive SDK dependencies.
 $guestSdkSubmodules = [ordered]@{
-    'thirdparty/FFmpeg'                 = '0604b464c7cb4ebc94940cf1f324a3b26b87717c'
-    'thirdparty/Vulkan-Headers'         = '9fbc2a782ee3f8a4db64e7d991e23da75e893f44'
-    'thirdparty/VulkanMemoryAllocator'  = '0f1a757da579831283413295cc7f3b47eb521c77'
-    'thirdparty/catch2'                 = '88abf9bf325c798c33f54f6b9220ef885b267f4f'
-    'thirdparty/cli11'                  = 'bfffd37e1f804ca4fae1caae106935791696b6a9'
-    'thirdparty/excrypt'                = '088094585aee1694cdeef9a9330d29d14aef9203'
-    'thirdparty/glslang'                = 'f4f1d8a352ca1908943aea2ad8c54b39b4879080'
-    'thirdparty/imgui'                  = '6d910d5487d11ca567b61c7824b0c78c569d62f0'
-    'thirdparty/inja'                   = '7d1b4600b68595085a949743331c2e5673f511ea'
-    'thirdparty/libmspack'              = '305907723a4e7ab2018e58040059ffb5e77db837'
-    'thirdparty/sdl3'                   = '147a8ee32dbf9ac02f3794964490687b6bbda1bc'
-    'thirdparty/simde'                  = '71fd833d9666141edcd1d3c109a80e228303d8d7'
-    'thirdparty/simde/test/munit'       = 'da8f73412998e4f1adf1100dc187533a51af77fd'
-    'thirdparty/spdlog'                 = '79524ddd08a4ec981b7fea76afd08ee05f83755d'
-    'thirdparty/tlsf'                   = 'deff9ab509341f264addbd3c8ada533678591905'
-    'thirdparty/tomlplusplus'           = '30172438cee64926dc41fdd9c11fb3ba5b2ba9de'
-    'thirdparty/tracy'                  = '05cceee0df3b8d7c6fa87e9638af311dbabc63cb'
-    'thirdparty/xxHash'                 = 'e626a72bc2321cd320e953a0ccf1584cad60f363'
+    'thirdparty/FFmpeg' = '0604b464c7cb4ebc94940cf1f324a3b26b87717c'
+    'thirdparty/Vulkan-Headers' = '9fbc2a782ee3f8a4db64e7d991e23da75e893f44'
+    'thirdparty/VulkanMemoryAllocator' = '0f1a757da579831283413295cc7f3b47eb521c77'
+    'thirdparty/catch2' = '88abf9bf325c798c33f54f6b9220ef885b267f4f'
+    'thirdparty/cli11' = 'bfffd37e1f804ca4fae1caae106935791696b6a9'
+    'thirdparty/excrypt' = '088094585aee1694cdeef9a9330d29d14aef9203'
+    'thirdparty/glslang' = 'e1b562a8bed273a02f30b59b66a5d499793cede5'
+    'thirdparty/imgui' = '6d910d5487d11ca567b61c7824b0c78c569d62f0'
+    'thirdparty/inja' = '7d1b4600b68595085a949743331c2e5673f511ea'
+    'thirdparty/libmspack' = '305907723a4e7ab2018e58040059ffb5e77db837'
+    'thirdparty/sdl3' = '147a8ee32dbf9ac02f3794964490687b6bbda1bc'
+    'thirdparty/simde' = '71fd833d9666141edcd1d3c109a80e228303d8d7'
+    'thirdparty/simde/test/munit' = 'da8f73412998e4f1adf1100dc187533a51af77fd'
+    'thirdparty/smol-v' = '6303e979b59153ee7007fd14e06d3fed8687b64c'
+    'thirdparty/spdlog' = '79524ddd08a4ec981b7fea76afd08ee05f83755d'
+    'thirdparty/tlsf' = 'deff9ab509341f264addbd3c8ada533678591905'
+    'thirdparty/tomlplusplus' = '30172438cee64926dc41fdd9c11fb3ba5b2ba9de'
+    'thirdparty/tracy' = '05cceee0df3b8d7c6fa87e9638af311dbabc63cb'
+    'thirdparty/xxHash' = 'e626a72bc2321cd320e953a0ccf1584cad60f363'
+    'thirdparty/zstd' = '916e8e70b33317d469a41ee837e47317807815c8'
 }
 
 function Assert-PinnedSdk([string]$Source) {
