@@ -39,7 +39,15 @@ class GameSettings final : public rex::SettingOwner {
               rex::Allowed("standard", "high", "ultra"));
   REX_SETTING(std::string, video_sharpening, "off", "Sharpens the scene, after anti-aliasing",
               rex::Allowed("off", "low", "medium", "high"));
-  REX_SETTING(bool, video_bloom, true, "Light spreads around bright places");
+  REX_SETTING(std::string, video_ray_tracing, "off",
+              "occlusion darkens corners and gaps with rays. Needs a graphics card that has them",
+              rex::Allowed("off", "occlusion"));
+  REX_SETTING(std::string, video_sun_shadows, "off",
+              "Shadows of the sun with rays, of what moves or of all. Needs a graphics card that has them",
+              rex::Allowed("off", "moving", "all"));
+  REX_SETTING(std::string, video_reflections, "off",
+              "Suits reflect what is around them, with rays. Needs a graphics card that has them",
+              rex::Allowed("off", "on"));
   REX_SETTING(rex::i32, video_fov_degrees, 97,
               "Field of view in degrees from side to side at 16:9. 97 is the title's own",
               rex::Range{80, 120});

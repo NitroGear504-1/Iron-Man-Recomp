@@ -38,8 +38,29 @@
 
 namespace rex::gpu::null {
 namespace {
-// Settings > Graphics > Bloom.
-std::atomic<bool> bloom_on{true};
+// One of Settings > Ray Tracing.
+std::atomic<bool> rays_on{false};
+// Of the constants that bend an object: terrainMorph in c63, instanceParams in c91,
+// terrainScale in c95 and the bones from c110. 0 if its shader has none of them.
+template <class Bitmap> uint64_t ShapeKey(const Bitmap &used, const xenos::RegisterFile &registers) {
+  const uint64_t wanted[4] = {1ull << 63, 1ull << 27 | 1ull << 31 | ~0ull << 46, ~0ull,
+                              ~0ull >> 2};
+  const auto base = uint32_t(xenos::Register::SHADER_CONSTANT_000_X);
+  uint64_t key = 0;
+  for (uint32_t word = 0; word < 4; ++word)
+    for (uint64_t left = used[word] & wanted[word]; left;) {
+      const uint32_t first = uint32_t(std::countr_zero(left));
+      const uint32_t count = uint32_t(std::countr_one(left >> first));
+      key = (key ^ HashXXH3(std::span<const uint8_t>(
+                       reinterpret_cast<const uint8_t *>(
+                           &registers.values[base + (word * 64 + first) * 4]),
+                       size_t(count) * 16))) *
+                0x9e3779b97f4a7c15ull +
+            1;
+      left = first + count >= 64 ? 0 : left >> (first + count) << (first + count);
+    }
+  return key;
+}
 struct CaptureShader final : DXBCShader {
   using DXBCShader::DXBCShader;
   const auto &Bindings() const { return vertex_bindings_; }
@@ -553,6 +574,12 @@ protected:
     // screenFx_HDR_2x2_Desat_Bloom of the title's Shaders.pkg.
     draw.composite = ps && info.ps_hash == 0xb4912c3996b36229ull;
     draw.world = (vs->GetConstantRegisterMap().float_bitmap[0] & 0xff) == 0xff;
+    draw.placed = (vs->GetConstantRegisterMap().float_bitmap[0] & 0xf) == 0xf;
+    draw.ground = (vs->GetConstantRegisterMap().float_bitmap[0] >> 63 & 1) &&
+                  (vs->GetConstantRegisterMap().float_bitmap[1] >> 31 & 1);
+    draw.shape_key = rays_on.load(std::memory_order_relaxed)
+                         ? ShapeKey(vs->GetConstantRegisterMap().float_bitmap, regs)
+                         : 0;
     draw.vs_key =
         info.vs_hash ^ (tv->GetModification() * 0x9e3779b97f4a7c15ull);
     draw.ps_key =
@@ -842,12 +869,73 @@ protected:
     if (ps && ps->GetUcodeDataHash() == 11455884218694628412ull &&
         std::countr_zero(ps->GetConstantRegisterMap().float_bitmap[0]) == 42)
       draw.ps_constants[0] = draw.ps_constants[1] = 0.0f;
-    // The composite adds the blurred lights times bloomParameters.y. That is c67, the first of
-    // the constants that it has.
-    if (draw.composite && !bloom_on.load(std::memory_order_relaxed)) {
+    // The title has seven shaders for its shadow mask, for up to so many lights. Only they have
+    // inverseWorldViewProjMatrix, inverseProjectionConstants and shadowMapMatrix in c70 to c78,
+    // shadowMapDepthNearAndScale0 in c87 and nothing below.
+    // The record is that of the last draw, so all of these are set for each.
+    draw.shadow_mask = false;
+    draw.holes = ps && ps->DoesKillPixels();
+    draw.impostor = ps && ps->IsDepthWritten();
+    draw.moves = false;
+    draw.shine = ShineKind::kNone;
+    draw.sun_slot = UINT32_MAX;
+    draw.sun_component = 0;
+    if (ps) {
       const auto &used = ps->GetConstantRegisterMap().float_bitmap;
-      if (!used[0] && std::countr_zero(used[1]) == 67 - 64)
-        draw.ps_constants[1] = 0.0f;
+      draw.shadow_mask = !used[0] && !(used[1] & 0x3f) && (used[1] >> 6 & 0x1ff) == 0x1ff &&
+                         (used[1] >> 23 & 1);
+      // What is a part of the level has lightMapSize in c92. Figures have SHCoeffsR to SHCoeffsB
+      // in c100 to c102 for that, and vehicles and other things that move can have neither: they
+      // are those with SpecularSharpness in c72 and localSunIntensity in c30. Only the shiny suits have EnvironmentMapTexture, and read it without a computed level of detail.
+      const bool all = used[0] == ~0ull && used[1] == ~0ull;
+      const auto has = [&](uint32_t c) { return c < 256 && (used[c / 64] >> (c % 64) & 1); };
+      const bool figure = !all && (used[1] >> 36 & 7) == 7;
+      draw.moves = figure || (!all && has(18) && has(30) && has(72) && !has(92));
+      if (!all && has(18) && has(25) && has(40) && has(41)) {
+        uint32_t slots = 0;
+        for (const auto &binding : ps->GetTextureBindings()) {
+          slots |= 1u << binding.fetch_constant;
+          if (figure && !binding.fetch_instr.attributes.use_computed_lod) {
+            draw.shine = ShineKind::kSuit;
+            draw.shine_slots = {1, 2, binding.fetch_constant};
+          }
+        }
+        // Metal has ColoredSpecularAmount in c75 or FresnelReflectanceParams in c79. Suits
+        // have other things there, but also something in c70. The water has all of c70 to c76.
+        if (draw.shine == ShineKind::kNone && has(72)) {
+          if ((used[1] >> 6 & 0x7f) == 0x7f && has(32) && (slots & 0x10)) {
+            draw.shine = ShineKind::kWater;
+            draw.shine_slots = {4, 4, 4};
+          } else if (!has(70) && !has(32) && (has(75) || has(79)) && (slots & 0xc) == 0xc) {
+            draw.shine = ShineKind::kMetal;
+            draw.shine_slots = {3, 2, 2};
+          }
+        }
+      }
+      if (draw.shine != ShineKind::kNone)
+        for (size_t i = 0; i < draw.shine_constants.size(); ++i) {
+          const uint32_t c = kShineConstants[size_t(draw.shine)][i];
+          // The suits with StealthFactor have frameTime in c32 too.
+          const bool there = has(c) && (draw.shine != ShineKind::kSuit || i < 4 || has(32));
+          uint32_t before = 0;
+          if (there) {
+            for (uint32_t word = 0; word < c / 64; ++word)
+              before += uint32_t(std::popcount(used[word]));
+            before += uint32_t(std::popcount(used[c / 64] & ((1ull << (c % 64)) - 1)));
+          }
+          draw.shine_constants[i] = there ? before : UINT32_MAX;
+        }
+      // directSunAndSkyLightMap comes with lightMapSize in c92, worldSunHueSat in c23 and
+      // localSunIntensity in c30. frameDimensions in c42 is for the place in the shadow mask.
+      constexpr uint64_t kLight = 1ull << 23 | 1ull << 30 | 1ull << 42;
+      if ((used[0] & kLight) == kLight && !(used[0] & 0xffff) && (used[1] >> 28 & 1))
+        draw.sun_slot = 0;
+      // The ground has it in the alpha of terrainMegaTextureColor. It is the only one that finds
+      // its constants while it runs, so all of them count as used.
+      if (used[0] == ~0ull && used[1] == ~0ull) {
+        draw.sun_slot = 9;
+        draw.sun_component = 3;
+      }
     }
     for (const auto &b : vs->Bindings()) {
       auto f = regs.GetVertexFetch(b.fetch_constant);
@@ -1748,7 +1836,13 @@ void IronManGraphicsDriver::ApplyVideoSettings() {
                        : sharpening == "medium" ? 1.7f
                        : sharpening == "low"    ? 0.9f
                                                 : 0.0f;
-  bloom_on.store(ReadSetting("ironman.video_bloom") != "false", std::memory_order_relaxed);
+  options.rays = ReadSetting("ironman.video_ray_tracing") == "occlusion";
+  const std::string sun = ReadSetting("ironman.video_sun_shadows");
+  options.ray_level_shadows = sun == "all";
+  options.ray_shadows = sun == "moving" || options.ray_level_shadows;
+  options.ray_reflections = ReadSetting("ironman.video_reflections") == "on";
+  rays_on.store(options.rays || options.ray_shadows || options.ray_reflections,
+                std::memory_order_relaxed);
   IronManSetVideoOptions(&options);
   if (!ready_)
     return;

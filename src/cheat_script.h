@@ -2,7 +2,7 @@
 // Settings > Cheats, in the front end and in the pause menu, with Unlimited Health,
 // Unlimited Energy and No Missile Reload.
 // The rows are "PC/" ones, see video_menu_script.h. The lists of settings that lead to that
-// page and to Settings > Graphics are here too.
+// page, to Settings > Graphics and to Settings > Ray Tracing are here too.
 #pragma once
 
 #include <array>
@@ -18,22 +18,29 @@ inline constexpr std::array<Label, 4> kLabels = {{
     {"sPC_CHEAT_RELOAD", "NO MISSILE RELOAD"},
 }};
 
-// The list of settings: Audio, Video, Graphics, Controls, Controller Map and Cheats. On the
-// Xbox 360 the last one chooses the storage device, which a PC does not have.
+// The list of settings: Audio, Video, Graphics, Ray Tracing, Controls, Controller Map and
+// Cheats. On the Xbox 360 the last one chooses the storage device, which a PC does not have.
+// Without a graphics card for it there is no Ray Tracing. That is known when the menus are made.
 #define IRONMAN_LIST_ROWS                                                                         \
   Edit{"CONTROLS			= 3\nCONTROLLER_MAP		= 4\nDEVICE_SELECTOR		= 5\n",                          \
-       "CONTROLS			= 4\nCONTROLLER_MAP		= 5\nDEVICE_SELECTOR		= 6\n"}
+       "CONTROLS			= 4\nCONTROLLER_MAP		= 5\nDEVICE_SELECTOR		= 6\nPC_RAY_TRACING		= -1\n"}
 
 // In the front end it is the main menu's too, which has six rows and the animations to and
-// from them.
+// from them. The seventh is made in exit_script.h.
 inline constexpr std::array kFrontEndList = {
     IRONMAN_LIST_ROWS,
+    Edit{"	self:Initialize()\n",
+         R"lua(	if stringTable.lookup("pcvideo:rays") == "1" then
+		PC_RAY_TRACING, CONTROLS, CONTROLLER_MAP, DEVICE_SELECTOR = 4, 5, 6, 7
+	end
+	self:Initialize()
+)lua"},
     Edit{R"lua(						_G.director.self.sidecarMgr.self.flow:_FlowToScreen("SettingsVideo")
 )lua",
          R"lua(						_G.PC_page = "Video"
 						_G.director.self.sidecarMgr.self.flow:_FlowToScreen("SettingsVideo")
-					elseif self.currentMenuItem == 3 or self.currentMenuItem == 6 then
-						_G.PC_page = self.currentMenuItem == 3 and "Graphics" or "Cheats"
+					elseif self.currentMenuItem == 3 or self.currentMenuItem == PC_RAY_TRACING or self.currentMenuItem == DEVICE_SELECTOR then
+						_G.PC_page = self.currentMenuItem == 3 and "Graphics" or self.currentMenuItem == PC_RAY_TRACING and "RayTracing" or "Cheats"
 						_G.director.self.sidecarMgr.self.flow:_FlowToScreen("SettingsVideo")
 )lua"},
     // The fifth row was the storage device, which could be missing.
@@ -46,16 +53,17 @@ inline constexpr std::array kFrontEndList = {
          "				self:EnableMenuItem(SETTINGS)\n"},
     // The arrow that points down goes away at the last row.
     Edit{"		elseif self.nextMenuItem == CONTROLLER_MAP then\n",
-         "		elseif self.nextMenuItem == 6 then\n"},
+         "		elseif self.nextMenuItem == DEVICE_SELECTOR then\n"},
 };
 
 inline constexpr std::array kFrontEndMenu = {
     Edit{R"lua(			self.secondaryMenuChild.properties["ButtonName" .. i] = "sUI_SETTINGS_SettingsMenu_ButtonName" .. i
 		end
 )lua",
-         R"lua(			self.secondaryMenuChild.properties["ButtonName" .. i] = i == 3 and "sPC_GRAPHICS" or "sUI_SETTINGS_SettingsMenu_ButtonName" .. (i > 3 and i - 1 or i)
+         R"lua(			local rays = stringTable.lookup("pcvideo:rays") == "1" and 1 or 0
+			self.secondaryMenuChild.properties["ButtonName" .. i] = i == 3 and "sPC_GRAPHICS" or i == 3 + rays and "sPC_RAY_TRACING" or "sUI_SETTINGS_SettingsMenu_ButtonName" .. (i > 3 and i - 1 - rays or i)
 		end
-		self.secondaryMenuChild.properties.ButtonName6 = "sPC_CHEATS"
+		self.secondaryMenuChild.properties.ButtonName6 = stringTable.lookup("pcvideo:rays") == "1" and "sUI_SETTINGS_SettingsMenu_ButtonName4" or "sPC_CHEATS"
 )lua"},
     Edit{R"lua(			elseif screenID == self.SCREENS.SettingsVideo then
 )lua",
@@ -73,13 +81,14 @@ inline constexpr std::array kFrontEndMenu = {
 )lua"},
 };
 
-// The pause menu has five rows. The sixth is made in video_menu_script.h.
+// The pause menu has five rows. The others are made in video_menu_script.h.
 inline constexpr std::array kPauseMenu = {
     Edit{R"lua(			for i = 1, 4 do
 				self.settingsMenu.properties["ButtonName" .. i] = "sUI_SETTINGS_SettingsMenu_ButtonName" .. i
 )lua",
          R"lua(			for i = 1, 5 do
-				self.settingsMenu.properties["ButtonName" .. i] = i == 3 and "sPC_GRAPHICS" or "sUI_SETTINGS_SettingsMenu_ButtonName" .. (i > 3 and i - 1 or i)
+				local rays = stringTable.lookup("pcvideo:rays") == "1" and 1 or 0
+				self.settingsMenu.properties["ButtonName" .. i] = i == 3 and "sPC_GRAPHICS" or i == 3 + rays and "sPC_RAY_TRACING" or "sUI_SETTINGS_SettingsMenu_ButtonName" .. (i > 3 and i - 1 - rays or i)
 )lua"},
     Edit{R"lua(		self.settingsMenu:findChild("menuItem5").self.active = false
 		self.settingsMenu:findChild("menuItem5").self:DisableMenuItem()
@@ -90,18 +99,26 @@ inline constexpr std::array kPauseMenu = {
 )lua",
          R"lua(		self.settingsMenu:findChild("menuItem5"):SetSettingsWidget("")
 		self.settingsMenu:findChild("menuItem6"):SetSettingsWidget("")
-		self.settingsMenu.self.pcName = stringTable.lookup("sPC_CHEATS")
+		self.settingsMenu:findChild("menuItem7"):SetSettingsWidget("")
+		self.settingsMenu.self.pcName6 = stringTable.lookup(stringTable.lookup("pcvideo:rays") == "1" and "sUI_SETTINGS_SettingsMenu_ButtonName4" or "sPC_CHEATS")
+		self.settingsMenu.self.pcName7 = stringTable.lookup("sPC_CHEATS")
 )lua"},
 };
 
 inline constexpr std::array kPauseList = {
     IRONMAN_LIST_ROWS,
+    Edit{"	self.pauseParent = self.__entity:getParent():getParent()\n",
+         R"lua(	if stringTable.lookup("pcvideo:rays") == "1" then
+		PC_RAY_TRACING, CONTROLS, CONTROLLER_MAP, DEVICE_SELECTOR = 4, 5, 6, 7
+	end
+	self.pauseParent = self.__entity:getParent():getParent()
+)lua"},
     Edit{R"lua(					_G.director.self.sidecarMgr.self.flow:_FlowToScreen("PauseSettingsVideo")
 )lua",
          R"lua(					_G.PC_page = "Video"
 					_G.director.self.sidecarMgr.self.flow:_FlowToScreen("PauseSettingsVideo")
-				elseif self.currentMenuItem == 3 then
-					_G.PC_page = "Graphics"
+				elseif self.currentMenuItem == 3 or self.currentMenuItem == PC_RAY_TRACING then
+					_G.PC_page = self.currentMenuItem == 3 and "Graphics" or "RayTracing"
 					_G.director.self.sidecarMgr.self.flow:_FlowToScreen("PauseSettingsVideo")
 )lua"},
     Edit{R"lua(					if _G.director.self.ProfileMgr.self:CanChangeDevice()then
@@ -116,9 +133,9 @@ inline constexpr std::array kPauseList = {
 					self:SetMenuItem(self.prevScreenType - 1)
 )lua",
          R"lua(				elseif self.prevScreenType == self.pauseParent.self.SCREENS.PauseSettingsVideo then
-					self:SetMenuItem(_G.PC_page == "Graphics" and 3 or _G.PC_page == "Cheats" and 6 or 2)
+					self:SetMenuItem(_G.PC_page == "Graphics" and 3 or _G.PC_page == "RayTracing" and PC_RAY_TRACING or _G.PC_page == "Cheats" and DEVICE_SELECTOR or 2)
 				elseif self.prevScreenType > self.pauseParent.self.SCREENS.PauseSettingsVideo then
-					self:SetMenuItem(self.prevScreenType)
+					self:SetMenuItem(self.prevScreenType + DEVICE_SELECTOR - 6)
 				else
 					self:SetMenuItem(self.prevScreenType - 1)
 )lua"},

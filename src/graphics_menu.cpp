@@ -147,6 +147,13 @@ double FieldOfViewFactor(int degrees) {
   if (degrees == 97) return 1;
   return std::tan(degrees * std::numbers::pi / 360) / (std::tan(1.13 / 2) * 16 / 9);
 }
+constexpr std::array kRayTracings = {
+    Choice{"off", "OFF"}, Choice{"occlusion", "ON"},
+};
+constexpr std::array kSunShadows = {
+    Choice{"off", "OFF"}, Choice{"moving", "MOVING OBJECTS"}, Choice{"all", "EVERYTHING"},
+};
+constexpr std::array kReflections = {Choice{"off", "OFF"}, Choice{"on", "ON"}};
 constexpr std::array kSharpenings = {
     Choice{"off", "OFF"}, Choice{"low", "LOW"}, Choice{"medium", "MEDIUM"},
     Choice{"high", "HIGH"},
@@ -294,6 +301,7 @@ std::string Answer(std::string_view request) {
     return "1";
   }
   if (verb == "fov") return settings ? std::to_string(FieldOfViewFactor(settings->video_fov_degrees.Get())) : "1";
+  if (verb == "rays") return IronManCanTraceRays() ? "1" : "0";
   if (verb == "shoulders") return TurnControllerPicture(NextWord(request)) ? "1" : "0";
   if (verb == "ultimate") return HasUltimateSuit() ? "1" : "0";
   if (verb == "ultimatefilm") return HasUltimateFilm() ? "1" : "0";
@@ -304,7 +312,8 @@ std::string Answer(std::string_view request) {
              reload = row == "Reload", icons = row == "Icons", rate = row == "FrameRate",
              shape = row == "Aspect", smoothing = row == "Antialiasing",
              vsync = row == "VSync", view = row == "FieldOfView", sharpening = row == "Sharpening",
-             bloom = row == "Bloom";
+             rays = row == "RayTracing", ray_shadows = row == "RayShadows",
+             reflections = row == "RayReflections";
   if (verb == "cheat") {
     const bool on = settings && ((health && settings->cheat_health.Get()) ||
                                  (energy && settings->cheat_energy.Get()) ||
@@ -313,7 +322,8 @@ std::string Answer(std::string_view request) {
   }
   const bool when_set = resolution || shadows || shape || smoothing;
   if (!settings || (!when_set && !distance && !health && !energy && !reload && !icons && !rate &&
-                    !vsync && !view && !sharpening && !bloom && row != "Anisotropy"))
+                    !vsync && !view && !sharpening && !rays && !ray_shadows && !reflections &&
+                    row != "Anisotropy"))
     return "0";
   // The display is known by the time that a menu asks.
   static const Resolutions resolutions(settings->video_resolution.GetText());
@@ -322,13 +332,16 @@ std::string Answer(std::string_view request) {
                                           : shape    ? std::span<const Choice>(kShapes)
                                           : shadows || distance
                                               ? std::span<const Choice>(kDetail)
-                                          : health || energy || reload || vsync || bloom
+                                          : health || energy || reload || vsync
                                               ? std::span<const Choice>(kSwitch)
                                           : icons ? std::span<const Choice>(kIconSets)
                                           : smoothing ? std::span<const Choice>(kAntialiasing)
                                           : rate  ? std::span<const Choice>(kFrameRates)
                                           : view  ? std::span<const Choice>(fields_of_view.choices)
                                           : sharpening ? std::span<const Choice>(kSharpenings)
+                                          : rays  ? std::span<const Choice>(kRayTracings)
+                                          : ray_shadows ? std::span<const Choice>(kSunShadows)
+                                          : reflections ? std::span<const Choice>(kReflections)
                                               : std::span<const Choice>(kAnisotropy);
   rex::SettingBase& setting =
       resolution ? static_cast<rex::SettingBase&>(settings->video_resolution)
@@ -344,7 +357,9 @@ std::string Answer(std::string_view request) {
       : vsync     ? static_cast<rex::SettingBase&>(settings->video_vsync)
       : view      ? static_cast<rex::SettingBase&>(settings->video_fov_degrees)
       : sharpening ? static_cast<rex::SettingBase&>(settings->video_sharpening)
-      : bloom     ? static_cast<rex::SettingBase&>(settings->video_bloom)
+      : ray_shadows ? static_cast<rex::SettingBase&>(settings->video_sun_shadows)
+      : reflections ? static_cast<rex::SettingBase&>(settings->video_reflections)
+      : rays      ? static_cast<rex::SettingBase&>(settings->video_ray_tracing)
                  : static_cast<rex::SettingBase&>(settings->video_anisotropy);
   const auto index_of = [&](std::string_view text) {
     return resolution ? resolutions.IndexOf(text) : IndexOf(choices, text);
@@ -383,7 +398,9 @@ std::string Answer(std::string_view request) {
           : view      ? settings->video_fov_degrees.Set(rex::SettingLayer::kRuntime,
                                                           rex::i32(std::stoi(text)))
           : sharpening ? settings->video_sharpening.Set(rex::SettingLayer::kRuntime, text)
-          : bloom     ? settings->video_bloom.Set(rex::SettingLayer::kRuntime, index == 1)
+          : ray_shadows ? settings->video_sun_shadows.Set(rex::SettingLayer::kRuntime, text)
+          : reflections ? settings->video_reflections.Set(rex::SettingLayer::kRuntime, text)
+          : rays      ? settings->video_ray_tracing.Set(rex::SettingLayer::kRuntime, text)
                      : settings->video_anisotropy.Set(rex::SettingLayer::kRuntime,
                                                       rex::i32(std::stoi(text)));
       if (!stored) {

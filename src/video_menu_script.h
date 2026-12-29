@@ -2,7 +2,8 @@
 // Edits to the title's own menu scripts for the settings of the PC, in the front end and in the
 // pause menu: Resolution, Aspect Ratio, Frame Rate, V-Sync and Field of View in Settings >
 // Video, and Settings > Graphics with Draw Distance, Anti-Aliasing, Sharpening, Anisotropic
-// Filtering, Shadow Resolution and Bloom.
+// Filtering and Shadow Resolution. Settings > Ray Tracing has Ambient Occlusion, Sun Shadows and Reflections,
+// and is only there where the graphics card can do it.
 // The title's menu flow has a fixed set of pages, so Graphics and Cheats are the Video page
 // with other rows: _G.PC_page tells which one was chosen. The lists that lead to them are in
 // cheat_script.h.
@@ -21,7 +22,7 @@ inline constexpr std::string_view kRequest = "pcvideo:";
 
 // Display strings the title does not have. The scripts name them by id, like
 // every other string of the title.
-inline constexpr std::array<Label, 14> kLabels = {{
+inline constexpr std::array<Label, 17> kLabels = {{
     {"sPC_GRAPHICS", "GRAPHICS"},
     {"sPC_VIDEO_RESOLUTION", "RESOLUTION"},
     {"sPC_VIDEO_ASPECT", "ASPECT RATIO"},
@@ -29,7 +30,10 @@ inline constexpr std::array<Label, 14> kLabels = {{
     {"sPC_VIDEO_VSYNC", "V-SYNC"},
     {"sPC_VIDEO_FOV", "FIELD OF VIEW"},
     {"sPC_VIDEO_SHARPENING", "SHARPENING"},
-    {"sPC_VIDEO_BLOOM", "BLOOM"},
+    {"sPC_RAY_TRACING", "RAY TRACING"},
+    {"sPC_RAYS_OCCLUSION", "AMBIENT OCCLUSION"},
+    {"sPC_RAYS_SHADOWS", "SUN SHADOWS"},
+    {"sPC_RAYS_REFLECTIONS", "REFLECTIONS"},
     {"sPC_VIDEO_DISTANCE", "DRAW DISTANCE"},
     {"sPC_VIDEO_ANTIALIASING", "ANTI-ALIASING"},
     {"sPC_VIDEO_ANISOTROPY", "ANISOTROPIC FILTERING"},
@@ -179,13 +183,16 @@ inline constexpr std::array kFrontEndVideo = {
 					self.settingsCalloutChild.properties["ButtonName" .. i] = "sUI_GLOBALS_Empty"
 				end
 )lua",
-         R"lua(				self.settingsCalloutChild.self:SetPCList(_G.PC_page == "Graphics" and {
+         R"lua(				self.settingsCalloutChild.self:SetPCList(_G.PC_page == "RayTracing" and {
+					{"sPC_RAYS_OCCLUSION", "PC/RayTracing"},
+					{"sPC_RAYS_SHADOWS", "PC/RayShadows"},
+					{"sPC_RAYS_REFLECTIONS", "PC/RayReflections"},
+				} or _G.PC_page == "Graphics" and {
 					{"sPC_VIDEO_DISTANCE", "PC/Distance"},
 					{"sPC_VIDEO_ANTIALIASING", "PC/Antialiasing"},
 					{"sPC_VIDEO_SHARPENING", "PC/Sharpening"},
 					{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
 					{"sPC_VIDEO_SHADOWS", "PC/Shadows"},
-					{"sPC_VIDEO_BLOOM", "PC/Bloom"},
 				} or {
 					{"sPC_VIDEO_RESOLUTION", "PC/Resolution"},
 					{"sPC_VIDEO_ASPECT", "PC/Aspect"},
@@ -295,7 +302,13 @@ inline constexpr std::array kPauseVideo = {
 				{"sPC_VIDEO_SHARPENING", "PC/Sharpening"},
 				{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
 				{"sPC_VIDEO_SHADOWS", "PC/Shadows"},
-				{"sPC_VIDEO_BLOOM", "PC/Bloom"},
+			}
+		elseif _G.PC_page == "RayTracing" then
+			self.settingsMenu.properties.MenuName = "sPC_RAY_TRACING"
+			rows = {
+				{"sPC_RAYS_OCCLUSION", "PC/RayTracing"},
+				{"sPC_RAYS_SHADOWS", "PC/RayShadows"},
+				{"sPC_RAYS_REFLECTIONS", "PC/RayReflections"},
 			}
 		elseif _G.PC_page == "Cheats" then
 			self.settingsMenu.properties.MenuName = "sPC_CHEATS"
@@ -306,14 +319,14 @@ inline constexpr std::array kPauseVideo = {
 			}
 		end
 		for i = 1, #rows do
-			if i == 6 then
-				self.settingsMenu.self.pcName = stringTable.lookup(rows[i][1])
+			if i > 5 then
+				self.settingsMenu.self["pcName" .. i] = stringTable.lookup(rows[i][1])
 			else
 				self.settingsMenu.properties["ButtonName" .. i] = rows[i][1]
 			end
 			self.settingsMenu:findChild("menuItem" .. i).self:EnableMenuItem()
 		end
-		for i = #rows + 1, 6 do
+		for i = #rows + 1, 7 do
 )lua"},
     Edit{R"lua(self.settingsMenu:findChild("menuItem1"):SetSettingsWidget("Video/Brightness")
 )lua",
@@ -340,6 +353,10 @@ inline constexpr std::string_view kMoreRows = R"lua(function Settings_callout:Se
 		local row = self["menuItem" .. i .. "Child"]
 		row.properties.ButtonName = owner.properties[name]
 		row:SetSettingsWidget(item[2])
+	end
+	for i = #list + 1, 4 do
+		self.__entity.properties["ButtonName" .. i] = "sUI_GLOBALS_Empty"
+		self["menuItem" .. i .. "Child"].properties.ButtonName = self.__entity.properties["ButtonName" .. i]
 	end
 	self.pcPlaced = true
 end
@@ -467,13 +484,13 @@ inline constexpr std::array kFrontEndPage = {
 inline constexpr std::array kPauseCallout = {
     // The lines between the rows are pictures of the page, and scripts can not make a picture.
     // The brightness test has the same one, so the line above the sixth row is one of these with
-    // everything else hidden.
+    // everything else hidden. The one above the seventh is another.
     Edit{"function IGCSettingsMenu:OnEntityPropertyChanged(event)\n",
-         R"lua(function IGCSettingsMenu:PC_AddLine()
-	local line = _createEntity("IGSettings_brightness", nil, "pcLine")
+         R"lua(function IGCSettingsMenu:PC_AddLine(name, y)
+	local line = _createEntity("IGSettings_brightness", nil, name)
 	self.__entity:addChild(line)
 	-- of its corner, and its middle is at 500, 150
-	line.properties.Position = vector2.new(0, 89.75)
+	line.properties.Position = vector2.new(0, y)
 	-- it is 980 wide and cuts off what is wider, as the line is
 	local bars = line:findChild("barGroup")
 	if bars then
@@ -491,22 +508,25 @@ inline constexpr std::array kPauseCallout = {
 	divider.properties.Scale = vector2.new(16.15, 1)
 	divider.properties.Color = color.new(1, 1, 1, 0.2)
 	line.properties.Color = SidecarUI_INVISIBLE
-	self.pcLine = line
+	self[name] = line
 end
 
 function IGCSettingsMenu:OnEntityPropertyChanged(event)
 )lua"},
     Edit{"	self.menuItem5Child = menuChild:findChild(\"menuItem5\")\n",
          R"lua(	self.menuItem5Child = menuChild:findChild("menuItem5")
-	local row = _createEntity("IGSettings_menuItem", nil, "menuItem6")
-	menuChild:addChild(row)
-	row.properties.Size = vector2.new(1000, 50)
-	row.properties.Position = vector2.new(0, 168)
-	self.menuItem6Child = row
-	self:PC_AddLine()
+	for i = 6, 7 do
+		local row = _createEntity("IGSettings_menuItem", nil, "menuItem" .. i)
+		menuChild:addChild(row)
+		row.properties.Size = vector2.new(1000, 50)
+		row.properties.Position = vector2.new(0, 48 * i - 120)
+		self["menuItem" .. i .. "Child"] = row
+	end
+	self:PC_AddLine("pcLine", 89.75)
+	self:PC_AddLine("pcLine2", 137.75)
 )lua"},
     Edit{"				local buttonName = self.__entity.properties[\"ButtonName\" .. i];\n",
-         "				local buttonName = i == 6 and (self.pcName or \"\") or self.__entity.properties[\"ButtonName\" .. i];\n"},
+         "				local buttonName = i > 5 and (self[\"pcName\" .. i] or \"\") or self.__entity.properties[\"ButtonName\" .. i];\n"},
     Edit{R"lua(	self.menuChild:findChild("menuItem" .. self.currentMenuItem).properties.State = 1
 )lua",
          R"lua(	self.menuChild:findChild("menuItem" .. self.currentMenuItem).properties.State = 1
@@ -523,17 +543,20 @@ function IGCSettingsMenu:OnEntityPropertyChanged(event)
          "	self.screenType = screenType\n"
          "	if screenType ~= self.pauseParent.self.SCREENS.PauseSettingsVideo then\n"
          "		self.menuItem6Child.self:EnableMenuItem()\n"
+         "		self.menuItem7Child.self:EnableMenuItem()\n"
+         "		self.menuItem7Child.self.active = DEVICE_SELECTOR == 7 and screenType == self.pauseParent.self.SCREENS.PauseSettings\n"
          "		self.menuItem6Child.self.active = screenType == self.pauseParent.self.SCREENS.PauseSettings\n"
          "	end\n"},
     Edit{"function IGCSettingsMenu:ResetDefaultSettingsConfirmed()\n",
          R"lua(function IGCSettingsMenu:PC_RaiseRows(count)
-	for i = 1, 6 do
+	for i = 1, 7 do
 		self["menuItem" .. i .. "Child"].properties.Position = vector2.new(0, 48 * (i - count) - 120)
 	end
 	for i = 1, self.numMenuItems do
 		self["menuItem" .. i .. "Child"].properties.Color = i > count and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
 	end
 	self.pcLine.properties.Color = self.numMenuItems - count > 5 and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
+	self.pcLine2.properties.Color = self.numMenuItems - count > 6 and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
 end
 
 function IGCSettingsMenu:ResetDefaultSettingsConfirmed()

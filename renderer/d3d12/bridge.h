@@ -21,6 +21,12 @@ struct IronManVideoOptions {
   uint32_t smoothing = 0, samples = 1;
   // How much the scene is sharpened, see kSharpenPS. 0 is off.
   float sharpening = 0;
+  // Ray-traced ambient occlusion, and shadows of the sun, see ray_tracing.h.
+  bool rays = false, ray_shadows = false;
+  // The shadows that are part of the light of a level too.
+  bool ray_level_shadows = false;
+  // Reflections on suits.
+  bool ray_reflections = false;
 };
 struct IronManDisplayMode {
   uint32_t width, height;
@@ -67,6 +73,14 @@ IRONMAN_BACKEND_API void IronManChangeShape(double aspect);
 IRONMAN_BACKEND_API void IronManChangeRenderSize(uint32_t width, uint32_t height);
 IRONMAN_BACKEND_API void IronManRenderSize(uint32_t *width, uint32_t *height);
 IRONMAN_BACKEND_API double IronManPictureAspect();
+// Whether the graphics card and this build can trace rays. After IronManInitialize.
+IRONMAN_BACKEND_API bool IronManCanTraceRays();
+// Where the sun is, if its shadows are made with rays. From any thread.
+IRONMAN_BACKEND_API bool IronManRaySun(float *direction);
+// Where the camera is, if rays look for what suits reflect. From any thread.
+IRONMAN_BACKEND_API bool IronManRayEye(float *place);
+// How high the water in view is, if there is any and rays look for what it reflects.
+IRONMAN_BACKEND_API bool IronManRayWater(float *height);
 // The sizes that the display can show, from small to large. Returns how many there are.
 IRONMAN_BACKEND_API uint32_t IronManDisplayModes(IronManDisplayMode *modes, uint32_t capacity);
 // The mean color, 0 to 1, of the image the title measures its exposure from.

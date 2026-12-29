@@ -19,12 +19,13 @@ inline constexpr std::array<Label, 4> kLabels = {{
 // The main menu has six rows, 38 apart, and moves all of them behind a fixed bar with one
 // animation for each step, such as "5to6". For the seventh, the rows are put 38 higher in
 // their group, which then makes the step of the sixth again. The first row would be over
-// the logo there and is hidden.
+// the logo there and is hidden. The list of settings is the same kind of menu, and has a
+// seventh row too if it has Ray Tracing, see cheat_script.h.
 inline constexpr std::array kMainMenu = {
     Edit{"		for i = 1, self.buttonGroup.numChildren do",
-         "		self:PC_AddExit()\n		for i = 1, self.buttonGroup.numChildren do"},
+         "		self:PC_AddSeventh()\n		for i = 1, self.buttonGroup.numChildren do"},
     Edit{"			local stringID = self.__entity.properties[\"ButtonName\" .. i];\n",
-         "			local stringID = i == 7 and stringTable.lookup(\"sPC_EXIT\") or self.__entity.properties[\"ButtonName\" .. i];\n"},
+         "			local stringID = i == 7 and stringTable.lookup(self.screenType == self.menuSystemParent.self.SCREENS.MainMenu and \"sPC_EXIT\" or \"sPC_CHEATS\") or self.__entity.properties[\"ButtonName\" .. i];\n"},
     Edit{R"lua(		if propValue == 1 then
 			self.upArrow.properties.State = self.upArrow.properties.State
 )lua",
@@ -54,7 +55,7 @@ inline constexpr std::array kMainMenu = {
 		elseif self.popup == 4 then
 )lua"},
     Edit{"		elseif self.nextMenuItem == BONUS_FEATURES then\n",
-         "		elseif self.nextMenuItem == (self.pcExit and 7 or BONUS_FEATURES) then\n"},
+         "		elseif self.nextMenuItem == (self.pcSeventh and 7 or BONUS_FEATURES) then\n"},
     Edit{"	self.currentAnimation = self.currentMenuItem .. \"to\" .. self.nextMenuItem\n",
          R"lua(	self.currentAnimation = self.currentMenuItem .. "to" .. self.nextMenuItem
 	if self.nextMenuItem == 7 then
@@ -70,8 +71,9 @@ inline constexpr std::array kMainMenu = {
     Edit{"		self.currentMenuItem = self.nextMenuItem\n",
          "		self.currentMenuItem = self.nextMenuItem\n		self:PC_ShowFirstRow(self.currentMenuItem ~= 7)\n"},
     Edit{"function menu:ResetMenuItem()\n",
-         R"lua(function menu:PC_AddExit()
-	if self.pcExit or self.screenType ~= self.menuSystemParent.self.SCREENS.MainMenu then
+         R"lua(function menu:PC_AddSeventh()
+	local screens = self.menuSystemParent.self.SCREENS
+	if self.pcSeventh or not (self.screenType == screens.MainMenu or self.screenType == screens.SettingsMenu and DEVICE_SELECTOR == 7) then
 		return
 	end
 	local row = _createEntity("menuTab", nil, "menutab7")
@@ -80,7 +82,7 @@ inline constexpr std::array kMainMenu = {
 		row.properties.Size = vector2.new(330, 38)
 		row.properties.Position = vector2.new(0, 167)
 		row.self:EnableMenuItem()
-		self.pcExit = true
+		self.pcSeventh = true
 	end
 end
 
@@ -93,7 +95,7 @@ function menu:PC_PlaceRows(raised, groupY)
 end
 
 function menu:PC_ShowFirstRow(shown)
-	if self.pcExit then
+	if self.pcSeventh then
 		self.buttonGroup:findChild("menutab1").properties.Color = shown and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
 	end
 end

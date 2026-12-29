@@ -39,6 +39,18 @@ struct NativeStream {
   // Leading bytes this draw reads; dynamic buffers are bound much longer.
   uint32_t used = 0;
 };
+enum class ShineKind : uint8_t { kNone, kSuit, kMetal, kWater };
+// The registers of what reflections need, or none. For all: objectSpaceEyePos,
+// exposureAndWhiteBalance, groundEmission and skyEmission. For suits then StealthFactor. For
+// metal SpecularSharpness, FresnelReflectanceParams, ColoredSpecularAmount and
+// SpecularMultiplierValue. For water ReflectanceCurveMinMaxSpecularSharpness,
+// WaveScaleSpeedSteepnessTiling, the four DirectionXYSteepnessTiling and frameTime.
+inline constexpr uint32_t kNoRegister = 256;
+inline constexpr uint32_t kShineConstants[4][11] = {
+    {256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256},
+    {18, 25, 40, 41, 72, 256, 256, 256, 256, 256, 256},
+    {18, 25, 40, 41, 72, 79, 75, 84, 256, 256, 256},
+    {18, 25, 40, 41, 72, 70, 73, 74, 75, 76, 32}};
 struct NativeTexture {
   uint64_t fetch_key = 0;
   uint8_t swizzled_signs = 0;
@@ -68,6 +80,29 @@ struct NativeIronManDraw {
   bool hud_alpha = false;
   // The vertex shader has the matrices of an object in the world, see scene_motion.h.
   bool world = false;
+  // It has at least the matrix that puts an object on the screen, in c0 to c3.
+  bool placed = false;
+  // Names what bends the object: its bones, or how far the ground is between two forms.
+  uint64_t shape_key = 0;
+  // One of its textures has the light of the sun that is part of the level, and it reads the
+  // shadow mask too: which one, and which of the components.
+  uint32_t sun_slot = UINT32_MAX, sun_component = 0;
+  // Its shader leaves pixels out, where the texture of a fence or a plant has holes.
+  bool holes = false;
+  // A flat picture of something far away, that turns to the camera. Its shader puts what is
+  // not a part of the picture behind everything else.
+  bool impostor = false;
+  // A patch of the ground: terrainMorph and terrainScale, see ShapeKey.
+  bool ground = false;
+  // Its light comes from around it and not from the level, as that of all that moves.
+  bool moves = false;
+  // Something shiny, which textures it takes that from, and where in ps_constants what it needs
+  // is. See kShineConstants.
+  ShineKind shine = ShineKind::kNone;
+  std::array<uint32_t, 3> shine_slots{};
+  std::array<uint32_t, 11> shine_constants{};
+  // Makes the shadows of what moves, for all materials.
+  bool shadow_mask = false;
   // Puts the finished scene on the screen. Only the HUD comes after it.
   bool composite = false;
   uint32_t color_targets_written = 1;

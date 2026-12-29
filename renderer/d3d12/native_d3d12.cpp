@@ -39,6 +39,8 @@
 #include <unordered_set>
 
 #include "antialiasing_shaders.h"
+#include "ray_tracing_built.h"
+#include "ray_tracing_shaders.h"
 #include "async_trace.h"
 #include "edram_layout.h"
 #include "geometry_arena.h"
@@ -116,6 +118,14 @@ struct VideoOptions {
   std::atomic<float> brightness{1.0f};
   std::atomic<uint32_t> smoothing{0}, samples{1};
   std::atomic<float> sharpening{0.0f};
+  // 1 for the occlusion, 2 for the shadows of the sun, 4 for those of the level and 8 for
+  // reflections.
+  std::atomic<uint32_t> rays{0};
+  std::atomic<bool> sun_known{false};
+  std::array<std::atomic<float>, 3> sun{}, eye{};
+  std::atomic<bool> eye_known{false}, water_known{false};
+  std::atomic<float> water{0};
+  std::atomic<bool> rays_possible{false};
   std::atomic<uint32_t> output_width{0}, output_height{0};
 } video_options;
 // The mean color of the title's exposure meter image, as the last finished
@@ -265,6 +275,11 @@ struct CachedResource {
   ComPtr<ID3D12Resource> gpu, upload;
   // Different for each texture made. The address of a freed one can come back.
   uint64_t view_id = 0;
+  // The same for all that is made, buffers too.
+  uint64_t serial = [] {
+    static std::atomic<uint64_t> last{0};
+    return ++last;
+  }();
   ComPtr<ID3D12Resource> staging;
   ComPtr<ID3D12DescriptorHeap> clear_uav;
   uint8_t *staging_mapped = nullptr;
@@ -459,9 +474,34 @@ struct Draw {
   bool world = false;
   uint64_t mesh = 0;
   ID3D12PipelineState *stream = nullptr;
+  // What rays can hit, with the name of its form. `matrices` says that it has its place in
+  // the world too.
+  bool solid = false, stops_rays = false, matrices = false, bends = false;
+  // Draws what has holes in its texture for the shadows of the sun.
+  ID3D12PipelineState *cutout = nullptr;
+  uint32_t outline = UINT32_MAX;  // The texture with that of an impostor.
+  // Finds which way a shiny suit reflects, with its normals, its mask and what it reflects
+  // among the textures. See NativeIronManDraw for the constants.
+  ID3D12PipelineState *shine = nullptr;
+  bool can_shine = false;
+  // Draws what moves as water has it.
+  ID3D12PipelineState *mirror = nullptr;
+  // For the ground, whether its upper side has its vertices the other way around on the screen.
+  bool ground = false, turned = false;
+  std::array<uint32_t, 3> shine_textures{};
+  std::array<uint32_t, 11> shine_constants{};
+  ShineKind shine_kind = ShineKind::kNone;
+  bool moves = false;
+  uint64_t shape = 0, straight_shape = 0;
+  // Of a draw of the shadow mask, the number of the texture that has the depths.
+  uint32_t mask_depth = UINT32_MAX;
+  // Which of the textures are the light of the level.
+  uint32_t light_maps = 0, sun_component = 0;
   void Release() {
-    composite = world = false;
-    stream = nullptr;
+    composite = world = solid = false;
+    mask_depth = UINT32_MAX;
+    light_maps = 0;
+    stream = cutout = shine = mirror = nullptr;
     pipeline.Reset();
     pending_pipeline = {};
     alias_clear_target.reset();
@@ -500,6 +540,7 @@ struct Frame {
   uint64_t constant_size = 0, fence = 0, number = 0;
 };
 #include "antialiasing.h"
+#include "ray_tracing.h"
 // Descriptor counts already have hard D3D12 heap bounds. Reuse a bounded flat
 // table on the recording worker instead of allocating hash-map nodes per draw.
 template <size_t Capacity> class FrameDescriptorCache {
@@ -1255,6 +1296,8 @@ struct Renderer {
   // What the settings asked for when it was last applied, and the samples that came of it.
   uint32_t applied_smoothing = 0, applied_samples = 1, samples = 1;
   float applied_sharpening = 0;
+  uint32_t applied_rays = 0;
+  RayTracing ray_tracing;
   // The last frame that had a finished scene. The one after it most likely has one too.
   uint64_t composite_frame = 0;
   std::array<float, 2> scene_jitter{};
@@ -1262,7 +1305,15 @@ struct Renderer {
     NativePsoWorkers::Future pending;
     ComPtr<ID3D12PipelineState> pipeline;
   };
-  std::unordered_map<uint64_t, StreamPipeline> stream_pipelines;
+  std::unordered_map<uint64_t, StreamPipeline> stream_pipelines, cutout_pipelines, shine_pipelines,
+      mirror_pipelines;
+  // Of the recording thread: the last ones that were known.
+  std::array<float, 3> held_sun{}, held_exposure{};
+  struct MeshContent {
+    uint64_t content = 0, frame = 0;
+    uint32_t changes = 0;
+  };
+  std::unordered_map<uint64_t, MeshContent> mesh_contents;
   ironman::d3d12::SceneHistory scene_history;  // Of the recording thread.
   struct ScenePlan {
     size_t composite = SIZE_MAX;  // The command that finishes the scene,
@@ -1271,6 +1322,33 @@ struct Renderer {
     std::optional<ironman::d3d12::Matrix> motion;
     std::vector<Antialiasing::Object> objects;
     uint64_t constant_bytes = 0;
+    size_t rays_at = SIZE_MAX;    // The first command after everything that rays can hit.
+    size_t shine_at = SIZE_MAX;   // The same, and after the water.
+    size_t sun_at = SIZE_MAX;     // The copy of the shadow mask, for all materials.
+    CachedResource *sun_depth = nullptr;
+    ColorTarget *sun_mask = nullptr;
+    std::vector<RayTracing::Model> models;
+    struct Cutout {
+      size_t draw;
+      std::array<float, 16> to_sun;  // From the model to the last of the maps.
+    };
+    std::vector<Cutout> cutouts;
+    struct Shiny {
+      size_t draw;
+      RayTracing::ShineObject object;
+    };
+    std::vector<Shiny> shiny;
+    struct Mirrored {
+      size_t draw;
+      std::array<float, 16> to_screen;     // Of the image in the water.
+      std::optional<std::array<float, 3>> eye;  // Of its camera, from the model.
+    };
+    std::vector<Mirrored> mirrored;
+    RayTracing::Mirror mirror;
+    std::array<float, 3> exposure{1, 1, 1};
+    RayTracing::View view;
+    RayTracing::Plan rays;
+    const Draw *reference = nullptr;
   };
   DrawList draws;
   ironman::d3d12::ConstantStore constant_store;
@@ -1834,6 +1912,8 @@ struct Renderer {
                                       IID_PPV_ARGS(&root)),
           "Root signature");
     antialiasing.Start(device.Get(), rs);
+    ray_tracing.Start(device.Get(), frequency, output, rs);
+    video_options.rays_possible.store(ray_tracing.Possible(), std::memory_order_relaxed);
     DXGI_ADAPTER_DESC1 memory{};
     if (SUCCEEDED(adapter->GetDesc1(&memory)) &&
         memory.DedicatedVideoMemory < 4ull * 1024 * 1024 * 1024)
@@ -3800,6 +3880,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                           in.ps_constants.size() * 4);
       if (textures)
         ReplaceTextures(in, textures, d);
+      if (d.solid)
+        NameBentShape(in, d);
       index_count += d.index_count;
       Command command;
       command.draw = last + 1;
@@ -3814,29 +3896,163 @@ void main(uint3 thread : SV_DispatchThreadID) {
   // The pipeline that writes the places of the vertices of a draw, or null while it is made.
   ID3D12PipelineState *StreamOf(const NativeIronManDraw &in) {
     auto [it, added] = stream_pipelines.try_emplace(in.vs_key);
-    auto &stream = it->second;
     if (added)
-      stream.pending = pso_workers.Enqueue(Mix(in.vs_key, 0x53747265616d4f75ull),
-                                           antialiasing.StreamPipeline(*in.vs), false);
+      it->second.pending = pso_workers.Enqueue(Mix(in.vs_key, 0x53747265616d4f75ull),
+                                               antialiasing.StreamPipeline(*in.vs), false);
+    return Ready(it->second, in.vs_key);
+  }
+  // The pipeline that draws something with holes in it from the sun. The title's own shader
+  // leaves the holes out. Of its colors nothing is kept.
+  ID3D12PipelineState *CutoutOf(const NativeIronManDraw &in) {
+    const uint64_t key = Mix(in.vs_key, in.ps_key);
+    auto [it, added] = cutout_pipelines.try_emplace(key);
+    if (added) {
+      D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
+      if (in.impostor) {
+        p = ray_tracing.ImpostorPipeline(*in.vs);
+      } else {
+        p.pRootSignature = root.Get();
+        p.VS = {in.vs->data(), in.vs->size()};
+        p.PS = {in.ps->data(), in.ps->size()};
+      }
+      p.SampleMask = UINT_MAX;
+      p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+      p.DSVFormat = RayTracing::kCutoutFormat;
+      p.SampleDesc.Count = 1;
+      p.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+      p.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+      p.RasterizerState.DepthClipEnable = FALSE;
+      p.DepthStencilState.DepthEnable = TRUE;
+      p.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+      p.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER;  // The sun is at 1.
+      it->second.pending =
+          pso_workers.Enqueue(Mix(key, 0x4375746f7574ull), p, false);
+    }
+    return Ready(it->second, in.vs_key);
+  }
+  ID3D12PipelineState *MirrorOf(const NativeIronManDraw &in) {
+    const uint64_t key = Mix(in.vs_key, in.ps_key);
+    auto [it, added] = mirror_pipelines.try_emplace(key);
+    if (added) {
+      D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
+      p.pRootSignature = root.Get();
+      p.VS = {in.vs->data(), in.vs->size()};
+      p.PS = {in.ps->data(), in.ps->size()};
+      p.SampleMask = UINT_MAX;
+      p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+      p.NumRenderTargets = 1;
+      p.RTVFormats[0] = RayTracing::kMirrorFormat;
+      p.DSVFormat = RayTracing::kMirrorDepth;
+      p.SampleDesc.Count = 1;
+      p.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+      p.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+      p.RasterizerState.DepthClipEnable = TRUE;
+      p.DepthStencilState.DepthEnable = TRUE;
+      p.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+      p.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+      p.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+      p.BlendState.RenderTarget[0].LogicOp = D3D12_LOGIC_OP_NOOP;
+      it->second.pending = pso_workers.Enqueue(Mix(key, 0x4d6972726f72ull), p, false);
+    }
+    return Ready(it->second, in.vs_key);
+  }
+  ID3D12PipelineState *ShineOf(const NativeIronManDraw &in) {
+    const auto raster = in.registers->Get<xenos::reg::PA_SU_SC_MODE_CNTL>();
+    const auto cull = raster.cull_back    ? D3D12_CULL_MODE_BACK
+                      : raster.cull_front ? D3D12_CULL_MODE_FRONT
+                                          : D3D12_CULL_MODE_NONE;
+    const bool turned = raster.face == 0;
+    const uint64_t key =
+        Mix(in.vs_key, uint64_t(in.shine) << 8 | uint64_t(cull) << 1 | uint64_t(turned));
+    auto [it, added] = shine_pipelines.try_emplace(key);
+    if (added)
+      it->second.pending = pso_workers.Enqueue(
+          Mix(key, 0x5368696e65ull), ray_tracing.AimPipeline(*in.vs, in.shine, cull, turned), false);
+    return Ready(it->second, in.vs_key);
+  }
+  ID3D12PipelineState *Ready(StreamPipeline &stream, uint64_t vs) {
     if (stream.pending.valid() && stream.pending.wait_for(std::chrono::seconds(0)) ==
                                       std::future_status::ready) {
       try {
         stream.pipeline = stream.pending.get();
       } catch (const std::exception &e) {
         // The object then moves as the ground does for TAA, which is only less sharp.
-        target_log << "{\"kind\":\"stream_failed\",\"vs\":" << in.vs_key << "}\n";
+        target_log << "{\"kind\":\"stream_failed\",\"vs\":" << vs << "}\n";
       }
       stream.pending = {};
     }
     return stream.pipeline.Get();
+  }
+  // Names the form that a draw has now. The title uses the memory of a mesh for another one, so
+  // its content counts too. Where that keeps changing, the mesh is one that bends.
+  void NameShape(const NativeIronManDraw &in, Draw &d) {
+    const uint64_t content = d.vertices ? Mix(d.vertices->serial, d.vertex_offset) : 0;
+    if (mesh_contents.size() > 16384)
+      mesh_contents.clear();
+    auto &known = mesh_contents[d.mesh];
+    if (known.content != content) {
+      known.changes = frame - known.frame < 30 ? known.changes + 1 : 0;
+      known.content = content;
+      known.frame = frame;
+    }
+    d.bends = in.shape_key != 0 || known.changes >= 3;
+    // Parts of a level share their vertices and indices, and start at another one of these.
+    d.straight_shape = Mix(Mix(d.mesh, content),
+                           uint64_t(in.system.vertex_index_offset) << 32 ^
+                               uint64_t(in.system.vertex_index_min) << 16 ^
+                               in.system.vertex_index_max);
+    NameBentShape(in, d);
+  }
+  // Bones change the form, and that of the ground also depends on where the camera is. Only
+  // the same constants give the same. A repeated draw needs this again.
+  static void NameBentShape(const NativeIronManDraw &in, Draw &d) {
+    d.shape = d.bends ? Mix(d.straight_shape,
+                            Hash(in.vs_constants.data(), in.vs_constants.size() * 4))
+                      : d.straight_shape;
+  }
+  // Which textures and constants of something shiny tell what it reflects.
+  void PrepareShine(const NativeIronManDraw &in, Draw &d) {
+    if (in.shine == ShineKind::kNone || !ray_tracing.Shine())
+      return;
+    d.shine_kind = in.shine;
+    d.shine_textures.fill(UINT32_MAX);
+    const auto &slots = in.shine_slots;
+    for (uint32_t i = 0; i < in.textures.size(); ++i)
+      for (size_t k = 0; k < 3; ++k)
+        if (in.textures[i].binding.fetch_constant == slots[k] &&
+            !in.textures[i].binding.is_signed &&
+            in.textures[i].binding.dimension == xenos::FetchOpDimension::k2D)
+          d.shine_textures[k] = i;
+    d.shine_constants = in.shine_constants;
+    if (std::ranges::find(d.shine_textures, UINT32_MAX) == d.shine_textures.end())
+      d.shine = ShineOf(in);
   }
   // What a draw needs for the setting of the anti-aliasing.
   void PrepareSmoothing(const NativeIronManDraw &in, Draw &d,
                         rex::gpu::DXBCShaderTranslator::SystemConstants &system,
                         uint32_t native_pitch, uint32_t raster_scale, bool screen_space) {
     d.composite = in.composite;
-    d.world = false;
-    d.stream = nullptr;
+    d.world = d.solid = false;
+    d.mask_depth = UINT32_MAX;
+    d.light_maps = 0;
+    d.sun_component = in.sun_component;
+    if (in.sun_slot != UINT32_MAX && ray_tracing.Sun() && applied_rays & 4)
+      for (uint32_t i = 0; i < std::min<size_t>(in.textures.size(), 32); ++i)
+        if (in.textures[i].binding.fetch_constant == in.sun_slot)
+          d.light_maps |= 1u << i;
+    if (in.shadow_mask && ray_tracing.Sun())
+      for (uint32_t i = 0; i < in.textures.size(); ++i)
+        // Each texture is there for signed values too, and that one is mostly empty.
+        if (in.textures[i].binding.fetch_constant == 0 && !in.textures[i].binding.is_signed &&
+            in.textures[i].binding.dimension == xenos::FetchOpDimension::k2D)
+          d.mask_depth = i;
+    d.constant_offsets.fill(UINT32_MAX);
+    d.stream = d.cutout = d.shine = d.mirror = nullptr;
+    d.moves = in.moves;
+    d.can_shine = in.shine != ShineKind::kNone;
+    const auto sides = in.registers->Get<xenos::reg::PA_SU_SC_MODE_CNTL>();
+    d.ground = in.ground && sides.cull_back != sides.cull_front;
+    d.turned = (sides.face == 0) == (sides.cull_back != 0);
     const uint32_t count = d.colors[0]->samples;
     if (count > 1) {
       // For cutouts that the title dithers into samples.
@@ -3845,7 +4061,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     if (in.composite && native_pitch == Width)
       composite_frame = frame;
-    if (antialiasing.Mode() != SmoothingMode::kTaa || composite_frame == frame ||
+    const bool moves = antialiasing.Mode() == SmoothingMode::kTaa, rays = ray_tracing.On();
+    if ((!moves && !rays) || composite_frame == frame ||
         native_pitch != Width || !d.depth_target || in.rectangle || screen_space)
       return;
     const auto &regs = *in.registers;
@@ -3857,16 +4074,44 @@ void main(uint3 thread : SV_DispatchThreadID) {
         extent[0] * raster_scale < Width - 4 || extent[1] * raster_scale < Height - 4)
       return;
     // The scene. Each frame shows it from a part of a pixel beside the last one.
-    system.ndc_offset[0] += 2 * scene_jitter[0] / float(render_width);
-    system.ndc_offset[1] -= 2 * scene_jitter[1] / float(render_height);
-    if (!in.world || in.point || !control.z_write_enable ||
+    if (moves) {
+      system.ndc_offset[0] += 2 * scene_jitter[0] / float(render_width);
+      system.ndc_offset[1] -= 2 * scene_jitter[1] / float(render_height);
+    }
+    // The title draws water after all that is solid, and without its depth.
+    if (in.shine == ShineKind::kWater && rays && in.placed && !in.point &&
+        !control.z_write_enable && control.zfunc == xenos::CompareFunction::kGreaterEqual &&
+        d.colors[0]->base == 720 && d.dump_color_mask & 7)
+      PrepareShine(in, d);
+    if ((!in.world && !rays) || !in.placed || in.point || !control.z_write_enable ||
         control.zfunc != xenos::CompareFunction::kGreaterEqual || d.colors[0]->base != 720 ||
         !(in.color_targets_written & 1) || !(d.dump_color_mask & 7))
       return;
-    d.world = true;
+    d.world = moves && in.world;
+    d.solid = rays;
+    // A fence is a flat surface with holes in its texture, which rays would not see. The same
+    // goes for glass.
+    // The title mostly has its shaders leave the holes out, and not the test of alpha.
+    const bool holes = in.holes || d.dump_color_control_value & 8;
+    d.stops_rays = !holes && !in.impostor && d.dump_blend_value == 0x00010001;
+    d.outline = UINT32_MAX;
+    if (in.impostor)  // impostorTexture1 has its outline.
+      for (uint32_t i = 0; i < in.textures.size(); ++i)
+        if (in.textures[i].binding.fetch_constant == 1 && !in.textures[i].binding.is_signed &&
+            in.textures[i].binding.dimension == xenos::FetchOpDimension::k2D)
+          d.outline = i;
+    if ((in.impostor ? d.outline != UINT32_MAX : holes) && in.ps && ray_tracing.Sun())
+      d.cutout = CutoutOf(in);
+    if (d.stops_rays)
+      PrepareShine(in, d);
+    if (d.stops_rays && in.moves && in.ps && ray_tracing.Shine())
+      d.mirror = MirrorOf(in);
+    d.matrices = in.world;
     d.mesh = Mix(Mix(in.vs_key, in.index_key), in.indices.size());
     for (const auto &stream : in.streams)
       d.mesh = Mix(d.mesh, (uint64_t(stream.address) << 32) | stream.size);
+    if (rays)
+      NameShape(in, d);
     d.stream = StreamOf(in);
   }
   // How many of the samples the display adapter can do, with the memory that it has left.
@@ -3912,13 +4157,20 @@ void main(uint3 thread : SV_DispatchThreadID) {
     const uint32_t wanted = video_options.samples.load(std::memory_order_relaxed);
     const float sharpening = video_options.sharpening.load(std::memory_order_relaxed);
     const bool same = smoothing == applied_smoothing && wanted == applied_samples;
-    if (same && sharpening == applied_sharpening)
+    const uint32_t rays = video_options.rays.load(std::memory_order_relaxed);
+    if (same && sharpening == applied_sharpening && rays == applied_rays)
       return;
     DrainRecording();
     if (renderer_failed.load(std::memory_order_acquire))
       return;
     applied_sharpening = sharpening;
+    const bool other_rays = rays != applied_rays;
+    applied_rays = rays;
     if (same) {
+      if (other_rays) {
+        Wait(next_fence - 1);
+        ray_tracing.Set(rays & 1, rays & 2, rays & 8, samples);
+      }
       ApplySharpening();
       return;
     }
@@ -3947,6 +4199,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                << ",\"smoothing\":" << smoothing << ",\"wanted\":" << wanted
                << ",\"samples\":" << samples << "}\n";
     ApplySharpening();
+    ray_tracing.Set(rays & 1, rays & 2, rays & 8, samples);
   }
   void Add(const NativeIronManDraw &in) {
     repeat_possible = false;
@@ -5605,6 +5858,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     for (auto &target : undo_colors)
       target->initialized_frame = 0;
     antialiasing.LoseFrame();
+    ray_tracing.LoseFrame(render_frame);
     scene_history.Forget();
     f.untile_source.Reset();
     f.untile_scratch.Reset();
@@ -5650,10 +5904,517 @@ void main(uint3 thread : SV_DispatchThreadID) {
             D3D12_RESOURCE_STATE_RENDER_TARGET);
     return target.single.Get();
   }
+  ironman::d3d12::ScreenMapping MappingOf(const Draw &d) const {
+    rex::gpu::DXBCShaderTranslator::SystemConstants system;
+    std::memcpy(&system, d.constants[0].data(), sizeof(system));
+    const double wide = double(render_width) / Width, high = double(render_height) / Height;
+    const auto &v = d.viewport;
+    return {{system.ndc_scale[0], system.ndc_scale[1], system.ndc_scale[2]},
+            {system.ndc_offset[0], system.ndc_offset[1], system.ndc_offset[2]},
+            v.TopLeftX * wide, v.TopLeftY * high, v.Width * wide, v.Height * high,
+            v.MinDepth, v.MaxDepth};
+  }
+  // Whether two matrices are the same but for the errors of their numbers.
+  static bool Alike(const ironman::d3d12::Matrix &a, const ironman::d3d12::Matrix &b) {
+    for (size_t column = 0; column < 4; ++column) {
+      double largest = 0, off = 0;
+      for (size_t k = column; k < 16; k += 4) {
+        largest = std::max({largest, std::abs(a[k]), std::abs(b[k])});
+        off = std::max(off, std::abs(a[k] - b[k]));
+      }
+      if (!(off <= largest * 0.02))
+        return false;
+    }
+    return true;
+  }
+  // Finds where the title makes its shadow mask, and from that where the sun is. In shadowMapMatrix
+  // depth goes away from it.
+  void PlanSun(ScenePlan &plan, const DrawList &draws, const std::vector<Command> &commands,
+               const ironman::d3d12::Matrix &from_clip) {
+    const Draw *mask = nullptr;
+    size_t last = 0;
+    for (size_t i = 0; i < plan.end; ++i)
+      if (commands[i].draw != SIZE_MAX && draws[commands[i].draw].mask_depth != UINT32_MAX) {
+        mask = &draws[commands[i].draw];
+        last = i;
+      }
+    if (!mask) {
+      plan.view.sun_state = "no shadow mask is drawn";
+      return;
+    }
+    std::ostringstream state;
+    const auto &target = mask->colors[0];
+    state << "mask";
+    if (target)
+      state << " base " << target->base << " pitch " << target->pitch << " samples "
+            << target->samples << " format " << int(target->format);
+    state << ", constants " << mask->constants[2].size() << ", texture " << mask->mask_depth
+          << " of " << mask->textures.size();
+    if (mask->mask_depth < mask->textures.size() && mask->textures[mask->mask_depth]) {
+      const auto &t = *mask->textures[mask->mask_depth];
+      state << " wide " << t.width << " format " << int(t.format) << " native "
+            << t.native_resolve << t.guest_resolution;
+    }
+    plan.view.sun_state = state.str();
+    if (!mask->colors[0] || mask->colors[0]->pitch != Width ||
+        mask->colors[0]->samples != samples ||
+        mask->colors[0]->format != DXGI_FORMAT_R8G8B8A8_UNORM ||
+        mask->mask_depth >= mask->textures.size() || mask->constants[2].size() < 9 * 16)
+      return;
+    auto *depth = mask->textures[mask->mask_depth].get();
+    if (!depth || !depth->gpu || !depth->native_resolve || depth->guest_resolution || depth->width != Width ||
+        depth->format != DXGI_FORMAT_R32_FLOAT)
+      return;
+    // The shader has places in a space of its own. Its axes are found from those of the screen,
+    // which are the first two rows of both matrices.
+    using Vector = std::array<double, 3>;
+    const auto dot = [](const Vector &a, const Vector &b) {
+      return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    };
+    const auto unit = [&](Vector v) {
+      const double size = std::sqrt(dot(v, v));
+      for (double &value : v)
+        value /= size;
+      return v;
+    };
+    const auto cross = [](const Vector &a, const Vector &b) {
+      return Vector{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+                    a[0] * b[1] - a[1] * b[0]};
+    };
+    const auto *c = reinterpret_cast<const float *>(mask->constants[2].data());
+    std::array<Vector, 3> own, world;
+    for (size_t axis = 0; axis < 2; ++axis) {
+      own[axis] = unit({c[axis * 4], c[axis * 4 + 1], c[axis * 4 + 2]});
+      world[axis] =
+          unit({from_clip[axis * 4], from_clip[axis * 4 + 1], from_clip[axis * 4 + 2]});
+    }
+    own[2] = cross(own[0], own[1]);
+    world[2] = cross(world[0], world[1]);
+    const Vector away{c[5 * 4 + 2], c[6 * 4 + 2], c[7 * 4 + 2]};
+    Vector sun{};
+    for (size_t axis = 0; axis < 3; ++axis)
+      for (size_t k = 0; k < 3; ++k)
+        sun[k] -= dot(away, own[axis]) * world[axis][k];
+    sun = unit(sun);
+    // The same from frame to frame but for the errors of these numbers, so that the edges of
+    // shadows keep still.
+    if (dot(sun, {held_sun[0], held_sun[1], held_sun[2]}) > 1 - 1e-6)
+      sun = {held_sun[0], held_sun[1], held_sun[2]};
+    else if (std::isfinite(sun[0] + sun[1] + sun[2]))
+      held_sun = {float(sun[0]), float(sun[1]), float(sun[2])};
+    if (!std::isfinite(sun[0] + sun[1] + sun[2]))
+      return;
+    plan.view.sun_state += ", not copied";
+    for (size_t i = last + 1; i < plan.end; ++i)
+      if (commands[i].resolve && !commands[i].crop_source && !commands[i].depth_source &&
+          commands[i].color_target == mask->colors[0]) {
+        plan.sun_at = i;
+        plan.sun_depth = depth;
+        plan.sun_mask = mask->colors[0].get();
+        plan.view.sun = {float(sun[0]), float(sun[1]), float(sun[2])};
+        plan.view.sun_state = "found";
+        for (size_t k = 0; k < 3; ++k)
+          video_options.sun[k].store(plan.view.sun[k], std::memory_order_relaxed);
+        video_options.sun_known.store(true, std::memory_order_release);
+        return;
+      }
+  }
+  // Finds what rays can hit, and where all of it is from the camera.
+  void PlanRays(ScenePlan &plan, const DrawList &draws, const std::vector<Command> &commands) {
+    using namespace ironman::d3d12;
+    const auto constants_of = [](const Draw &d) {
+      return reinterpret_cast<const float *>(d.constants[1].data());
+    };
+    std::vector<size_t> found, holed, water;
+    std::vector<std::pair<double, const Draw *>> nearest;
+    for (size_t i = 0; i < plan.end; ++i) {
+      if (commands[i].draw == SIZE_MAX)
+        continue;
+      const auto &d = draws[commands[i].draw];
+      plan.view.shine_seen[5] += d.can_shine;
+      if (d.shine && !d.solid && d.index_count >= 3 && d.constants[1].size() >= 64) {
+        water.push_back(commands[i].draw);
+        plan.shine_at = i + 1;
+      }
+      if (!d.solid || d.index_count < 3 || d.constants[1].size() < 64)
+        continue;
+      plan.rays_at = i + 1;
+      if (d.stops_rays)
+        found.push_back(commands[i].draw);
+      else if (d.cutout)
+        holed.push_back(commands[i].draw);
+      else
+        ++plan.view.left_out;
+      if (!d.matrices || d.constants[1].size() < 128)
+        continue;
+      // Best from something near the camera, where the numbers are the most exact.
+      const float *c = constants_of(d);
+      const double far_away =
+          double(std::abs(c[12])) + std::abs(c[13]) + std::abs(c[15]);
+      nearest.emplace_back(far_away, &d);
+    }
+    // Not all draws have the camera of the scene. It is the one that most of them share.
+    const size_t asked = std::min<size_t>(nearest.size(), 24);
+    std::ranges::partial_sort(nearest, nearest.begin() + ptrdiff_t(asked), {},
+                              &std::pair<double, const Draw *>::first);
+    std::vector<std::optional<Matrix>> cameras(asked);
+    for (size_t i = 0; i < asked; ++i) {
+      const float *c = constants_of(*nearest[i].second);
+      if (const auto from_world = Invert(LoadMatrix(c + 16)))
+        cameras[i] = Multiply(*from_world, LoadMatrix(c));
+    }
+    size_t most = 0;
+    for (size_t i = 0; i < asked; ++i) {
+      if (!cameras[i])
+        continue;
+      size_t same = 0;
+      for (const auto &other : cameras)
+        same += other && Alike(*cameras[i], *other);
+      if (same > most) {
+        most = same;
+        plan.reference = nearest[i].second;
+      }
+    }
+    plan.view.lost = !plan.reference;
+    if (!plan.reference || plan.reference->colors[0]->samples != samples ||
+        plan.reference->colors[0]->format != DXGI_FORMAT_R8G8B8A8_UNORM)
+      return;
+    const float *constants = constants_of(*plan.reference);
+    const auto from_world = Invert(LoadMatrix(constants + 16));
+    if (!from_world)
+      return;
+    const Matrix to_clip = Multiply(*from_world, LoadMatrix(constants));
+    const auto from_clip = Invert(to_clip);
+    if (!from_clip || std::abs((*from_clip)[11]) < 1e-12)
+      return;
+    // The camera is what comes to 0, 0, z, 0.
+    const double eye[3] = {(*from_clip)[8] / (*from_clip)[11], (*from_clip)[9] / (*from_clip)[11],
+                           (*from_clip)[10] / (*from_clip)[11]};
+    // Depth is a * w + b for all of the scene. That is known best from something near the
+    // camera, where the numbers are small. Seen from the camera itself, the rest is 0.
+    const float *c = constants;
+    const double a = (double(c[2]) * c[3] + double(c[6]) * c[7] + double(c[10]) * c[11]) /
+                     (double(c[3]) * c[3] + double(c[7]) * c[7] + double(c[11]) * c[11]);
+    const double b = c[14] - a * c[15];
+    Matrix from_camera = to_clip;
+    for (size_t row = 0; row < 3; ++row)
+      from_camera[row * 4 + 2] = a * from_camera[row * 4 + 3];
+    from_camera[12] = from_camera[13] = from_camera[15] = 0;
+    from_camera[14] = b;
+    plan.view.camera = {float(eye[0]), float(eye[1]), float(eye[2]), float(b)};
+    const Matrix to_pixel = Multiply(from_camera, ToScreen(MappingOf(*plan.reference), 0, 0));
+    const auto to_place = Invert(to_pixel);
+    // Any factor gives the same place. This one keeps the numbers in the range of a float.
+    const auto store = [](const Matrix &from, std::array<float, 16> &to) {
+      double largest = 0;
+      for (const double value : from)
+        largest = std::max(largest, std::abs(value));
+      if (!(largest > 0) || !std::isfinite(largest))
+        return false;
+      for (size_t k = 0; k < 16; ++k)
+        to[k] = float(from[k] / largest);
+      return true;
+    };
+    if (!to_place || !store(*to_place, plan.view.to_place) ||
+        !store(to_pixel, plan.view.to_pixel))
+      return;
+    // From x, y and w alone, see kModelPlacesCS. The last row has where 0, 0, 0 comes to.
+    const auto without_depth = [](const Matrix &m) {
+      return Matrix{m[0], m[1], m[3], 0, m[4], m[5], m[7], 0, m[8], m[9], m[11], 0,
+                    m[12], m[13], m[15], 1};
+    };
+    const auto from_flat = Invert(without_depth(to_clip));
+    if (!from_flat)
+      return;
+    if (ray_tracing.Sun())
+      PlanSun(plan, draws, commands, *from_clip);
+    // From a model to the world, or nothing where it has another camera or none.
+    const auto place_of = [&](const Draw &d) -> std::optional<Matrix> {
+      const float *c = constants_of(d);
+      const Matrix on_screen = LoadMatrix(c);
+      Matrix place = d.matrices && d.constants[1].size() >= 128
+                         ? LoadMatrix(c + 16)
+                         : Multiply(without_depth(on_screen), *from_flat);
+      if (d.matrices && !Alike(Multiply(place, to_clip), on_screen)) {
+        ++plan.view.others;
+        return std::nullopt;
+      }
+      const double whole = place[15];
+      if (!(std::abs(whole) > 1e-12))
+        return std::nullopt;
+      for (double &value : place)
+        value /= whole;
+      return place;
+    };
+    if (plan.sun_at != SIZE_MAX && !holed.empty()) {
+      // To the side and up as seen from the sun, as in ray_tracing.hlsl.
+      const std::array<double, 3> sun{plan.view.sun[0], plan.view.sun[1], plan.view.sun[2]};
+      std::array<double, 3> side = std::abs(sun[2]) < 0.9
+                                       ? std::array<double, 3>{sun[1], -sun[0], 0}
+                                       : std::array<double, 3>{0, sun[2], -sun[1]};
+      const double size = std::hypot(side[0], side[1], side[2]);
+      for (double &value : side)
+        value /= size;
+      const std::array<double, 3> up{sun[1] * side[2] - sun[2] * side[1],
+                                     sun[2] * side[0] - sun[0] * side[2],
+                                     sun[0] * side[1] - sun[1] * side[0]};
+      // Each map moves with the camera by whole pixels of its own.
+      std::array<double, 3> ahead{};
+      const double middle[4] = {render_width * 0.5, render_height * 0.5, 0.5, 1};
+      for (size_t k = 0; k < 3; ++k) {
+        double whole = 0;
+        for (size_t row = 0; row < 4; ++row) {
+          ahead[k] += middle[row] * (*to_place)[row * 4 + k];
+          whole += middle[row] * (*to_place)[row * 4 + 3];
+        }
+        ahead[k] /= whole;
+      }
+      const double away = std::max(std::hypot(ahead[0], ahead[1], ahead[2]), 1e-9);
+      constexpr size_t kLast = RayTracing::kCutoutMaps - 1;
+      for (size_t map = 0; map <= kLast; ++map)
+        for (size_t axis = 0; axis < 2; ++axis) {
+          const auto &along = axis ? up : side;
+          const double at = eye[0] * along[0] + eye[1] * along[1] + eye[2] * along[2];
+          const double pixel = 2 * RayTracing::kCutoutWide[map] / RayTracing::kCutoutSize;
+          const double shift =
+              map == kLast ? (ahead[0] * along[0] + ahead[1] * along[1] + ahead[2] * along[2]) /
+                                 away * RayTracing::kCutoutAhead
+                           : 0;
+          plan.view.cutouts_from[map * 2 + axis] =
+              float(std::floor((at + shift) / pixel) * pixel - at);
+        }
+      constexpr size_t kMostCutouts = 1500;
+      for (const size_t index : holed) {
+        if (plan.cutouts.size() == kMostCutouts)
+          break;
+        const auto place = place_of(draws[index]);
+        if (!place)
+          continue;
+        ScenePlan::Cutout cutout{index, {}};
+        bool finite = true;
+        for (size_t row = 0; row < 4; ++row) {
+          double seen[3]{};
+          for (size_t k = 0; k < 3; ++k) {
+            const double value = (*place)[row * 4 + k] - (row == 3 ? eye[k] : 0);
+            seen[0] += value * side[k];
+            seen[1] += value * up[k];
+            seen[2] += value * sun[k];
+          }
+          if (row == 3) {
+            seen[0] -= plan.view.cutouts_from[kLast * 2];
+            seen[1] -= plan.view.cutouts_from[kLast * 2 + 1];
+          }
+          auto *to = &cutout.to_sun[row * 4];
+          to[0] = float(seen[0] / RayTracing::kCutoutWide[kLast]);
+          to[1] = float(seen[1] / RayTracing::kCutoutWide[kLast]);
+          to[2] = float(seen[2] / RayTracing::kCutoutDeep[kLast] + (row == 3 ? 0.5 : 0));
+          to[3] = row == 3 ? 1.0f : 0.0f;
+          finite &= std::isfinite(to[0] + to[1] + to[2]);
+        }
+        if (finite)
+          plan.cutouts.push_back(cutout);
+      }
+      plan.view.cutouts = !plan.cutouts.empty();
+    }
+    if (ray_tracing.Shine()) {
+      // For all of the picture this is the same.
+      plan.exposure = {};
+      if (plan.shine_at == SIZE_MAX || plan.shine_at < plan.rays_at)
+        plan.shine_at = plan.rays_at;
+      for (size_t k = 0; k < 3; ++k)
+        video_options.eye[k].store(float(eye[k]), std::memory_order_relaxed);
+      video_options.eye_known.store(true, std::memory_order_release);
+      float water_height = 0;
+      const bool any_water = ray_tracing.Water(water_height);
+      video_options.water.store(water_height, std::memory_order_relaxed);
+      video_options.water_known.store(any_water, std::memory_order_release);
+      auto shining = found;
+      shining.insert(shining.end(), water.begin(), water.end());
+      for (const size_t index : shining) {
+        const auto &d = draws[index];
+        if (!d.can_shine)
+          continue;
+        ++plan.view.shine_seen[0];
+        plan.view.shine_seen[1] += !d.shine;
+        if (!d.shine)
+          continue;
+        const auto place = place_of(d);
+        plan.view.shine_seen[2] += !place;
+        if (!place)
+          continue;
+        const auto constant = [&](size_t which, float (&to)[4]) {
+          to[0] = to[1] = to[2] = to[3] = 0;
+          const size_t at = size_t(d.shine_constants[which]) * 16;
+          if (d.shine_constants[which] == UINT32_MAX || at + 16 > d.constants[2].size())
+            return false;
+          std::memcpy(to, d.constants[2].data() + at, 16);
+          // The title leaves anything in what it does not use.
+          for (float &value : to)
+            if (!std::isfinite(value))
+              value = 0;
+          return true;
+        };
+        ScenePlan::Shiny shiny{index, {}};
+        float exposure[4], stealth[4]{};
+        if (!constant(0, shiny.object.eye) || !constant(1, exposure) ||
+            !constant(2, shiny.object.ground) || !constant(3, shiny.object.sky)) {
+          ++plan.view.shine_seen[3];
+          continue;
+        }
+        auto &object = shiny.object;
+        const std::array<float, 4> even{1, 1, 1, 0}, plain{1, 1, 1, 1};
+        std::ranges::copy(even, object.fresnel);
+        std::ranges::copy(plain, object.look);
+        if (d.shine_kind == ShineKind::kSuit) {
+          constant(4, stealth);
+          plan.view.shine_seen[4] += stealth[0] > 0.5f;
+        } else if (d.shine_kind == ShineKind::kMetal) {
+          float found[4];
+          if (constant(4, found))
+            object.look[0] = found[0];
+          if (constant(5, found))
+            std::copy_n(found, 3, object.fresnel);
+          if (constant(6, found))
+            object.fresnel[3] = found[0];
+          if (constant(7, found))
+            std::copy_n(found, 3, object.look + 1);
+        } else {
+          float found[4];
+          constant(4, found);
+          std::copy_n(found, 3, object.fresnel);
+          object.look[0] = found[3];
+          for (size_t i = 0; i < 6; ++i)
+            constant(5 + i, object.waves[i]);
+        }
+        ++plan.view.shine_kinds[size_t(d.shine_kind) - 1];
+        shiny.object.eye[3] = 1 - std::clamp(stealth[0], 0.0f, 1.0f);
+        for (size_t row = 0; row < 3; ++row)
+          for (size_t k = 0; k < 3; ++k)
+            shiny.object.to_world[row][k] = float((*place)[row * 4 + k]);
+        if (exposure[0] > 0 && exposure[1] > 0 && exposure[2] > 0)
+          held_exposure = {exposure[0], exposure[1], exposure[2]};
+        plan.shiny.push_back(shiny);
+      }
+      plan.exposure = held_exposure;
+    }
+    if (float height = 0; ray_tracing.Shine() && ray_tracing.Water(height)) {
+      // Where the middle of the picture looks, as for the cutouts.
+      std::array<double, 3> ahead{};
+      double whole = 0;
+      const double middle[4] = {render_width * 0.5, render_height * 0.5, 0.5, 1};
+      for (size_t row = 0; row < 4; ++row) {
+        for (size_t k = 0; k < 3; ++k)
+          ahead[k] += middle[row] * (*to_place)[row * 4 + k];
+        whole += middle[row] * (*to_place)[row * 4 + 3];
+      }
+      for (double &value : ahead)
+        value /= whole;
+      const double down =
+          -ahead[1] / std::max(std::hypot(ahead[0], ahead[1], ahead[2]), 1e-9);
+      const double part = std::clamp((down - 0.25) / 0.45, 0.0, 1.0);
+      const double less = 1 + (0.12 - 1) * part * part * (3 - 2 * part);
+      plan.mirror = {false, float(less), height};
+      const double water = height - eye[1];
+      for (const size_t index : found) {
+        const auto &d = draws[index];
+        if (!d.mirror || d.color_count < 1)
+          continue;
+        const auto place = place_of(d);
+        if (!place)
+          continue;
+        // To the world from the camera, then below the water, then to the screen.
+        Matrix image = *place;
+        for (size_t row = 0; row < 4; ++row) {
+          const double y = image[row * 4 + 1];
+          if (row == 3) {
+            image[12] -= eye[0];
+            image[13] = water - less * (y - eye[1] - water);
+            image[14] -= eye[2];
+          } else {
+            image[row * 4 + 1] = -less * y;
+          }
+        }
+        const Matrix to_screen = Multiply(image, from_camera);
+        ScenePlan::Mirrored mirrored{index, {}, {}};
+        bool finite = true;
+        for (size_t k = 0; k < 16; ++k) {
+          mirrored.to_screen[k] = float(to_screen[k]);
+          finite &= std::isfinite(mirrored.to_screen[k]);
+        }
+        if (!finite)
+          continue;
+        // Its highlights are those for a camera there.
+        if (const auto back = Invert(*place);
+            back && d.can_shine && d.shine_kind != ShineKind::kNone) {
+          const double at[4] = {eye[0], height + (height - eye[1]) / less, eye[2], 1};
+          std::array<float, 3> from{};
+          for (size_t k = 0; k < 3; ++k) {
+            double value = 0;
+            for (size_t row = 0; row < 4; ++row)
+              value += at[row] * (*back)[row * 4 + k];
+            from[k] = float(value);
+          }
+          if (std::isfinite(from[0] + from[1] + from[2]))
+            mirrored.eye = from;
+        }
+        plan.mirrored.push_back(mirrored);
+      }
+      plan.mirror.drawn = !plan.mirrored.empty();
+    }
+    plan.models.reserve(found.size());
+    for (const size_t index : found) {
+      const auto &d = draws[index];
+      const auto placed = place_of(d);
+      if (!placed)
+        continue;
+      const Matrix &place = *placed;
+      const Matrix on_screen = LoadMatrix(constants_of(d));
+      rex::gpu::DXBCShaderTranslator::SystemConstants system;
+      std::memcpy(&system, d.constants[0].data(), sizeof(system));
+      const Matrix ndc{system.ndc_scale[0], 0, 0, 0, 0, system.ndc_scale[1], 0, 0, 0, 0,
+                       system.ndc_scale[2], 0, system.ndc_offset[0], system.ndc_offset[1],
+                       system.ndc_offset[2], 1};
+      const auto to_model = Invert(without_depth(Multiply(on_screen, ndc)));
+      RayTracing::Model model;
+      if (!to_model)
+        continue;
+      // The shader has x, y, 1, w.
+      constexpr size_t kRows[4] = {0, 1, 3, 2};
+      for (size_t row = 0; row < 4; ++row)
+        for (size_t column = 0; column < 4; ++column)
+          model.to_model[row * 4 + column] = float((*to_model)[kRows[row] * 4 + column]);
+      for (size_t row = 0; row < 3; ++row) {
+        for (size_t column = 0; column < 4; ++column)
+          model.place[row * 4 + column] = float(place[column * 4 + row]);
+        model.place[row * 4 + 3] = float(place[12 + row] - eye[row]);
+      }
+      if (!std::ranges::all_of(model.place, [](float v) { return std::isfinite(v); }))
+        continue;
+      model.draw = index;
+      model.shape = d.shape;
+      model.bends = d.bends;
+      model.moves = d.moves;
+      model.ground = d.ground;
+      if (d.ground) {
+        // Rays take the space of the model as one where x goes to the right, y up and z away.
+        // Where the screen mirrors that, it is the other way around.
+        const Matrix seen = Multiply(on_screen, ndc);
+        const double mirrored = seen[0] * (seen[5] * seen[11] - seen[7] * seen[9]) -
+                                seen[1] * (seen[4] * seen[11] - seen[7] * seen[8]) +
+                                seen[3] * (seen[4] * seen[9] - seen[5] * seen[8]);
+        model.turned = d.turned != (mirrored < 0);
+      }
+      model.vs = d.vs_key;
+      model.vertices = d.index_count - d.index_count % 3;
+      model.stream = d.stream;
+      plan.models.push_back(model);
+    }
+  }
   // Finds the end of the scene in a frame, and for TAA what moved in it.
   ScenePlan PlanScene(const DrawList &draws, const std::vector<Command> &commands) {
     ScenePlan plan;
-    if (antialiasing.Mode() == SmoothingMode::kNone && !antialiasing.Sharpens())
+    const bool rays = ray_tracing.On();
+    if (antialiasing.Mode() == SmoothingMode::kNone && !antialiasing.Sharpens() && !rays)
       return plan;
     for (size_t i = commands.size(); i-- > 0 && plan.composite == SIZE_MAX;)
       if (commands[i].draw != SIZE_MAX) {
@@ -5663,7 +6424,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
             d.colors[0]->format == DXGI_FORMAT_R8G8B8A8_UNORM)
           plan.composite = i;
       }
-    if (antialiasing.Mode() != SmoothingMode::kTaa)
+    const bool moves = antialiasing.Mode() == SmoothingMode::kTaa;
+    if (!moves && !rays)
       return plan;
     if (plan.composite == SIZE_MAX) {
       scene_history.Forget();
@@ -5680,6 +6442,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
         break;
       }
     }
+    if (rays)
+      PlanRays(plan, draws, commands);
+    if (!moves)
+      return plan;
     scene_history.BeginFrame();
     const Draw *reference = nullptr;
     const float *reference_before = nullptr;
@@ -5720,15 +6486,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       plan.objects.push_back(object);
     }
     if (reference) {
-      rex::gpu::DXBCShaderTranslator::SystemConstants system;
-      std::memcpy(&system, reference->constants[0].data(), sizeof(system));
-      const double wide = double(render_width) / Width, high = double(render_height) / Height;
-      const auto &v = reference->viewport;
-      ironman::d3d12::ScreenMapping mapping{
-          {system.ndc_scale[0], system.ndc_scale[1], system.ndc_scale[2]},
-          {system.ndc_offset[0], system.ndc_offset[1], system.ndc_offset[2]},
-          v.TopLeftX * wide, v.TopLeftY * high, v.Width * wide, v.Height * high,
-          v.MinDepth, v.MaxDepth};
+      const auto mapping = MappingOf(*reference);
       plan.motion = ironman::d3d12::CameraMotion(
           reinterpret_cast<const float *>(reference->constants[1].data()), reference_before,
           mapping, job.jitter[0], job.jitter[1]);
@@ -6231,7 +6989,47 @@ void main(uint3 thread : SV_DispatchThreadID) {
       for (auto &c : d.constants)
         cbsize += Align(c.size(), 256);
     ScenePlan scene = PlanScene(draws, commands);
-    cbsize += scene.constant_bytes + 256;
+    cbsize += scene.constant_bytes + 512;
+    if (ray_tracing.On())
+      ray_tracing.Count(scene.view);
+    const bool trace = ray_tracing.On() && !scene.models.empty() &&
+                       ray_tracing.Prepare(scene.models, slot, frame, f, render_width,
+                                           render_height, scene.rays);
+    const bool trace_sun = trace && scene.sun_at < commands.size();
+    // Where the light of the level has the sun in one of its textures, it is lit from
+    // now on. The shadows are all in the mask, which takes that light times.
+    if (trace_sun)
+      for (auto &d : draws)
+        for (uint32_t left = d.light_maps; left; left &= left - 1) {
+          auto &swizzle = d.swizzles[size_t(std::countr_zero(left))];
+          const uint32_t shift = 3 * d.sun_component;
+          swizzle = (swizzle & ~(7u << shift)) |
+                    uint32_t(D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1) << shift;
+        }
+    // These can be needed before the title draws them, and then again for that.
+    for (const auto &build : scene.rays.builds)
+      for (const auto &c : draws[build.model->draw].constants)
+        cbsize += Align(c.size(), 256);
+    // Those of the shaders with the sun as the camera, and for each of the maps.
+    if (trace_sun)
+      for (const auto &cutout : scene.cutouts) {
+        const auto &d = draws[cutout.draw];
+        cbsize += RayTracing::kCutoutMaps * Align(d.constants[0].size(), 256) + Align(d.constants[1].size(), 256);
+        for (const auto &c : d.constants)
+          cbsize += Align(c.size(), 256);
+      }
+    if (trace && ray_tracing.Shine())
+      for (const auto &mirrored : scene.mirrored) {
+        const auto &d = draws[mirrored.draw];
+        for (size_t i = 0; i < d.constants.size(); ++i)
+          cbsize += (i < 3 ? 2 : 1) * Align(d.constants[i].size(), 256);
+      }
+    if (trace && ray_tracing.Shine())
+      for (const auto &shiny : scene.shiny) {
+        cbsize += Align(sizeof(shiny.object), 256);
+        for (const auto &c : draws[shiny.draw].constants)
+          cbsize += Align(c.size(), 256);
+      }
     const auto constant_capacity_start = Clock::now();
     if (cbsize > f.constant_size) {
       if (f.mapped)
@@ -6966,6 +7764,114 @@ void main(uint3 thread : SV_DispatchThreadID) {
     D3D12_CPU_DESCRIPTOR_HANDLE bound_dsv{};
     uint32_t bound_rt_count = 0;
     uint64_t constant_reuses = 0, root_binding_skips = 0;
+    // Where the textures and samplers of a draw are among the descriptors of this frame.
+    const auto textures_of = [&](const Draw &d) {
+      auto vh = f.views->GetCPUDescriptorHandleForHeapStart();
+      uint64_t texture_key = 0;
+      for (size_t i = 0; i < d.textures.size(); ++i)
+        texture_key = Mix(
+            texture_key, Mix(Mix(uintptr_t(d.textures[i].get()), d.swizzles[i]),
+                             uint32_t(d.texture_dimensions[i])));
+      uint32_t texture_base = texture_tables.Find(texture_key);
+      bool write_views = false;
+      if (texture_base == UINT32_MAX) {
+        // Not in this frame yet. Look for the same views in earlier frames.
+        const uint32_t count = uint32_t(std::max(size_t(1), d.textures.size()));
+        view_identity.clear();
+        bool lasts = true;
+        for (size_t i = 0; i < d.textures.size(); ++i) {
+          const auto *t = d.textures[i].get();
+          lasts &= !t || t->view_id;
+          view_identity.push_back({t ? t->view_id : 0, d.swizzles[i],
+                                   uint32_t(d.texture_dimensions[i]),
+                                   t ? uint32_t(t->format) : 0,
+                                   t ? t->layers : 0});
+        }
+        const uint64_t identity =
+            Mix(Hash(view_identity.data(),
+                     view_identity.size() * sizeof(ViewIdentity)),
+                view_identity.size());
+        if (lasts)
+          texture_base = lasting.cache.Find(identity);
+        if (texture_base == UINT32_MAX) {
+          write_views = true;
+          if (lasts && lasting.end + count + 192 <= DescriptorCount) {
+            texture_base = lasting.end;
+            lasting.end += count;
+            lasting.cache.Insert(identity, texture_base);
+          } else {
+            texture_base = view_index;
+            view_index += count;
+          }
+        }
+        texture_tables.Insert(texture_key, texture_base);
+      }
+      vh.ptr += texture_base * view_step;
+      auto vg = f.views->GetGPUDescriptorHandleForHeapStart();
+      vg.ptr += texture_base * view_step;
+      if (write_views)
+        for (size_t j = 0; j < std::max(size_t(1), d.textures.size()); ++j) {
+          auto t = j < d.textures.size() ? d.textures[j] : nullptr;
+          D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+          sv.Format = t ? t->format : DXGI_FORMAT_R8G8B8A8_UNORM;
+          sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+          sv.Texture2DArray.ArraySize = t ? t->layers : 1;
+          sv.Texture2DArray.MipLevels = 1;
+          const auto dimension = j < d.texture_dimensions.size()
+                                     ? d.texture_dimensions[j]
+                                     : xenos::FetchOpDimension::k2D;
+          if (dimension == xenos::FetchOpDimension::k3DOrStacked) {
+            sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+            sv.Texture3D.MostDetailedMip = 0;
+            sv.Texture3D.MipLevels = 1;
+          }
+          if (dimension == xenos::FetchOpDimension::kCube) {
+            sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
+            sv.TextureCube.MostDetailedMip = 0;
+            sv.TextureCube.MipLevels = 1;
+          }
+          auto sw = j < d.swizzles.size() ? d.swizzles[j] : 0x688;
+          auto component = [&](unsigned i) {
+            return std::min((sw >> (i * 3)) & 7, 5u);
+          };
+          sv.Shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(
+              component(0), component(1), component(2), component(3));
+          device->CreateShaderResourceView(t ? t->gpu.Get() : nullptr, &sv, vh);
+          vh.ptr += view_step;
+        }
+      return vg;
+    };
+    const auto samplers_of = [&](const Draw &d) {
+      auto sh = f.samplers->GetCPUDescriptorHandleForHeapStart();
+      auto sg = f.samplers->GetGPUDescriptorHandleForHeapStart();
+      const auto sampler_key = Hash(
+          d.samplers.data(), d.samplers.size() * sizeof(D3D12_SAMPLER_DESC));
+      const uint32_t previous = sampler_tables.Find(sampler_key);
+      uint32_t sampler_base = previous != UINT32_MAX ? previous : sampler_index;
+      if (sampler_base + std::max(size_t(1), d.samplers.size()) + 32 >
+          SamplerCount)
+        throw std::runtime_error("Unique sampler table capacity exceeded");
+      sh.ptr += sampler_base * sampler_step;
+      sg.ptr += sampler_base * sampler_step;
+      if (previous == UINT32_MAX) {
+        if (d.samplers.empty()) {
+          D3D12_SAMPLER_DESC sd{};
+          sd.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+          sd.AddressU = sd.AddressV = sd.AddressW =
+              D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+          sd.MaxAnisotropy = 1;
+          sd.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+          device->CreateSampler(&sd, sh);
+        } else
+          for (auto &sd : d.samplers) {
+            device->CreateSampler(&sd, sh);
+            sh.ptr += sampler_step;
+          }
+        sampler_index += uint32_t(std::max(size_t(1), d.samplers.size()));
+        sampler_tables.Insert(sampler_key, sampler_base);
+      }
+      return sg;
+    };
     // After passes of the renderer itself, a draw has to set everything again.
     const auto restore_bindings = [&] {
       list->SetGraphicsRootSignature(root.Get());
@@ -6980,6 +7886,18 @@ void main(uint3 thread : SV_DispatchThreadID) {
       bound_rt_count = 0;
       bound_viewport = {};
       bound_scissor = {-1, -1, -1, -1};
+    };
+    // A draw that was left out, as while its pipeline is made, has no constants yet. The buffer
+    // has room for those of all draws.
+    const auto write_missing_constants = [&](Draw &d) {
+      if (d.constant_offsets[0] != UINT32_MAX)
+        return false;
+      for (unsigned i = 0; i < 6; ++i) {
+        d.constant_offsets[i] = uint32_t(cb);
+        std::memcpy(f.mapped + cb, d.constants[i].data(), d.constants[i].size());
+        cb += Align(d.constants[i].size(), 256);
+      }
+      return true;
     };
     const auto record_motion = [&] {
       const auto address = f.constants->GetGPUVirtualAddress();
@@ -6998,6 +7916,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
           job.jitter.data(), scene.objects, address + zeros, f.constants.Get(),
           [&](const Antialiasing::Object &object, bool before) {
             const auto &d = draws[object.draw];
+            write_missing_constants(draws[object.draw]);
             for (unsigned i = 0; i < 6; ++i)
               list->SetGraphicsRootConstantBufferView(
                   i, before && i == 1 ? object.before_address
@@ -7013,9 +7932,262 @@ void main(uint3 thread : SV_DispatchThreadID) {
           });
       restore_bindings();
     };
+    const auto build_rays = [&] {
+      if (scene.rays.built)
+        return;
+      const auto address = f.constants->GetGPUVirtualAddress();
+      const uint64_t zeros = cb;
+      std::memset(f.mapped + cb, 0, 256);
+      cb += 256;
+      ray_tracing.BuildScene(
+          list.Get(), scene.rays, antialiasing.StreamRoot(), f.constants.Get(), zeros,
+          [&](const RayTracing::Model &model) {
+            const auto &d = draws[model.draw];
+            if (write_missing_constants(draws[model.draw]))
+              ray_tracing.CountLate();
+            for (unsigned i = 0; i < 6; ++i)
+              list->SetGraphicsRootConstantBufferView(i, address + d.constant_offsets[i]);
+            list->SetGraphicsRootShaderResourceView(
+                6, d.vertices->gpu->GetGPUVirtualAddress() + d.vertices->offset +
+                       d.vertex_offset);
+            list->SetGraphicsRootUnorderedAccessView(9, unused_uav->GetGPUVirtualAddress());
+            const D3D12_INDEX_BUFFER_VIEW ib{
+                d.indices->gpu->GetGPUVirtualAddress() + d.indices->offset,
+                d.index_count * 4, DXGI_FORMAT_R32_UINT};
+            list->IASetIndexBuffer(&ib);
+          });
+      restore_bindings();
+    };
+    // Fences, grass and so on, as the sun sees them.
+    const auto record_cutouts = [&] {
+      using System = rex::gpu::DXBCShaderTranslator::SystemConstants;
+      const auto address = f.constants->GetGPUVirtualAddress();
+      const auto write = [&](const void *data, size_t size) {
+        const uint64_t at = cb;
+        std::memcpy(f.mapped + cb, data, size);
+        cb += Align(size, 256);
+        return at;
+      };
+      ray_tracing.CountCutouts(scene.cutouts.size());
+      ray_tracing.StartCutouts(list.Get());
+      ID3D12RootSignature *bound_signature = nullptr;
+      list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+      constexpr LONG kSize = LONG(RayTracing::kCutoutSize);
+      const auto &from = scene.view.cutouts_from;
+      std::vector<uint8_t> vertex;
+      for (const auto &cutout : scene.cutouts) {
+        auto &d = draws[cutout.draw];
+        // As for all draws, see below.
+        if (view_index + std::max(size_t(1), d.textures.size()) + 192 > FrameDescriptorCount)
+          break;
+        write_missing_constants(d);
+        auto *signature = d.outline != UINT32_MAX ? ray_tracing.AimRoot() : root.Get();
+        if (bound_signature != signature) {
+          bound_signature = signature;
+          list->SetGraphicsRootSignature(signature);
+          list->SetGraphicsRootUnorderedAccessView(9, unused_uav->GetGPUVirtualAddress());
+        }
+        vertex.assign(d.constants[1].data(), d.constants[1].data() + d.constants[1].size());
+        std::memcpy(vertex.data(), cutout.to_sun.data(), sizeof(cutout.to_sun));
+        for (unsigned i = 2; i < 6; ++i)
+          list->SetGraphicsRootConstantBufferView(i, address + d.constant_offsets[i]);
+        list->SetGraphicsRootConstantBufferView(1, address + write(vertex.data(), vertex.size()));
+        list->SetGraphicsRootShaderResourceView(
+            6, d.vertices->gpu->GetGPUVirtualAddress() + d.vertices->offset + d.vertex_offset);
+        const auto textures = textures_of(d);
+        if (d.outline != UINT32_MAX) {
+          const D3D12_GPU_DESCRIPTOR_HANDLE outline{textures.ptr + UINT64(d.outline) * view_step};
+          for (const UINT parameter : {7u, 8u, 10u})
+            list->SetGraphicsRootDescriptorTable(parameter, outline);
+        } else {
+          list->SetGraphicsRootDescriptorTable(7, textures);
+          list->SetGraphicsRootDescriptorTable(8, samplers_of(d));
+        }
+        const D3D12_INDEX_BUFFER_VIEW ib{
+            d.indices->gpu->GetGPUVirtualAddress() + d.indices->offset, d.index_count * 4,
+            DXGI_FORMAT_R32_UINT};
+        list->IASetIndexBuffer(&ib);
+        list->SetPipelineState(d.cutout);
+        for (LONG map = 0; map < LONG(RayTracing::kCutoutMaps); ++map) {
+          System system;
+          std::memcpy(&system, d.constants[0].data(), sizeof(system));
+          // The matrix is for the last map. The others are a part of that.
+          constexpr size_t kLast = RayTracing::kCutoutMaps - 1;
+          const double wide = RayTracing::kCutoutWide[map];
+          system.ndc_scale[0] = system.ndc_scale[1] =
+              float(RayTracing::kCutoutWide[kLast] / wide);
+          for (size_t axis = 0; axis < 2; ++axis)
+            system.ndc_offset[axis] =
+                float((double(from[kLast * 2 + axis]) - from[size_t(map) * 2 + axis]) / wide);
+          const double deep = RayTracing::kCutoutDeep[kLast] / RayTracing::kCutoutDeep[map];
+          system.ndc_scale[2] = float(deep);
+          system.ndc_offset[2] = float(0.5 - 0.5 * deep);
+          system.alpha_to_mask = 0;
+          system.sample_count_log2[0] = system.sample_count_log2[1] = 0;
+          list->SetGraphicsRootConstantBufferView(0, address + write(&system, sizeof(system)));
+          const D3D12_VIEWPORT viewport{float(map * kSize), 0, float(kSize), float(kSize), 0, 1};
+          const D3D12_RECT part{map * kSize, 0, (map + 1) * kSize, kSize};
+          list->RSSetViewports(1, &viewport);
+          list->RSSetScissorRects(1, &part);
+          list->DrawIndexedInstanced(d.index_count, 1, 0, 0, 0);
+        }
+      }
+      ray_tracing.EndCutouts(list.Get());
+      restore_bindings();
+    };
+    const auto record_sun = [&] {
+      ray_tracing.StartTime(list.Get(), scene.rays, 0);
+      if (scene.view.cutouts)
+        record_cutouts();
+      build_rays();
+      ray_tracing.RecordSun(list.Get(), f, view_index, scene.rays, scene.view,
+                            scene.sun_depth->gpu.Get(),
+                            scene.sun_mask->rtv->GetCPUDescriptorHandleForHeapStart());
+      ray_tracing.EndTime(list.Get(), scene.rays, 0);
+      restore_bindings();
+    };
+    // What moves, as water has it.
+    const auto record_mirror = [&] {
+      using System = rex::gpu::DXBCShaderTranslator::SystemConstants;
+      const auto address = f.constants->GetGPUVirtualAddress();
+      const auto write = [&](const void *data, size_t size) {
+        const uint64_t at = cb;
+        std::memcpy(f.mapped + cb, data, size);
+        cb += Align(size, 256);
+        return address + at;
+      };
+      ray_tracing.StartMirror(list.Get());
+      list->SetGraphicsRootSignature(root.Get());
+      list->SetGraphicsRootUnorderedAccessView(9, unused_uav->GetGPUVirtualAddress());
+      list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+      std::vector<uint8_t> block;
+      for (const auto &mirrored : scene.mirrored) {
+        auto &d = draws[mirrored.draw];
+        D3D12_VIEWPORT view = d.viewport;
+        const float wide = float(render_width) / Width * 0.5f,
+                    high = float(render_height) / Height * 0.5f;
+        view.TopLeftX *= wide;
+        view.TopLeftY *= high;
+        view.Width *= wide;
+        view.Height *= high;
+        if (!ValidViewport(view) ||
+            view_index + std::max(size_t(1), d.textures.size()) + 192 > FrameDescriptorCount)
+          continue;
+        write_missing_constants(d);
+        for (unsigned i = 3; i < 6; ++i)
+          list->SetGraphicsRootConstantBufferView(i, address + d.constant_offsets[i]);
+        System system;
+        std::memcpy(&system, d.constants[0].data(), sizeof(system));
+        system.alpha_to_mask = 0;
+        system.sample_count_log2[0] = system.sample_count_log2[1] = 0;
+        list->SetGraphicsRootConstantBufferView(0, write(&system, sizeof(system)));
+        block.assign(d.constants[1].data(), d.constants[1].data() + d.constants[1].size());
+        std::memcpy(block.data(), mirrored.to_screen.data(), sizeof(mirrored.to_screen));
+        list->SetGraphicsRootConstantBufferView(1, write(block.data(), block.size()));
+        const size_t eye_at = size_t(d.shine_constants[0]) * 16;
+        if (mirrored.eye && d.shine_constants[0] != UINT32_MAX &&
+            eye_at + 12 <= d.constants[2].size()) {
+          block.assign(d.constants[2].data(), d.constants[2].data() + d.constants[2].size());
+          std::memcpy(block.data() + eye_at, mirrored.eye->data(), 12);
+          list->SetGraphicsRootConstantBufferView(2, write(block.data(), block.size()));
+        } else {
+          list->SetGraphicsRootConstantBufferView(2, address + d.constant_offsets[2]);
+        }
+        list->SetGraphicsRootShaderResourceView(
+            6, d.vertices->gpu->GetGPUVirtualAddress() + d.vertices->offset + d.vertex_offset);
+        list->SetGraphicsRootDescriptorTable(7, textures_of(d));
+        list->SetGraphicsRootDescriptorTable(8, samplers_of(d));
+        const D3D12_INDEX_BUFFER_VIEW ib{
+            d.indices->gpu->GetGPUVirtualAddress() + d.indices->offset, d.index_count * 4,
+            DXGI_FORMAT_R32_UINT};
+        list->IASetIndexBuffer(&ib);
+        const D3D12_RECT part{0, 0, LONG(render_width + 1) / 2, LONG(render_height + 1) / 2};
+        list->RSSetViewports(1, &view);
+        list->RSSetScissorRects(1, &part);
+        list->SetPipelineState(d.mirror);
+        list->DrawIndexedInstanced(d.index_count, 1, 0, 0, 0);
+      }
+      ray_tracing.EndMirror(list.Get());
+    };
+    const auto record_shine = [&] {
+      const auto &reference = *scene.reference;
+      const auto address = f.constants->GetGPUVirtualAddress();
+      ray_tracing.StartTime(list.Get(), scene.rays, 2);
+      build_rays();
+      ray_tracing.CountShiny(scene.shiny.size());
+      if (scene.mirror.drawn)
+        record_mirror();
+      ray_tracing.StartAim(list.Get());
+      list->SetGraphicsRootUnorderedAccessView(9, unused_uav->GetGPUVirtualAddress());
+      bool any = false;
+      for (const auto &shiny : scene.shiny) {
+        auto &d = draws[shiny.draw];
+        D3D12_VIEWPORT view = d.viewport;
+        const float wide = float(render_width) / Width, high = float(render_height) / Height;
+        view.TopLeftX *= wide;
+        view.TopLeftY *= high;
+        view.Width *= wide;
+        view.Height *= high;
+        if (!ValidViewport(view) ||
+            view_index + std::max(size_t(1), d.textures.size()) + 192 > FrameDescriptorCount)
+          continue;
+        write_missing_constants(d);
+        for (unsigned i = 0; i < 6; ++i)
+          if (i != 2)
+            list->SetGraphicsRootConstantBufferView(i, address + d.constant_offsets[i]);
+        std::memcpy(f.mapped + cb, &shiny.object, sizeof(shiny.object));
+        list->SetGraphicsRootConstantBufferView(2, address + cb);
+        cb += Align(sizeof(shiny.object), 256);
+        list->SetGraphicsRootShaderResourceView(
+            6, d.vertices->gpu->GetGPUVirtualAddress() + d.vertices->offset + d.vertex_offset);
+        const auto textures = textures_of(d);
+        constexpr UINT kParameters[3] = {7, 8, 10};
+        for (size_t i = 0; i < 3; ++i)
+          list->SetGraphicsRootDescriptorTable(
+              kParameters[i], {textures.ptr + UINT64(d.shine_textures[i]) * view_step});
+        const D3D12_INDEX_BUFFER_VIEW ib{
+            d.indices->gpu->GetGPUVirtualAddress() + d.indices->offset, d.index_count * 4,
+            DXGI_FORMAT_R32_UINT};
+        list->IASetIndexBuffer(&ib);
+        const D3D12_RECT part = ScaleRect(d.scissor);
+        list->RSSetViewports(1, &view);
+        list->RSSetScissorRects(1, &part);
+        list->SetPipelineState(d.shine);
+        list->DrawIndexedInstanced(d.index_count, 1, 0, 0, 0);
+        any = true;
+      }
+      ray_tracing.EndAim(list.Get());
+      // Until something shiny was in view, the exposure is not known.
+      if (scene.exposure[0] > 0)
+        ray_tracing.RecordShine(
+            list.Get(), f, view_index, scene.rays, scene.view, scene.exposure, render_frame, any,
+            scene.mirror,
+            reference.depth_target->image.Get(), reference.depth_target->samples,
+            SingleSample(*reference.colors[0]),
+            reference.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart());
+      ray_tracing.EndTime(list.Get(), scene.rays, 2);
+      restore_bindings();
+    };
+    const auto record_occlusion = [&] {
+      const auto &reference = *scene.reference;
+      ray_tracing.StartTime(list.Get(), scene.rays, 1);
+      build_rays();
+      ray_tracing.RecordOcclusion(list.Get(), f, view_index, scene.rays, scene.view,
+                                  reference.depth_target->image.Get(),
+                                  reference.depth_target->samples,
+                                  reference.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart());
+      ray_tracing.EndTime(list.Get(), scene.rays, 1);
+      restore_bindings();
+    };
     for (size_t command_index = 0; command_index < commands.size();
          ++command_index) {
       auto &command = commands[command_index];
+      if (trace_sun && command_index == scene.sun_at)
+        record_sun();
+      if (trace && command_index == scene.rays_at && ray_tracing.Occlusion())
+        record_occlusion();
+      if (trace && command_index == scene.shine_at && ray_tracing.Shine())
+        record_shine();
       if (command_index == scene.end && scene.motion && scene.depth)
         record_motion();
       if (command.draw == SIZE_MAX) {
@@ -7300,112 +8472,13 @@ void main(uint3 thread : SV_DispatchThreadID) {
         constant_copy_ms += 16 * std::chrono::duration<double, std::milli>(
                                      descriptor_start - constant_start)
                                      .count();
-      auto vh = f.views->GetCPUDescriptorHandleForHeapStart();
-      uint64_t texture_key = 0;
-      for (size_t i = 0; i < d.textures.size(); ++i)
-        texture_key = Mix(
-            texture_key, Mix(Mix(uintptr_t(d.textures[i].get()), d.swizzles[i]),
-                             uint32_t(d.texture_dimensions[i])));
-      uint32_t texture_base = texture_tables.Find(texture_key);
-      bool write_views = false;
-      if (texture_base == UINT32_MAX) {
-        // Not in this frame yet. Look for the same views in earlier frames.
-        const uint32_t count = uint32_t(std::max(size_t(1), d.textures.size()));
-        view_identity.clear();
-        bool lasts = true;
-        for (size_t i = 0; i < d.textures.size(); ++i) {
-          const auto *t = d.textures[i].get();
-          lasts &= !t || t->view_id;
-          view_identity.push_back({t ? t->view_id : 0, d.swizzles[i],
-                                   uint32_t(d.texture_dimensions[i]),
-                                   t ? uint32_t(t->format) : 0,
-                                   t ? t->layers : 0});
-        }
-        const uint64_t identity =
-            Mix(Hash(view_identity.data(),
-                     view_identity.size() * sizeof(ViewIdentity)),
-                view_identity.size());
-        if (lasts)
-          texture_base = lasting.cache.Find(identity);
-        if (texture_base == UINT32_MAX) {
-          write_views = true;
-          if (lasts && lasting.end + count + 192 <= DescriptorCount) {
-            texture_base = lasting.end;
-            lasting.end += count;
-            lasting.cache.Insert(identity, texture_base);
-          } else {
-            texture_base = view_index;
-            view_index += count;
-          }
-        }
-        texture_tables.Insert(texture_key, texture_base);
-      }
-      vh.ptr += texture_base * view_step;
-      auto vg = f.views->GetGPUDescriptorHandleForHeapStart();
-      vg.ptr += texture_base * view_step;
-      if (write_views)
-        for (size_t j = 0; j < std::max(size_t(1), d.textures.size()); ++j) {
-          auto t = j < d.textures.size() ? d.textures[j] : nullptr;
-          D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
-          sv.Format = t ? t->format : DXGI_FORMAT_R8G8B8A8_UNORM;
-          sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-          sv.Texture2DArray.ArraySize = t ? t->layers : 1;
-          sv.Texture2DArray.MipLevels = 1;
-          const auto dimension = j < d.texture_dimensions.size()
-                                     ? d.texture_dimensions[j]
-                                     : xenos::FetchOpDimension::k2D;
-          if (dimension == xenos::FetchOpDimension::k3DOrStacked) {
-            sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
-            sv.Texture3D.MostDetailedMip = 0;
-            sv.Texture3D.MipLevels = 1;
-          }
-          if (dimension == xenos::FetchOpDimension::kCube) {
-            sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
-            sv.TextureCube.MostDetailedMip = 0;
-            sv.TextureCube.MipLevels = 1;
-          }
-          auto sw = j < d.swizzles.size() ? d.swizzles[j] : 0x688;
-          auto component = [&](unsigned i) {
-            return std::min((sw >> (i * 3)) & 7, 5u);
-          };
-          sv.Shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(
-              component(0), component(1), component(2), component(3));
-          device->CreateShaderResourceView(t ? t->gpu.Get() : nullptr, &sv, vh);
-          vh.ptr += view_step;
-        }
+      const auto vg = textures_of(d);
       if (bound_textures != vg.ptr) {
         list->SetGraphicsRootDescriptorTable(7, vg);
         bound_textures = vg.ptr;
       } else
         ++root_binding_skips;
-      auto sh = f.samplers->GetCPUDescriptorHandleForHeapStart();
-      auto sg = f.samplers->GetGPUDescriptorHandleForHeapStart();
-      const auto sampler_key = Hash(
-          d.samplers.data(), d.samplers.size() * sizeof(D3D12_SAMPLER_DESC));
-      const uint32_t previous = sampler_tables.Find(sampler_key);
-      uint32_t sampler_base = previous != UINT32_MAX ? previous : sampler_index;
-      if (sampler_base + std::max(size_t(1), d.samplers.size()) + 32 >
-          SamplerCount)
-        throw std::runtime_error("Unique sampler table capacity exceeded");
-      sh.ptr += sampler_base * sampler_step;
-      sg.ptr += sampler_base * sampler_step;
-      if (previous == UINT32_MAX) {
-        if (d.samplers.empty()) {
-          D3D12_SAMPLER_DESC sd{};
-          sd.Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
-          sd.AddressU = sd.AddressV = sd.AddressW =
-              D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
-          sd.MaxAnisotropy = 1;
-          sd.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-          device->CreateSampler(&sd, sh);
-        } else
-          for (auto &sd : d.samplers) {
-            device->CreateSampler(&sd, sh);
-            sh.ptr += sampler_step;
-          }
-        sampler_index += uint32_t(std::max(size_t(1), d.samplers.size()));
-        sampler_tables.Insert(sampler_key, sampler_base);
-      }
+      const auto sg = samplers_of(d);
       if (bound_samplers != sg.ptr) {
         list->SetGraphicsRootDescriptorTable(8, sg);
         bound_samplers = sg.ptr;
@@ -8683,8 +9756,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
     resolve_depth_pipeline.Reset();
     resolve_depth_samples_pipeline.Reset();
     stream_pipelines.clear();
+    cutout_pipelines.clear();
+    shine_pipelines.clear();
+    mirror_pipelines.clear();
     scene_history.Forget();
     antialiasing.Release();
+    ray_tracing.Release();
     memory_adapter.Reset();
     resolve_color_pipeline.Reset();
     presentation_pipeline.Reset();
@@ -8791,6 +9868,35 @@ extern "C" bool IronManSceneMeter(float mean[4]) {
     mean[c] = scene_meter.mean[c].load(std::memory_order_relaxed);
   return true;
 }
+extern "C" bool IronManRaySun(float *direction) {
+  if (!(video_options.rays.load(std::memory_order_relaxed) & 2) ||
+      !video_options.rays_possible.load(std::memory_order_relaxed) ||
+      !video_options.sun_known.load(std::memory_order_acquire))
+    return false;
+  for (size_t i = 0; i < 3; ++i)
+    direction[i] = video_options.sun[i].load(std::memory_order_relaxed);
+  return true;
+}
+extern "C" bool IronManRayEye(float *place) {
+  if (!(video_options.rays.load(std::memory_order_relaxed) & 8) ||
+      !video_options.rays_possible.load(std::memory_order_relaxed) ||
+      !video_options.eye_known.load(std::memory_order_acquire))
+    return false;
+  for (size_t i = 0; i < 3; ++i)
+    place[i] = video_options.eye[i].load(std::memory_order_relaxed);
+  return true;
+}
+extern "C" bool IronManRayWater(float *height) {
+  if (!(video_options.rays.load(std::memory_order_relaxed) & 8) ||
+      !video_options.rays_possible.load(std::memory_order_relaxed) ||
+      !video_options.water_known.load(std::memory_order_acquire))
+    return false;
+  *height = video_options.water.load(std::memory_order_relaxed);
+  return true;
+}
+extern "C" bool IronManCanTraceRays() {
+  return video_options.rays_possible.load(std::memory_order_relaxed);
+}
 extern "C" void IronManSetVideoOptions(const IronManVideoOptions *options) {
   video_options.vsync.store(options->vsync, std::memory_order_relaxed);
   video_options.keep_aspect.store(options->keep_aspect,
@@ -8802,6 +9908,10 @@ extern "C" void IronManSetVideoOptions(const IronManVideoOptions *options) {
   video_options.smoothing.store(options->smoothing, std::memory_order_relaxed);
   video_options.samples.store(options->samples, std::memory_order_relaxed);
   video_options.sharpening.store(options->sharpening, std::memory_order_relaxed);
+  video_options.rays.store(uint32_t(options->rays) | uint32_t(options->ray_shadows) << 1 |
+                               uint32_t(options->ray_level_shadows) << 2 |
+                               uint32_t(options->ray_reflections) << 3,
+                           std::memory_order_relaxed);
 }
 extern "C" void IronManGetVideoStatus(IronManVideoStatus *status) {
   *status = {render_width, render_height,
