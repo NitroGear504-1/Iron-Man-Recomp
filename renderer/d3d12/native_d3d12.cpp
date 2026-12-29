@@ -115,6 +115,7 @@ struct VideoOptions {
   std::atomic<uint32_t> anisotropy{1};
   std::atomic<float> brightness{1.0f};
   std::atomic<uint32_t> smoothing{0}, samples{1};
+  std::atomic<float> sharpening{0.0f};
   std::atomic<uint32_t> output_width{0}, output_height{0};
 } video_options;
 // The mean color of the title's exposure meter image, as the last finished
@@ -1253,6 +1254,7 @@ struct Renderer {
   ComPtr<IDXGIAdapter3> memory_adapter;
   // What the settings asked for when it was last applied, and the samples that came of it.
   uint32_t applied_smoothing = 0, applied_samples = 1, samples = 1;
+  float applied_sharpening = 0;
   // The last frame that had a finished scene. The one after it most likely has one too.
   uint64_t composite_frame = 0;
   std::array<float, 2> scene_jitter{};
@@ -3892,15 +3894,34 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     return 1;
   }
+  void ApplySharpening() {
+    try {
+      antialiasing.SetSharpness(applied_sharpening, samples);
+    } catch (const std::exception &e) {
+      antialiasing.SetSharpness(0, samples);
+      std::ofstream(output / "antialiasing.txt", std::ios::app) << e.what() << '\n';
+      std::fprintf(stderr, "NATIVE_ANTIALIASING %s\n", e.what());
+    }
+    target_log << "{\"kind\":\"sharpening\",\"frame\":" << frame
+               << ",\"amount\":" << applied_sharpening
+               << ",\"on\":" << (antialiasing.Sharpens() ? "true" : "false") << "}\n";
+  }
   // Between two frames, on the thread of the draws, as ChangeSize.
   void ApplyAntialiasing() {
     const uint32_t smoothing = video_options.smoothing.load(std::memory_order_relaxed);
     const uint32_t wanted = video_options.samples.load(std::memory_order_relaxed);
-    if (smoothing == applied_smoothing && wanted == applied_samples)
+    const float sharpening = video_options.sharpening.load(std::memory_order_relaxed);
+    const bool same = smoothing == applied_smoothing && wanted == applied_samples;
+    if (same && sharpening == applied_sharpening)
       return;
     DrainRecording();
     if (renderer_failed.load(std::memory_order_acquire))
       return;
+    applied_sharpening = sharpening;
+    if (same) {
+      ApplySharpening();
+      return;
+    }
     Wait(next_fence - 1);
     applied_smoothing = smoothing;
     applied_samples = wanted;
@@ -3925,6 +3946,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     target_log << "{\"kind\":\"antialiasing\",\"frame\":" << frame
                << ",\"smoothing\":" << smoothing << ",\"wanted\":" << wanted
                << ",\"samples\":" << samples << "}\n";
+    ApplySharpening();
   }
   void Add(const NativeIronManDraw &in) {
     repeat_possible = false;
@@ -5631,13 +5653,14 @@ void main(uint3 thread : SV_DispatchThreadID) {
   // Finds the end of the scene in a frame, and for TAA what moved in it.
   ScenePlan PlanScene(const DrawList &draws, const std::vector<Command> &commands) {
     ScenePlan plan;
-    if (antialiasing.Mode() == SmoothingMode::kNone)
+    if (antialiasing.Mode() == SmoothingMode::kNone && !antialiasing.Sharpens())
       return plan;
     for (size_t i = commands.size(); i-- > 0 && plan.composite == SIZE_MAX;)
       if (commands[i].draw != SIZE_MAX) {
         const auto &d = draws[commands[i].draw];
         if (d.composite && d.colors[0] && d.colors[0]->pitch == Width &&
-            d.colors[0]->samples == 1 && d.colors[0]->format == DXGI_FORMAT_R8G8B8A8_UNORM)
+            d.colors[0]->samples == samples &&
+            d.colors[0]->format == DXGI_FORMAT_R8G8B8A8_UNORM)
           plan.composite = i;
       }
     if (antialiasing.Mode() != SmoothingMode::kTaa)
@@ -7532,11 +7555,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
         ++executed_alias_clears;
       }
       if (command_index == scene.composite) {
+        const auto target = d.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart();
         if (!scene.motion)
           antialiasing.ForgetPicture();
-        antialiasing.Record(list.Get(), f, view_index, d.colors[0]->image.Get(),
-                            d.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart(), frame,
-                            job.jitter.data());
+        if (antialiasing.Mode() != SmoothingMode::kNone)
+          antialiasing.Record(list.Get(), f, view_index, d.colors[0]->image.Get(), target,
+                              frame, job.jitter.data());
+        if (antialiasing.Sharpens())
+          antialiasing.RecordSharpening(list.Get(), f, view_index, SingleSample(*d.colors[0]),
+                                        target);
         restore_bindings();
       }
       if (ui_depth_draw)
@@ -8774,6 +8801,7 @@ extern "C" void IronManSetVideoOptions(const IronManVideoOptions *options) {
                                  std::memory_order_relaxed);
   video_options.smoothing.store(options->smoothing, std::memory_order_relaxed);
   video_options.samples.store(options->samples, std::memory_order_relaxed);
+  video_options.sharpening.store(options->sharpening, std::memory_order_relaxed);
 }
 extern "C" void IronManGetVideoStatus(IronManVideoStatus *status) {
   *status = {render_width, render_height,

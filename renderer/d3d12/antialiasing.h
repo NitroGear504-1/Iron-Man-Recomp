@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Settings > Video > Anti-Aliasing: FXAA, SMAA and TAA, which work on the finished scene
-// before the HUD is on it. MSAA is not here: its targets just have more samples.
+// before the HUD is on it. MSAA is not here: its targets just have more samples. Sharpening
+// is, as the last pass for all of them.
 #pragma once
 
 // Part of native_d3d12.cpp, which has the helpers and headers that this uses.
@@ -34,14 +35,18 @@ class Antialiasing {
   ComPtr<ID3D12DescriptorHeap> targets_;
   uint32_t target_step_ = 0, view_step_ = 0;
   ComPtr<ID3D12RootSignature> root_, stream_root_;
-  ComPtr<ID3D12PipelineState> fxaa_, edges_, weights_, blend_, camera_, object_, temporal_;
+  ComPtr<ID3D12PipelineState> fxaa_, edges_, weights_, blend_, camera_, object_, temporal_,
+      sharpen_;
   ComPtr<ID3D12Resource> streams_[2], counters_;
   uint64_t stream_size_ = 0;
   uint32_t kept_ = 0;           // Which of the two has the last picture.
   uint64_t kept_frame_ = 0;     // And which frame that was. 0 without one.
   bool lookups_ready_ = false;
+  float sharpness_ = 0;
+  uint32_t sharpen_samples_ = 0;  // Of the targets that its pipeline is for.
 
 public:
+  bool Sharpens() const { return sharpness_ > 0 && sharpen_; }
   SmoothingMode Mode() const { return mode_; }
   ID3D12RootSignature *StreamRoot() const { return stream_root_.Get(); }
 
@@ -111,6 +116,16 @@ public:
                            {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM}, 7);
     }
   }
+  // See kSharpenPS, for targets with `samples`. With nothing in flight if there are more or
+  // fewer than before.
+  void SetSharpness(float sharpness, uint32_t samples) {
+    sharpness_ = sharpness;
+    if (sharpness <= 0 || (sharpen_ && sharpen_samples_ == samples))
+      return;
+    sharpen_ = Pipeline(kFullScreenVS, std::string(kAntialiasingCommon) + kSharpenPS, "main",
+                        {DXGI_FORMAT_R8G8B8A8_UNORM}, 7, false, samples);
+    sharpen_samples_ = samples;
+  }
   // Only with nothing in flight.
   void ReleaseImages() {
     images_ = {};
@@ -132,6 +147,8 @@ public:
     camera_.Reset();
     object_.Reset();
     temporal_.Reset();
+    sharpen_.Reset();
+    sharpness_ = 0;
     root_.Reset();
     stream_root_.Reset();
     mode_ = SmoothingMode::kNone;
@@ -259,12 +276,7 @@ public:
     MakeImages(picture->GetDesc());
     if (mode_ == SmoothingMode::kSmaa)
       UploadLookups(list, f);
-    auto *copy = images_[kScene].texture.Get();
-    Barrier(list, picture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    Barrier(list, copy, kRest, D3D12_RESOURCE_STATE_COPY_DEST);
-    list->CopyResource(copy, picture);
-    Barrier(list, copy, D3D12_RESOURCE_STATE_COPY_DEST, kRest);
-    Barrier(list, picture, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    CopyPicture(list, picture);
     Begin(list);
     auto constants = Settings(jitter);
     const auto draw = [&](ID3D12PipelineState *pipeline, std::array<View, kTableSize> views,
@@ -313,6 +325,25 @@ public:
     }
   }
 
+  // Sharpens `picture`, which has one sample for each pixel and is a render target before and
+  // after, into `target`. That can be the same or one with more samples.
+  void RecordSharpening(ID3D12GraphicsCommandList *list, Frame &f, uint32_t &view_index,
+                        ID3D12Resource *picture, D3D12_CPU_DESCRIPTOR_HANDLE target) {
+    MakeImages(picture->GetDesc());
+    CopyPicture(list, picture);
+    Begin(list);
+    const float still[2]{};
+    auto constants = Settings(still);
+    constants.first = std::bit_cast<uint32_t>(sharpness_);
+    std::array<Bound, kTableSize> table{};
+    table[0] = {images_[kScene].texture.Get(), images_[kScene].format};
+    list->OMSetRenderTargets(1, &target, FALSE, nullptr);
+    list->SetPipelineState(sharpen_.Get());
+    list->SetGraphicsRoot32BitConstants(0, 24, &constants, 0);
+    list->SetGraphicsRootDescriptorTable(3, Table(f, view_index, table));
+    list->DrawInstanced(3, 1, 0, 0);
+  }
+
 private:
   using CommonText = const char *;
   static constexpr CommonText kAntialiasingCommon = ironman::d3d12::kAntialiasingCommon;
@@ -321,6 +352,7 @@ private:
   static constexpr CommonText kObjectMotionVS = ironman::d3d12::kObjectMotionVS;
   static constexpr CommonText kObjectMotionPS = ironman::d3d12::kObjectMotionPS;
   static constexpr CommonText kTemporalPS = ironman::d3d12::kTemporalPS;
+  static constexpr CommonText kSharpenPS = ironman::d3d12::kSharpenPS;
   static constexpr CommonText kFastPS = ironman::d3d12::kFastPS;
   static constexpr CommonText kSmaaBefore = ironman::d3d12::kSmaaBefore;
   static constexpr CommonText kSmaaPasses = ironman::d3d12::kSmaaPasses;
@@ -329,6 +361,14 @@ private:
     ID3D12Resource *texture = nullptr;
     DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
   };
+  void CopyPicture(ID3D12GraphicsCommandList *list, ID3D12Resource *picture) {
+    auto *copy = images_[kScene].texture.Get();
+    Barrier(list, picture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Barrier(list, copy, kRest, D3D12_RESOURCE_STATE_COPY_DEST);
+    list->CopyResource(copy, picture);
+    Barrier(list, copy, D3D12_RESOURCE_STATE_COPY_DEST, kRest);
+    Barrier(list, picture, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+  }
   ComPtr<ID3D12RootSignature> Root(const D3D12_ROOT_SIGNATURE_DESC &desc) {
     ComPtr<ID3DBlob> blob, error;
     ComPtr<ID3D12RootSignature> result;
@@ -353,7 +393,8 @@ private:
   // `writes` is the color mask of the first target. The others take all.
   ComPtr<ID3D12PipelineState> Pipeline(const std::string &vertex, const std::string &pixel,
                                        const char *entry, std::vector<DXGI_FORMAT> formats,
-                                       UINT8 writes, bool tested = false) {
+                                       UINT8 writes, bool tested = false,
+                                       uint32_t samples = 1) {
     const auto vs = Compile(vertex, "main", "vs_5_0");
     const auto ps = Compile(pixel, entry, "ps_5_0");
     D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
@@ -390,7 +431,7 @@ private:
     }
     p.NumRenderTargets = UINT(formats.size());
     p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-    p.SampleDesc.Count = 1;
+    p.SampleDesc.Count = samples;
     ComPtr<ID3D12PipelineState> result;
     Check(device_->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&result)),
           "Anti-aliasing pipeline");

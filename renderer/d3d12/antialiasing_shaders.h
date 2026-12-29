@@ -162,6 +162,32 @@ Result main(float4 position : SV_Position) {
 }
 )hlsl";
 
+// ---- Sharpening ----
+// Moves each pixel away from the mean of those around it, by `first` times as much. A pixel of
+// a texture is wider at a higher resolution, and so is what is compared. Large changes are held
+// back, so that edges get no bright or dark line beside them.
+inline constexpr char kSharpenPS[] = R"hlsl(
+Texture2D<float4> scene : register(t0);
+float3 ColorAt(float2 place) {
+  return scene.SampleLevel(linear_clamp, place * size.zw, 0).rgb;
+}
+float4 main(float4 position : SV_Position) : SV_Target {
+  float2 at = position.xy;
+  float3 middle = scene.Load(int3(int2(at), 0)).rgb;
+  float reach = max(1.0, size.y / 1080);
+  float a = reach * 0.75, b = reach * 2, c = reach * 1.4;
+  float3 inner = ColorAt(at + float2(a, 0)) + ColorAt(at - float2(a, 0)) +
+                 ColorAt(at + float2(0, a)) + ColorAt(at - float2(0, a));
+  float3 outer = ColorAt(at + float2(b, 0)) + ColorAt(at - float2(b, 0)) +
+                 ColorAt(at + float2(0, b)) + ColorAt(at - float2(0, b)) +
+                 ColorAt(at + float2(c, c)) + ColorAt(at - float2(c, c)) +
+                 ColorAt(at + float2(c, -c)) + ColorAt(at - float2(c, -c));
+  float3 change = (middle - inner / 8 - outer / 16) * first;
+  change /= 1 + abs(change) * 6;
+  return float4(saturate(middle + change), 1);
+}
+)hlsl";
+
 // ---- FXAA ----
 // The method of Timothy Lottes' FXAA: find the direction of an edge from the brightness
 // around a pixel, look for both ends of it, and read the picture beside the pixel by how far

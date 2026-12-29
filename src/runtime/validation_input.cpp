@@ -1,5 +1,6 @@
 #include "bridge.h"
 #include "gameplay_replay.h"
+#include "held_direction.h"
 #include "tick_clock.h"
 #include <chrono>
 #include <cstdio>
@@ -32,6 +33,9 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
     ctx.r3.u64 = ironman::replay::Poll(user, ctx.r3.u32, guest_state);
     return;
   }
+  if (guest_state && ctx.r3.u32 == 0)
+    ironman::held_direction::Apply(user > 3 ? 0 : user, *guest_state,
+                                   ironman::held_direction::Now());
   // Record the state the caller actually receives, including test fixtures.
   struct RecordOnExit {
     bool active;

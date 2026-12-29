@@ -19,6 +19,8 @@ struct IronManVideoOptions {
   float brightness = 1;
   // 0 is off, 1 FXAA, 2 SMAA and 3 TAA. MSAA is `samples`: 1, 2, 4 or 8.
   uint32_t smoothing = 0, samples = 1;
+  // How much the scene is sharpened, see kSharpenPS. 0 is off.
+  float sharpening = 0;
 };
 struct IronManDisplayMode {
   uint32_t width, height;

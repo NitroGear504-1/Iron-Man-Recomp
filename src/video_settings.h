@@ -37,6 +37,12 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, video_draw_distance, "ultra",
               "How far away objects and ground keep their detail. standard is the title's own",
               rex::Allowed("standard", "high", "ultra"));
+  REX_SETTING(std::string, video_sharpening, "off", "Sharpens the scene, after anti-aliasing",
+              rex::Allowed("off", "low", "medium", "high"));
+  REX_SETTING(bool, video_bloom, true, "Light spreads around bright places");
+  REX_SETTING(rex::i32, video_fov_degrees, 97,
+              "Field of view in degrees from side to side at 16:9. 97 is the title's own",
+              rex::Range{80, 120});
   REX_SETTING(std::string, button_icons, "xbox", "The button icons in menus, hints and the HUD",
               rex::Allowed("xbox", "playstation"));
   REX_SETTING(bool, cheat_health, false, "Settings > Cheats: hits take no health");

@@ -6,6 +6,7 @@
 #include <rex/xenos/register.h>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <chrono>
@@ -37,6 +38,8 @@
 
 namespace rex::gpu::null {
 namespace {
+// Settings > Graphics > Bloom.
+std::atomic<bool> bloom_on{true};
 struct CaptureShader final : DXBCShader {
   using DXBCShader::DXBCShader;
   const auto &Bindings() const { return vertex_bindings_; }
@@ -839,6 +842,13 @@ protected:
     if (ps && ps->GetUcodeDataHash() == 11455884218694628412ull &&
         std::countr_zero(ps->GetConstantRegisterMap().float_bitmap[0]) == 42)
       draw.ps_constants[0] = draw.ps_constants[1] = 0.0f;
+    // The composite adds the blurred lights times bloomParameters.y. That is c67, the first of
+    // the constants that it has.
+    if (draw.composite && !bloom_on.load(std::memory_order_relaxed)) {
+      const auto &used = ps->GetConstantRegisterMap().float_bitmap;
+      if (!used[0] && std::countr_zero(used[1]) == 67 - 64)
+        draw.ps_constants[1] = 0.0f;
+    }
     for (const auto &b : vs->Bindings()) {
       auto f = regs.GetVertexFetch(b.fetch_constant);
       if (f.type != xenos::FetchConstantType::kVertex || !f.size ||
@@ -1733,6 +1743,12 @@ void IronManGraphicsDriver::ApplyVideoSettings() {
                     : smoothing == "msaa4x" ? 4
                     : smoothing == "msaa8x" ? 8
                                             : 1;
+  const std::string sharpening = ReadSetting("ironman.video_sharpening");
+  options.sharpening = sharpening == "high"     ? 2.6f
+                       : sharpening == "medium" ? 1.7f
+                       : sharpening == "low"    ? 0.9f
+                                                : 0.0f;
+  bloom_on.store(ReadSetting("ironman.video_bloom") != "false", std::memory_order_relaxed);
   IronManSetVideoOptions(&options);
   if (!ready_)
     return;

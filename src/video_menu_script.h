@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Edits to the title's own menu scripts for the settings of the PC, in the front end and in the
-// pause menu: Resolution, Aspect Ratio and Frame Rate in Settings > Video, and Settings >
-// Graphics with Draw Distance, Anti-Aliasing, Anisotropic Filtering and Shadow Resolution.
+// pause menu: Resolution, Aspect Ratio, Frame Rate, V-Sync and Field of View in Settings >
+// Video, and Settings > Graphics with Draw Distance, Anti-Aliasing, Sharpening, Anisotropic
+// Filtering, Shadow Resolution and Bloom.
 // The title's menu flow has a fixed set of pages, so Graphics and Cheats are the Video page
 // with other rows: _G.PC_page tells which one was chosen. The lists that lead to them are in
 // cheat_script.h.
@@ -20,11 +21,15 @@ inline constexpr std::string_view kRequest = "pcvideo:";
 
 // Display strings the title does not have. The scripts name them by id, like
 // every other string of the title.
-inline constexpr std::array<Label, 10> kLabels = {{
+inline constexpr std::array<Label, 14> kLabels = {{
     {"sPC_GRAPHICS", "GRAPHICS"},
     {"sPC_VIDEO_RESOLUTION", "RESOLUTION"},
     {"sPC_VIDEO_ASPECT", "ASPECT RATIO"},
     {"sPC_VIDEO_FRAMERATE", "FRAME RATE"},
+    {"sPC_VIDEO_VSYNC", "V-SYNC"},
+    {"sPC_VIDEO_FOV", "FIELD OF VIEW"},
+    {"sPC_VIDEO_SHARPENING", "SHARPENING"},
+    {"sPC_VIDEO_BLOOM", "BLOOM"},
     {"sPC_VIDEO_DISTANCE", "DRAW DISTANCE"},
     {"sPC_VIDEO_ANTIALIASING", "ANTI-ALIASING"},
     {"sPC_VIDEO_ANISOTROPY", "ANISOTROPIC FILTERING"},
@@ -35,7 +40,50 @@ inline constexpr std::array<Label, 10> kLabels = {{
 
 // The settings row of both menus. A row with a "PC/" key gets its values from
 // the host and not from the save game.
+// Field of View has the title's own meter, which goes from 0 to 100, for the degrees, and the
+// text of the toggle beside it. The rows are shared by pages, so all that is undone for the
+// next setting.
 inline constexpr std::string_view kRowOpen = R"lua(	self.settingKeyName = event.settingKeyName
+	self.PC_ShowSlider = function(self, on)
+		if on == (self.pcSlider or false) then
+			return
+		end
+		self.pcSlider = on
+		local toggle, meter = self.__entity:findChild("toggle"), self.__entity:findChild("meter")
+		local shown = on and SidecarUI_INVISIBLE or SidecarUI_VISIBLE
+		toggle:findChild("bumperLeft").properties.Color = shown
+		toggle:findChild("bumperRight").properties.Color = shown
+		local panel = toggle:findChild("panel")
+		if panel then
+			panel.properties.Color = shown
+		else
+			toggle:findChild("back").properties.Color = on and SidecarUI_INVISIBLE or color.new(1, 1, 1, 0.3)
+		end
+		local text = toggle.self.toggleTextChild
+		if on then
+			self.pcTextX, self.pcTextY = text.properties.Position.x, text.properties.Position.y
+			text.properties.Position = vector2.new(-95, self.pcTextY)
+			meter.self.GetSetting = function(this)
+				return math.floor(this.__entity.properties.SettingValue / self.pcStep + 0.5)
+			end
+			meter.self.UpdateSetting = function(this, direction)
+				local value = this:GetSetting() + direction
+				if value >= 0 and value < self.numOptions then
+					this.__entity.properties.SettingValue = value * self.pcStep
+				end
+				self:SendEventToFlowMgr()
+			end
+		else
+			text.properties.Position = vector2.new(self.pcTextX, self.pcTextY)
+			meter.self.GetSetting = nil
+			meter.self.UpdateSetting = nil
+		end
+	end
+	self.PC_ShowDegrees = function(self)
+		local toggle = self.__entity:findChild("toggle").self
+		toggle.toggleTextChild.properties.String = toggle.togglers[self.inputEntity.self:GetSetting()]
+	end
+	self:PC_ShowSlider(self.settingKeyName == "PC/FieldOfView")
 	self.pcSetting = nil
 	if string.sub(self.settingKeyName, 1, 3) == "PC/" then
 		local name = string.sub(self.settingKeyName, 4)
@@ -48,8 +96,18 @@ inline constexpr std::string_view kRowOpen = R"lua(	self.settingKeyName = event.
 		for i = 0, self.numOptions - 1 do
 			self.inputEntity.self:AddToggleItem(stringTable.lookup("pcvideo:label " .. name .. " " .. i))
 		end
-		self.__entity:findChild("meter").properties.Color = SidecarUI_INVISIBLE
 		self.inputEntity.properties.Color = SidecarUI_VISIBLE
+		if self.pcSlider then
+			self.inputEntity = self.__entity:findChild("meter")
+			self.inputEntity.properties.Color = SidecarUI_VISIBLE
+			self.pcStep = 100 / (self.numOptions - 1)
+			self.originalValue = self.originalValue * self.pcStep
+			self.defaultValue = self.defaultValue * self.pcStep
+			self.inputEntity.properties.SettingValue = self.originalValue
+			self:PC_ShowDegrees()
+			return
+		end
+		self.__entity:findChild("meter").properties.Color = SidecarUI_INVISIBLE
 		self.inputEntity.properties.SettingValue = self.originalValue
 		self.inputEntity.self.toggleTextChild.properties.String = self.inputEntity.self.togglers[self.originalValue]
 		return
@@ -71,6 +129,8 @@ inline constexpr std::string_view kRowSave =
     "		stringTable.lookup(\"pcvideo:set \" .. self.pcSetting .. \" \" .. newSetting)\n"
     "		if self.pcSetting == \"Aspect\" then\n"
     "			_G.director.self.sidecarMgr.self:PC_PlaceActiveUI()\n"
+    "		elseif self.pcSetting == \"FieldOfView\" then\n"
+    "			self:PC_WidenCamera()\n"
     "		end\n"
     "		return\n"
     "	end\n";
@@ -89,10 +149,20 @@ inline constexpr std::string_view kRowDefault =
            "self.settingKeyName)\n	self.inputEntity.properties.SettingValue = self.defaultValue\n", \
            kRowDefault},                                                                         \
       Edit{"function " NAME ":SendEventToFlowMgr(event)\n",                                      \
+           "function " NAME ":PC_WidenCamera()\n"                                                \
+           "	local camera = _G.director.self.scriptCamera\n"                                     \
+           "	if camera and camera.self.PC_ShowFieldOfView then\n"                                \
+           "		camera.self:PC_ShowFieldOfView()\n"                                                \
+           "	end\n"                                                                              \
+           "end\n\n"                                                                            \
            "function " NAME ":SendEventToFlowMgr(event)\n"                                       \
            "	if self.pcSetting then\n"                                                            \
            "		stringTable.lookup(\"pcvideo:preview \" .. self.pcSetting .. \" \" .. "             \
            "self.inputEntity.self:GetSetting())\n"                                               \
+           "		if self.pcSetting == \"FieldOfView\" then\n"                                       \
+           "			self:PC_ShowDegrees()\n"                                                          \
+           "			self:PC_WidenCamera()\n"                                                          \
+           "		end\n"                                                                             \
            "		return\n"                                                                           \
            "	end\n"}
 
@@ -101,8 +171,8 @@ inline constexpr std::array kPauseRow = {IRONMAN_ROW_EDITS("IGSettings_menuItem"
 #undef IRONMAN_ROW_EDITS
 
 // The brightness test picture is off screen until the Brightness row is
-// selected. It fits between that row and the button prompts at 42% size, or at
-// 35% in the pause menu.
+// selected. It fits above the title of the page at 42% size, and under the last row
+// in the pause menu at 35%.
 inline constexpr std::array kFrontEndVideo = {
     Edit{R"lua(				self.settingsCalloutChild.properties.ButtonName1 = "sUI_SETTINGS_VideoMenu_ButtonName1"
 				for i = 2, 4 do
@@ -112,12 +182,16 @@ inline constexpr std::array kFrontEndVideo = {
          R"lua(				self.settingsCalloutChild.self:SetPCList(_G.PC_page == "Graphics" and {
 					{"sPC_VIDEO_DISTANCE", "PC/Distance"},
 					{"sPC_VIDEO_ANTIALIASING", "PC/Antialiasing"},
+					{"sPC_VIDEO_SHARPENING", "PC/Sharpening"},
 					{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
 					{"sPC_VIDEO_SHADOWS", "PC/Shadows"},
+					{"sPC_VIDEO_BLOOM", "PC/Bloom"},
 				} or {
 					{"sPC_VIDEO_RESOLUTION", "PC/Resolution"},
 					{"sPC_VIDEO_ASPECT", "PC/Aspect"},
 					{"sPC_VIDEO_FRAMERATE", "PC/FrameRate"},
+					{"sPC_VIDEO_VSYNC", "PC/VSync"},
+					{"sPC_VIDEO_FOV", "PC/FieldOfView"},
 					{"sUI_SETTINGS_VideoMenu_ButtonName1", "Video/Brightness"},
 				})
 )lua"},
@@ -209,6 +283,8 @@ inline constexpr std::array kPauseVideo = {
 			{"sPC_VIDEO_RESOLUTION", "PC/Resolution"},
 			{"sPC_VIDEO_ASPECT", "PC/Aspect"},
 			{"sPC_VIDEO_FRAMERATE", "PC/FrameRate"},
+			{"sPC_VIDEO_VSYNC", "PC/VSync"},
+			{"sPC_VIDEO_FOV", "PC/FieldOfView"},
 			{"sUI_SETTINGS_VideoMenu_ButtonName1", "Video/Brightness"},
 		}
 		if _G.PC_page == "Graphics" then
@@ -216,8 +292,10 @@ inline constexpr std::array kPauseVideo = {
 			rows = {
 				{"sPC_VIDEO_DISTANCE", "PC/Distance"},
 				{"sPC_VIDEO_ANTIALIASING", "PC/Antialiasing"},
+				{"sPC_VIDEO_SHARPENING", "PC/Sharpening"},
 				{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
 				{"sPC_VIDEO_SHADOWS", "PC/Shadows"},
+				{"sPC_VIDEO_BLOOM", "PC/Bloom"},
 			}
 		elseif _G.PC_page == "Cheats" then
 			self.settingsMenu.properties.MenuName = "sPC_CHEATS"
@@ -228,10 +306,14 @@ inline constexpr std::array kPauseVideo = {
 			}
 		end
 		for i = 1, #rows do
-			self.settingsMenu.properties["ButtonName" .. i] = rows[i][1]
+			if i == 6 then
+				self.settingsMenu.self.pcName = stringTable.lookup(rows[i][1])
+			else
+				self.settingsMenu.properties["ButtonName" .. i] = rows[i][1]
+			end
 			self.settingsMenu:findChild("menuItem" .. i).self:EnableMenuItem()
 		end
-		for i = #rows + 1, 5 do
+		for i = #rows + 1, 6 do
 )lua"},
     Edit{R"lua(self.settingsMenu:findChild("menuItem1"):SetSettingsWidget("Video/Brightness")
 )lua",
@@ -244,16 +326,16 @@ inline constexpr std::array kPauseVideo = {
          "		brightnessChild.properties.Scale = vector2.new(0.35,0.35)\n"},
 };
 
-// The page of the front end has four rows. Settings > Controls has a fifth, which is the last
-// row of a second one of the title's own blocks of four. That block is 80 high instead of 224,
+// The page of the front end has four rows. Pages with a fifth and a sixth have those from a
+// second one of the title's own blocks of four. That block is 80 or 128 high instead of 224,
 // and its panel starts where the fourth row ends. The panel of the first block moves up to end
 // there: its height is animated, so it can not get smaller. The other rows and lines of the
 // second block are hidden, and what is in it keeps its size.
-inline constexpr std::string_view kFiveRows = R"lua(function Settings_callout:SetPCList(list)
-	self:PC_SetFive(#list == 5)
+inline constexpr std::string_view kMoreRows = R"lua(function Settings_callout:SetPCList(list)
+	self:PC_SetRows(#list)
 	for i, item in ipairs(list) do
-		local owner = i == 5 and self.pcMore or self.__entity
-		local name = "ButtonName" .. (i == 5 and 4 or i)
+		local owner = i > 4 and self.pcMore or self.__entity
+		local name = "ButtonName" .. (i > 4 and i - 4 or i)
 		owner.properties[name] = item[1]
 		local row = self["menuItem" .. i .. "Child"]
 		row.properties.ButtonName = owner.properties[name]
@@ -262,44 +344,54 @@ inline constexpr std::string_view kFiveRows = R"lua(function Settings_callout:Se
 	self.pcPlaced = true
 end
 
-function Settings_callout:PC_SetFive(five)
-	self.pcFive = five
+function Settings_callout:PC_SetRows(count)
+	local extra = math.max(0, count - 4)
+	self.pcExtra = extra
 	if not self.pcMore then
-		if not five then
+		if extra == 0 then
 			return
 		end
-		local size = 80 / 224
 		local more = _createEntity("Settings_callout", nil, "calloutMore")
 		self.__entity:addChild(more)
 		more.self.pcPart = true
 		more.properties.Size = vector2.new(1280, 224)
-		more.properties.Scale = vector2.new(1, size)
-		more.properties.Position = vector2.new(640, 206 + 40)
-		for i = 1, 3 do
-			more.properties["ButtonName" .. i] = "sUI_GLOBALS_Empty"
-			more.self["menuItem" .. i .. "Child"].properties.Color = SidecarUI_INVISIBLE
-		end
 		for i = 1, 4 do
 			more.self["menuItem" .. i .. "Child"].properties.State = 0
+		end
+		for i = 1, 3 do
 			more.self:PC_Decorate("horiz" .. i, false)
 		end
 		more.self:PC_Decorate("image", false)
-		more:findChild("menu").properties.Scale = vector2.new(1, 1 / size)
-		-- it is hidden 1000 above, which is on the screen in a lower block
-		local brightness = more:findChild("settings_brightness")
-		brightness.properties.Position = vector2.new(640, -1000 / size)
-		brightness.properties.Color = SidecarUI_INVISIBLE
-		local row = more.self.menuItem4Child
-		row.properties.Position = vector2.new(0, -15.3)
-		more.self:PC_Decorate("horiz5", true, 8.7)
-		self.menuItem5Child = row
+		more:findChild("settings_brightness").properties.Color = SidecarUI_INVISIBLE
+		self.menuItem5Child = more.self.menuItem1Child
+		self.menuItem6Child = more.self.menuItem2Child
 		self.pcMore = more
 	end
-	self.pcMore.properties.Color = five and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
-	self:PC_Decorate("image", not five)
+	local more = self.pcMore
+	if extra > 0 then
+		local high = 48 * extra + 32
+		local size = high / 224
+		more.properties.Scale = vector2.new(1, size)
+		more.properties.Position = vector2.new(640, 206 + high / 2)
+		more:findChild("menu").properties.Scale = vector2.new(1, 1 / size)
+		-- it is hidden 1000 above, which is on the screen in a lower block
+		more:findChild("settings_brightness").properties.Position = vector2.new(640, -1000 / size)
+		-- from the middle of that block's menu, which is 2 above that of the block
+		local top = 206 - (206 + high / 2 - 2 * size)
+		for i = 1, 4 do
+			more.properties["ButtonName" .. i] = "sUI_GLOBALS_Empty"
+			local row = more.self["menuItem" .. i .. "Child"]
+			row.properties.Color = i <= extra and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
+			row.properties.Position = vector2.new(0, top + 48 * i - 24)
+		end
+		more.self:PC_Decorate("horiz4", extra > 1, top + 48)
+		more.self:PC_Decorate("horiz5", true, top + 48 * extra)
+	end
+	more.properties.Color = extra > 0 and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
+	self:PC_Decorate("image", extra == 0)
 	local back = self.__entity:findChild("back")
 	if back then
-		back.properties.Position = vector2.new(640, five and 94 or 112.31)
+		back.properties.Position = vector2.new(640, extra > 0 and 94 or 112.31)
 	end
 end
 
@@ -319,17 +411,17 @@ function Settings_callout:ResetMenuItem()
 
 // Confirming a changed resolution shows a notice before the page closes.
 inline constexpr std::array kFrontEndPage = {
-    Edit{"function Settings_callout:ResetMenuItem()\n", kFiveRows},
+    Edit{"function Settings_callout:ResetMenuItem()\n", kMoreRows},
     // The pages of the title do not call SetPCList.
     Edit{"		self.numMenuItems = 0\n",
          "		if self.__entity.properties.State == 1 and not self.pcPlaced and not self.pcPart then\n"
-         "			self:PC_SetFive(false)\n"
+         "			self:PC_SetRows(4)\n"
          "		end\n"
          "		self.pcPlaced = false\n"
          "		self.numMenuItems = 0\n"},
     Edit{"		self:ResetMenuItem()\n		UI_IntroOutroAnimationDelay_PropertyChange(",
-         "		if self.pcFive then\n"
-         "			self.numMenuItems = 5\n"
+         "		if (self.pcExtra or 0) > 0 then\n"
+         "			self.numMenuItems = 4 + self.pcExtra\n"
          "			self.pcMore.properties.State = self.__entity.properties.State\n"
          "		end\n"
          "		if not self.pcPart then\n"
@@ -341,7 +433,7 @@ inline constexpr std::array kFrontEndPage = {
          R"lua(	self["menuItem" ..self.currentMenuItem .. "Child"].properties.State = 1
 	local brightnessChild = self.__entity:findChild("settings_brightness")
 	if self["menuItem" .. num .. "Child"].self.settingKeyName == "Video/Brightness" then
-		brightnessChild.properties.Position = vector2.new(640,304)
+		brightnessChild.properties.Position = vector2.new(640,-168)
 	else
 		brightnessChild.properties.Position = vector2.new(640,-1000)
 	end
@@ -369,8 +461,9 @@ inline constexpr std::array kFrontEndPage = {
 )lua"},
 };
 
-// The pause menu has five rows and room for seven. The list of settings needs a sixth, for
-// Cheats. The entity has names for five.
+// The pause menu has five rows and room for seven. The list of settings, Video and Graphics
+// need a sixth. The entity has names for five. With Brightness, the last one of Video, the
+// rows go up by one for the test picture.
 inline constexpr std::array kPauseCallout = {
     // The lines between the rows are pictures of the page, and scripts can not make a picture.
     // The brightness test has the same one, so the line above the sixth row is one of these with
@@ -413,22 +506,38 @@ function IGCSettingsMenu:OnEntityPropertyChanged(event)
 	self:PC_AddLine()
 )lua"},
     Edit{"				local buttonName = self.__entity.properties[\"ButtonName\" .. i];\n",
-         "				local buttonName = i == 6 and stringTable.lookup(\"sPC_CHEATS\") or self.__entity.properties[\"ButtonName\" .. i];\n"},
+         "				local buttonName = i == 6 and (self.pcName or \"\") or self.__entity.properties[\"ButtonName\" .. i];\n"},
     Edit{R"lua(	self.menuChild:findChild("menuItem" .. self.currentMenuItem).properties.State = 1
 )lua",
          R"lua(	self.menuChild:findChild("menuItem" .. self.currentMenuItem).properties.State = 1
 	local brightnessChild = self.__entity:findChild("igsettings_brightness")
 	if self.menuChild:findChild("menuItem" .. num).self.settingKeyName == "Video/Brightness" then
 		brightnessChild.properties.Position = vector2.new(500,299)
+		self:PC_RaiseRows(1)
 	else
 		brightnessChild.properties.Position = vector2.new(500,-1000)
+		self:PC_RaiseRows(0)
 	end
 )lua"},
     Edit{"	self.screenType = screenType\n",
          "	self.screenType = screenType\n"
-         "	self.pcLine.properties.Color = screenType == self.pauseParent.self.SCREENS.PauseSettings and SidecarUI_VISIBLE or SidecarUI_INVISIBLE\n"
-         "	self.menuItem6Child.self:EnableMenuItem()\n"
-         "	self.menuItem6Child.self.active = screenType == self.pauseParent.self.SCREENS.PauseSettings\n"},
+         "	if screenType ~= self.pauseParent.self.SCREENS.PauseSettingsVideo then\n"
+         "		self.menuItem6Child.self:EnableMenuItem()\n"
+         "		self.menuItem6Child.self.active = screenType == self.pauseParent.self.SCREENS.PauseSettings\n"
+         "	end\n"},
+    Edit{"function IGCSettingsMenu:ResetDefaultSettingsConfirmed()\n",
+         R"lua(function IGCSettingsMenu:PC_RaiseRows(count)
+	for i = 1, 6 do
+		self["menuItem" .. i .. "Child"].properties.Position = vector2.new(0, 48 * (i - count) - 120)
+	end
+	for i = 1, self.numMenuItems do
+		self["menuItem" .. i .. "Child"].properties.Color = i > count and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
+	end
+	self.pcLine.properties.Color = self.numMenuItems - count > 5 and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
+end
+
+function IGCSettingsMenu:ResetDefaultSettingsConfirmed()
+)lua"},
     Edit{R"lua(				for i = 1, self.numMenuItems do
 					self["menuItem" .. i .. "Child"].self:SaveSetting()
 				end

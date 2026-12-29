@@ -90,6 +90,7 @@ inline constexpr std::array kPauseMenu = {
 )lua",
          R"lua(		self.settingsMenu:findChild("menuItem5"):SetSettingsWidget("")
 		self.settingsMenu:findChild("menuItem6"):SetSettingsWidget("")
+		self.settingsMenu.self.pcName = stringTable.lookup("sPC_CHEATS")
 )lua"},
 };
 

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Changes the title's scripts while its packages load, and is the host side of
-// the Resolution, Aspect Ratio, Frame Rate, Draw Distance, Anti-Aliasing, Anisotropic Filtering
-// and Shadow Resolution rows in Settings > Video and Settings > Graphics.
+// the rows of the PC in Settings > Video, Settings > Graphics and Settings > Cheats.
 // video_menu_script.h and suit_script.h have the script side.
 #include "graphics_menu.h"
 
@@ -12,9 +11,11 @@
 #include <array>
 #include <atomic>
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
+#include <numbers>
 #include <span>
 #include <string>
 #include <string_view>
@@ -32,6 +33,7 @@
 #include "added_files.h"
 #include "button_icons.h"
 #include "runtime/frame_rate.h"
+#include "runtime/held_direction.h"
 #include "cheat_script.h"
 #include "difficulty_script.h"
 #include "exit_script.h"
@@ -126,6 +128,28 @@ constexpr std::array kAnisotropy = {
 // Shadow Resolution and Draw Distance.
 constexpr std::array kDetail = {
     Choice{"standard", "STANDARD"}, Choice{"high", "HIGH"}, Choice{"ultra", "ULTRA"},
+};
+
+// Every degree of the slider.
+struct FieldsOfView {
+  FieldsOfView() {
+    for (int degrees = 80; degrees <= 120; ++degrees) values.push_back(std::to_string(degrees));
+    for (const std::string& value : values) labels.push_back(value + " DEGREES");
+    for (size_t i = 0; i < values.size(); ++i) choices.push_back({values[i], labels[i]});
+  }
+  std::vector<std::string> values, labels;
+  std::vector<Choice> choices;
+};
+// The title's cameras on the ground, hovering and in flight show 1.13 radians from top to
+// bottom, which are 96.8 degrees from side to side at 16:9. Its others are narrower, for
+// aiming, and all change by the same factor. This is that factor.
+double FieldOfViewFactor(int degrees) {
+  if (degrees == 97) return 1;
+  return std::tan(degrees * std::numbers::pi / 360) / (std::tan(1.13 / 2) * 16 / 9);
+}
+constexpr std::array kSharpenings = {
+    Choice{"off", "OFF"}, Choice{"low", "LOW"}, Choice{"medium", "MEDIUM"},
+    Choice{"high", "HIGH"},
 };
 
 constexpr std::array kIconSets = {Choice{"xbox", "XBOX"}, Choice{"playstation", "PLAYSTATION"}};
@@ -269,6 +293,7 @@ std::string Answer(std::string_view request) {
     rex::app::RequestShutdown(0);
     return "1";
   }
+  if (verb == "fov") return settings ? std::to_string(FieldOfViewFactor(settings->video_fov_degrees.Get())) : "1";
   if (verb == "shoulders") return TurnControllerPicture(NextWord(request)) ? "1" : "0";
   if (verb == "ultimate") return HasUltimateSuit() ? "1" : "0";
   if (verb == "ultimatefilm") return HasUltimateFilm() ? "1" : "0";
@@ -277,7 +302,9 @@ std::string Answer(std::string_view request) {
   const bool resolution = row == "Resolution", shadows = row == "Shadows",
              distance = row == "Distance", health = row == "Health", energy = row == "Energy",
              reload = row == "Reload", icons = row == "Icons", rate = row == "FrameRate",
-             shape = row == "Aspect", smoothing = row == "Antialiasing";
+             shape = row == "Aspect", smoothing = row == "Antialiasing",
+             vsync = row == "VSync", view = row == "FieldOfView", sharpening = row == "Sharpening",
+             bloom = row == "Bloom";
   if (verb == "cheat") {
     const bool on = settings && ((health && settings->cheat_health.Get()) ||
                                  (energy && settings->cheat_energy.Get()) ||
@@ -286,19 +313,22 @@ std::string Answer(std::string_view request) {
   }
   const bool when_set = resolution || shadows || shape || smoothing;
   if (!settings || (!when_set && !distance && !health && !energy && !reload && !icons && !rate &&
-                    row != "Anisotropy"))
+                    !vsync && !view && !sharpening && !bloom && row != "Anisotropy"))
     return "0";
   // The display is known by the time that a menu asks.
   static const Resolutions resolutions(settings->video_resolution.GetText());
+  static const FieldsOfView fields_of_view;
   const std::span<const Choice> choices = resolution ? std::span<const Choice>(resolutions.choices)
                                           : shape    ? std::span<const Choice>(kShapes)
                                           : shadows || distance
                                               ? std::span<const Choice>(kDetail)
-                                          : health || energy || reload
+                                          : health || energy || reload || vsync || bloom
                                               ? std::span<const Choice>(kSwitch)
                                           : icons ? std::span<const Choice>(kIconSets)
                                           : smoothing ? std::span<const Choice>(kAntialiasing)
                                           : rate  ? std::span<const Choice>(kFrameRates)
+                                          : view  ? std::span<const Choice>(fields_of_view.choices)
+                                          : sharpening ? std::span<const Choice>(kSharpenings)
                                               : std::span<const Choice>(kAnisotropy);
   rex::SettingBase& setting =
       resolution ? static_cast<rex::SettingBase&>(settings->video_resolution)
@@ -311,6 +341,10 @@ std::string Answer(std::string_view request) {
       : icons    ? static_cast<rex::SettingBase&>(settings->button_icons)
       : rate     ? static_cast<rex::SettingBase&>(settings->video_frame_rate)
       : smoothing ? static_cast<rex::SettingBase&>(settings->video_antialiasing)
+      : vsync     ? static_cast<rex::SettingBase&>(settings->video_vsync)
+      : view      ? static_cast<rex::SettingBase&>(settings->video_fov_degrees)
+      : sharpening ? static_cast<rex::SettingBase&>(settings->video_sharpening)
+      : bloom     ? static_cast<rex::SettingBase&>(settings->video_bloom)
                  : static_cast<rex::SettingBase&>(settings->video_anisotropy);
   const auto index_of = [&](std::string_view text) {
     return resolution ? resolutions.IndexOf(text) : IndexOf(choices, text);
@@ -325,6 +359,9 @@ std::string Answer(std::string_view request) {
   if (index < 0 || index >= int(choices.size())) return "";
   const Choice& choice = choices[size_t(index)];
   if (verb == "label") return std::string(choice.label);
+
+  // Holding left or right moves on, see held_direction.h.
+  if (view && verb == "preview") held_direction::Allow();
 
   // Most change at once, so the player sees them while choosing. These four change without a
   // restart too, but only when they are set, because each change takes a moment.
@@ -342,6 +379,11 @@ std::string Answer(std::string_view request) {
           : icons    ? settings->button_icons.Set(rex::SettingLayer::kRuntime, text)
           : rate     ? settings->video_frame_rate.Set(rex::SettingLayer::kRuntime, text)
           : smoothing ? settings->video_antialiasing.Set(rex::SettingLayer::kRuntime, text)
+          : vsync     ? settings->video_vsync.Set(rex::SettingLayer::kRuntime, index == 1)
+          : view      ? settings->video_fov_degrees.Set(rex::SettingLayer::kRuntime,
+                                                          rex::i32(std::stoi(text)))
+          : sharpening ? settings->video_sharpening.Set(rex::SettingLayer::kRuntime, text)
+          : bloom     ? settings->video_bloom.Set(rex::SettingLayer::kRuntime, index == 1)
                      : settings->video_anisotropy.Set(rex::SettingLayer::kRuntime,
                                                       rex::i32(std::stoi(text)));
       if (!stored) {
