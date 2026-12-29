@@ -6,7 +6,7 @@ namespace ironman::d3d12 {
 
 // In front of each of them. Pixels are host pixels, with y down.
 inline constexpr char kAntialiasingCommon[] = R"hlsl(
-cbuffer Pass : register(b0) {
+cbuffer SmoothingSettings : register(b0) {
   row_major float4x4 motion;  // A pixel and depth of this frame to those of the last one.
   float4 size;                // Of the picture, and one over it.
   float2 jitter;              // The shift of this frame.
