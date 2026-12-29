@@ -241,14 +241,16 @@ inline constexpr std::array kPauseVideo = {
          "		brightnessChild.properties.Scale = vector2.new(0.35,0.35)\n"},
 };
 
-// The page of the front end has fewer rows than there are settings, so its list scrolls.
-// What the player chose in a row is kept while the row shows another setting.
+// The page of the front end has four rows. Settings > Video has twice that and shows them
+// all, see PC_SetTall. Settings > Controls has one more, so its list scrolls. What the player chose in a row is kept while the row shows another setting.
 #define IRONMAN_SCROLL(CLASS, ROWS, TEXT)                                                           \
   "function " CLASS ":ShowPCRows()\n"                                                               \
   "	for i = 1, " ROWS " do\n"                                                                      \
   "		local item = self.pcList[self.pcFirst + i - 1]\n"                                             \
   "		local row = self[\"menuItem\" .. i .. \"Child\"]\n"                                           \
-  "		self.__entity.properties[\"ButtonName\" .. i] = item[1]\n"                                    \
+  "		local owner = i > 4 and self.pcMore or self.__entity\n"                                      \
+  "		local name = \"ButtonName\" .. (i > 4 and i - 4 or i)\n"                                     \
+  "		owner.properties[name] = item[1]\n"                                                          \
   "		" TEXT "\n"                                                                                   \
   "		row:SetSettingsWidget(item[2])\n"                                                             \
   "		local kept = self.pcKept[item[2]]\n"                                                          \
@@ -304,6 +306,62 @@ inline constexpr std::array kPauseVideo = {
   "	end\n"                                                                                         \
   "end\n\n"
 
+// A second one of the title's own blocks of four rows, below the first, makes a page of
+// eight. Each has its panel, lines and animations. The two panels touch halfway between
+// the rows, and the whole is a little smaller to fit between the title and the buttons.
+// The rows of the second block are menuItem5 to menuItem8 of the first, which does the
+// work for both. With Brightness, the last one, the first block makes way for the test
+// picture. Only the height of a panel is animated, so without a width it is gone.
+#define IRONMAN_TALL_PAGE                                                                          \
+  "function Settings_callout:PC_SetTall(tall)\n"                                                   \
+  "	self.pcRows = tall and 8 or 4\n"                                                              \
+  "	if not tall and not self.pcMore then\n"                                                       \
+  "		return\n"                                                                                    \
+  "	end\n"                                                                                        \
+  "	if not self.pcMore then\n"                                                                    \
+  "		local more = _createEntity(\"Settings_callout\", nil, \"calloutMore\")\n"                    \
+  "		self.__entity:addChild(more)\n"                                                              \
+  "		more.self.pcPart = true\n"                                                                   \
+  "		more.properties.Size = vector2.new(1280, 224)\n"                                             \
+  "		more.properties.Position = vector2.new(640, 304)\n"                                          \
+  "		for i = 1, 4 do\n"                                                                           \
+  "			local row = more.self[\"menuItem\" .. i .. \"Child\"]\n"                                    \
+  "			row.properties.State = 0\n"                                                                 \
+  "			self[\"menuItem\" .. (i + 4) .. \"Child\"] = row\n"                                         \
+  "		end\n"                                                                                       \
+  "		more.self:PC_Decorate(\"horiz1\", false)\n"                                                  \
+  "		more.self:PC_Panel(50, 16)\n"                                                                \
+  "		self.pcMore = more\n"                                                                        \
+  "	end\n"                                                                                        \
+  "	self.pcMore.properties.Color = tall and SidecarUI_VISIBLE or SidecarUI_INVISIBLE\n"           \
+  "	self.__entity.properties.Scale = tall and vector2.new(0.8, 0.8) or vector2.new(1, 1)\n"       \
+  "	self.__entity.properties.Position = vector2.new(640, tall and 364 or 390)\n"                  \
+  "	self:PC_Decorate(\"image\", not tall)\n"                                                      \
+  "	self:PC_ShowFirst(true)\n"                                                                    \
+  "end\n\n"                                                                                        \
+  "function Settings_callout:PC_Decorate(name, shown)\n"                                           \
+  "	local lines = self.__entity:findChild(\"menu\"):findChild(\"framework\")\n"                   \
+  "	local part = lines and (name == \"\" and lines or lines:findChild(name))\n"                   \
+  "	if part then\n"                                                                               \
+  "		part.properties.Color = shown and SidecarUI_VISIBLE or SidecarUI_INVISIBLE\n"                \
+  "	end\n"                                                                                        \
+  "end\n\n"                                                                                        \
+  "function Settings_callout:PC_Panel(width, down)\n"                                              \
+  "	local back = self.__entity:findChild(\"back\")\n"                                             \
+  "	if back then\n"                                                                               \
+  "		back.properties.Scale = vector2.new(width, back.properties.Scale.y)\n"                       \
+  "		back.properties.Position = vector2.new(640, 112 + down)\n"                                   \
+  "	end\n"                                                                                        \
+  "end\n\n"                                                                                        \
+  "function Settings_callout:PC_ShowFirst(shown)\n"                                                \
+  "	local tall = self.pcRows == 8\n"                                                              \
+  "	self:PC_Panel(not shown and 0 or tall and 50 or 40, tall and -16 or 0)\n"                     \
+  "	self:PC_Decorate(\"\", shown)\n"                                                              \
+  "	for i = 1, tall and 4 or 0 do\n"                                                              \
+  "		self[\"menuItem\" .. i .. \"Child\"].properties.Color = shown and SidecarUI_VISIBLE or SidecarUI_INVISIBLE\n" \
+  "	end\n"                                                                                        \
+  "end\n\n"
+
 // Confirming a changed resolution shows a notice before the page closes.
 inline constexpr std::array kFrontEndPage = {
     Edit{"function Settings_callout:ResetMenuItem()\n",
@@ -311,18 +369,29 @@ inline constexpr std::array kFrontEndPage = {
          "	self.pcList = list\n"
          "	self.pcFirst = 1\n"
          "	self.pcKept = {}\n"
+         "	self:PC_SetTall(#list == 8)\n"
          "	self:ShowPCRows()\n"
-         "end\n\n" IRONMAN_SCROLL("Settings_callout", "4",
-                                  "row.properties.ButtonName = "
-                                  "self.__entity.properties[\"ButtonName\" .. i]")
+         "end\n\n" IRONMAN_TALL_PAGE IRONMAN_SCROLL("Settings_callout", "self.pcRows",
+                                  "row.properties.ButtonName = owner.properties[name]")
              "function Settings_callout:ResetMenuItem()\n"},
     Edit{"wasHandled = self:SetMenuItem(1)\n", "wasHandled = self:PassEnd(1)\n"},
     Edit{"wasHandled = self:SetMenuItem(self.numMenuItems)\n", "wasHandled = self:PassEnd(-1)\n"},
     Edit{"		self.numMenuItems = 0\n",
          "		if self.__entity.properties.State ~= 1 then\n"
          "			self.pcList = nil\n"
+         "		elseif not self.pcList and not self.pcPart then\n"
+         "			self:PC_SetTall(false)\n"
          "		end\n"
          "		self.numMenuItems = 0\n"},
+    Edit{"		self:ResetMenuItem()\n		UI_IntroOutroAnimationDelay_PropertyChange(",
+         "		if self.pcRows == 8 then\n"
+         "			self.numMenuItems = 8\n"
+         "			self.pcMore.properties.State = self.__entity.properties.State\n"
+         "		end\n"
+         "		if not self.pcPart then\n"
+         "			self:ResetMenuItem()\n"
+         "		end\n"
+         "		UI_IntroOutroAnimationDelay_PropertyChange("},
     Edit{R"lua(	for i = 1, self.numMenuItems do
 		self["menuItem" .. i .. "Child"].self:SaveSetting()
 	end
@@ -342,10 +411,17 @@ inline constexpr std::array kFrontEndPage = {
 )lua",
          R"lua(	self["menuItem" ..self.currentMenuItem .. "Child"].properties.State = 1
 	local brightnessChild = self.__entity:findChild("settings_brightness")
-	if self["menuItem" .. num .. "Child"].self.settingKeyName == "Video/Brightness" then
+	local test = self["menuItem" .. num .. "Child"].self.settingKeyName == "Video/Brightness"
+	if test and self.pcRows == 8 then
+		brightnessChild.properties.Position = vector2.new(640,96)
+		brightnessChild.properties.Scale = vector2.new(0.6,0.6)
+	elseif test then
 		brightnessChild.properties.Position = vector2.new(640,304)
 	else
 		brightnessChild.properties.Position = vector2.new(640,-1000)
+	end
+	if self.pcRows == 8 then
+		self:PC_ShowFirst(not test)
 	end
 )lua"},
     Edit{R"lua(			self:SaveSettingsConfirmed()
@@ -456,6 +532,7 @@ function IGCSettingsMenu:ResetDefaultSettingsConfirmed()
 };
 
 #undef IRONMAN_SCROLL
+#undef IRONMAN_TALL_PAGE
 
 // The pages of the menus and the HUD are 1280 pixels wide. They get narrower or lower on
 // a picture of another shape, in its middle, see screen_shape.cpp. The title only does
