@@ -547,6 +547,9 @@ protected:
     draw.vs = &tv->GetTranslatedBinary();
     draw.ps = tp ? &tp->GetTranslatedBinary() : nullptr;
     draw.color_targets_written = ps ? ps->GetWritesColorTargets() : 0;
+    // screenFx_HDR_2x2_Desat_Bloom of the title's Shaders.pkg.
+    draw.composite = ps && info.ps_hash == 0xb4912c3996b36229ull;
+    draw.world = (vs->GetConstantRegisterMap().float_bitmap[0] & 0xff) == 0xff;
     draw.vs_key =
         info.vs_hash ^ (tv->GetModification() * 0x9e3779b97f4a7c15ull);
     draw.ps_key =
@@ -1724,6 +1727,12 @@ void IronManGraphicsDriver::ApplyVideoSettings() {
   options.brightness =
       float(std::clamp(number("ironman.video_brightness", 100), 50, 200)) /
       100.0f;
+  const std::string smoothing = ReadSetting("ironman.video_antialiasing");
+  options.smoothing = smoothing == "fxaa" ? 1 : smoothing == "smaa" ? 2 : smoothing == "taa" ? 3 : 0;
+  options.samples = smoothing == "msaa2x"   ? 2
+                    : smoothing == "msaa4x" ? 4
+                    : smoothing == "msaa8x" ? 8
+                                            : 1;
   IronManSetVideoOptions(&options);
   if (!ready_)
     return;

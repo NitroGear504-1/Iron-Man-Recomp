@@ -11,6 +11,7 @@ public:
 private:
   struct Task {
     uint64_t key;
+    bool store;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc;
     std::vector<uint8_t> vs, ps, gs;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
@@ -65,7 +66,8 @@ public:
             // before optional driver blob extraction and disk-cache enqueue.
             task->result.set_value(result);
             try {
-              cache->Store(task->key, p, result.Get());
+              if (task->store)
+                cache->Store(task->key, p, result.Get());
             } catch (...) {
               ++cache_failures;
               std::fprintf(stderr, "NATIVE_PSO_CACHE_WRITE_FAILED key=%llx\n",
@@ -78,9 +80,13 @@ public:
         }
       });
   }
-  Future Enqueue(uint64_t key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC &p) {
+  // The cache on disk has no place for stream output, so those are not stored. What they
+  // point at has to last.
+  Future Enqueue(uint64_t key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC &p,
+                 bool store = true) {
     auto task = std::make_unique<Task>();
     task->key = key;
+    task->store = store;
     task->desc = p;
     task->root = p.pRootSignature;
     auto copy = [](std::vector<uint8_t> &to, D3D12_SHADER_BYTECODE from) {

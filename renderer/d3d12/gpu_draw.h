@@ -66,6 +66,10 @@ struct NativeIronManDraw {
   bool point = false, point_size = false;
   bool direct_particle = false;
   bool hud_alpha = false;
+  // The vertex shader has the matrices of an object in the world, see scene_motion.h.
+  bool world = false;
+  // Puts the finished scene on the screen. Only the HUD comes after it.
+  bool composite = false;
   uint32_t color_targets_written = 1;
   bool alias_clear = false;
   NativeAliasClearKind alias_clear_kind = NativeAliasClearKind::kNone;

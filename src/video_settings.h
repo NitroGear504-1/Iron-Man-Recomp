@@ -26,6 +26,9 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(bool, video_vsync, false, "Wait for the display when presenting");
   REX_SETTING(std::string, video_aspect, "16:9", "Picture shape in the window",
               rex::Allowed("16:9", "stretch"));
+  REX_SETTING(std::string, video_antialiasing, "off",
+              "Smooths edges. msaa needs the most of the graphics card, and memory",
+              rex::Allowed("off", "fxaa", "smaa", "taa", "msaa2x", "msaa4x", "msaa8x"));
   REX_SETTING(rex::i32, video_anisotropy, 1, "Anisotropic filtering of world textures, 1 is off",
               rex::Range{1, 16});
   REX_SETTING(std::string, video_shadows, "standard",

@@ -146,6 +146,17 @@ $after = @'
 '@
 $om = Edit-DxbcSite $om 'alpha-to-coverage pixel' $before $after
 
+$before = @'
+    a_.OpMov(dxbc::Dest::OMask(), coverage_src);
+'@
+$after = @'
+    // The title knows no more than four samples. With MSAA 8x the others follow these.
+    const dxbc::Src coverage_all(dxbc::Src::R(coverage_temp).Select(coverage_temp_component));
+    a_.OpIShL(dxbc::Dest::R(temp, 0b1000), coverage_all, dxbc::Src::LU(4));
+    a_.OpOr(dxbc::Dest::OMask(), coverage_all, dxbc::Src::R(temp, dxbc::Src::kWWWW));
+'@
+$om = Edit-DxbcSite $om 'alpha-to-coverage samples' $before $after
+
 if ($fetch -match 'static_cast<f32>\(draw_resolution_scale_|Src::LU\(draw_resolution_scale_') {
     throw 'Unconverted DXBC texture scale. Review the SDK source.'
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Changes the title's scripts while its packages load, and is the host side of
-// the Resolution, Aspect Ratio, Frame Rate, Draw Distance, Anisotropic Filtering and Shadow Resolution rows in
-// Settings > Video.
+// the Resolution, Aspect Ratio, Frame Rate, Draw Distance, Anti-Aliasing, Anisotropic Filtering
+// and Shadow Resolution rows in Settings > Video.
 // video_menu_script.h and suit_script.h have the script side.
 #include "graphics_menu.h"
 
@@ -112,6 +112,11 @@ constexpr std::array kShapes = {
 constexpr std::array kFrameRates = {
     Choice{"30", "30 FPS"}, Choice{"60", "60 FPS"}, Choice{"120", "120 FPS"},
     Choice{"240", "240 FPS"},
+};
+constexpr std::array kAntialiasing = {
+    Choice{"off", "OFF"},        Choice{"fxaa", "FXAA"},      Choice{"smaa", "SMAA"},
+    Choice{"taa", "TAA"},        Choice{"msaa2x", "MSAA 2X"}, Choice{"msaa4x", "MSAA 4X"},
+    Choice{"msaa8x", "MSAA 8X"},
 };
 constexpr std::array kAnisotropy = {
     Choice{"1", "OFF"}, Choice{"2", "2X"}, Choice{"4", "4X"}, Choice{"8", "8X"},
@@ -271,14 +276,14 @@ std::string Answer(std::string_view request) {
   const bool resolution = row == "Resolution", shadows = row == "Shadows",
              distance = row == "Distance", health = row == "Health", energy = row == "Energy",
              reload = row == "Reload", icons = row == "Icons", rate = row == "FrameRate",
-             shape = row == "Aspect";
+             shape = row == "Aspect", smoothing = row == "Antialiasing";
   if (verb == "cheat") {
     const bool on = settings && ((health && settings->cheat_health.Get()) ||
                                  (energy && settings->cheat_energy.Get()) ||
                                  (reload && settings->cheat_reload.Get()));
     return on ? "1" : "0";
   }
-  const bool when_set = resolution || shadows || shape;
+  const bool when_set = resolution || shadows || shape || smoothing;
   if (!settings || (!when_set && !distance && !health && !energy && !reload && !icons && !rate &&
                     row != "Anisotropy"))
     return "0";
@@ -291,6 +296,7 @@ std::string Answer(std::string_view request) {
                                           : health || energy || reload
                                               ? std::span<const Choice>(kSwitch)
                                           : icons ? std::span<const Choice>(kIconSets)
+                                          : smoothing ? std::span<const Choice>(kAntialiasing)
                                           : rate  ? std::span<const Choice>(kFrameRates)
                                               : std::span<const Choice>(kAnisotropy);
   rex::SettingBase& setting =
@@ -303,6 +309,7 @@ std::string Answer(std::string_view request) {
       : reload   ? static_cast<rex::SettingBase&>(settings->cheat_reload)
       : icons    ? static_cast<rex::SettingBase&>(settings->button_icons)
       : rate     ? static_cast<rex::SettingBase&>(settings->video_frame_rate)
+      : smoothing ? static_cast<rex::SettingBase&>(settings->video_antialiasing)
                  : static_cast<rex::SettingBase&>(settings->video_anisotropy);
   const auto index_of = [&](std::string_view text) {
     return resolution ? resolutions.IndexOf(text) : IndexOf(choices, text);
@@ -318,7 +325,7 @@ std::string Answer(std::string_view request) {
   const Choice& choice = choices[size_t(index)];
   if (verb == "label") return std::string(choice.label);
 
-  // Most change at once, so the player sees them while choosing. These three change without a
+  // Most change at once, so the player sees them while choosing. These four change without a
   // restart too, but only when they are set, because each change takes a moment.
   if (verb == "set" || (verb == "preview" && !when_set)) {
     if (index != index_of(setting.GetText())) {
@@ -333,6 +340,7 @@ std::string Answer(std::string_view request) {
           : reload   ? settings->cheat_reload.Set(rex::SettingLayer::kRuntime, index == 1)
           : icons    ? settings->button_icons.Set(rex::SettingLayer::kRuntime, text)
           : rate     ? settings->video_frame_rate.Set(rex::SettingLayer::kRuntime, text)
+          : smoothing ? settings->video_antialiasing.Set(rex::SettingLayer::kRuntime, text)
                      : settings->video_anisotropy.Set(rex::SettingLayer::kRuntime,
                                                       rex::i32(std::stoi(text)));
       if (!stored) {

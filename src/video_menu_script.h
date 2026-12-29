@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Edits to the title's own menu scripts that add Resolution, Frame Rate, Draw Distance,
-// Anisotropic Filtering and Shadow Resolution to Settings > Video, in the front end and in
+// Anti-Aliasing, Anisotropic Filtering and Shadow Resolution to Settings > Video, in the front end and in
 // the pause menu.
 #pragma once
 
@@ -17,11 +17,12 @@ inline constexpr std::string_view kRequest = "pcvideo:";
 
 // Display strings the title does not have. The scripts name them by id, like
 // every other string of the title.
-inline constexpr std::array<Label, 8> kLabels = {{
+inline constexpr std::array<Label, 9> kLabels = {{
     {"sPC_VIDEO_RESOLUTION", "RESOLUTION"},
     {"sPC_VIDEO_ASPECT", "ASPECT RATIO"},
     {"sPC_VIDEO_FRAMERATE", "FRAME RATE"},
     {"sPC_VIDEO_DISTANCE", "DRAW DISTANCE"},
+    {"sPC_VIDEO_ANTIALIASING", "ANTI-ALIASING"},
     {"sPC_VIDEO_ANISOTROPY", "ANISOTROPIC FILTERING"},
     {"sPC_VIDEO_SHADOWS", "SHADOW RESOLUTION"},
     {"sPC_CONTROLS_ICONS", "BUTTON ICONS"},
@@ -109,6 +110,7 @@ inline constexpr std::array kFrontEndVideo = {
 					{"sPC_VIDEO_ASPECT", "PC/Aspect"},
 					{"sPC_VIDEO_FRAMERATE", "PC/FrameRate"},
 					{"sPC_VIDEO_DISTANCE", "PC/Distance"},
+					{"sPC_VIDEO_ANTIALIASING", "PC/Antialiasing"},
 					{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
 					{"sPC_VIDEO_SHADOWS", "PC/Shadows"},
 					{"sUI_SETTINGS_VideoMenu_ButtonName1", "Video/Brightness"},
@@ -205,6 +207,7 @@ inline constexpr std::array kPauseVideo = {
 			{"sPC_VIDEO_ASPECT", "PC/Aspect"},
 			{"sPC_VIDEO_FRAMERATE", "PC/FrameRate"},
 			{"sPC_VIDEO_DISTANCE", "PC/Distance"},
+			{"sPC_VIDEO_ANTIALIASING", "PC/Antialiasing"},
 			{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
 			{"sPC_VIDEO_SHADOWS", "PC/Shadows"},
 			{"sUI_SETTINGS_VideoMenu_ButtonName1", "Video/Brightness"},
@@ -225,7 +228,7 @@ inline constexpr std::array kPauseVideo = {
 			end
 			self.settingsMenu:findChild("menuItem" .. i).self:EnableMenuItem()
 		end
-		for i = #rows + 1, 7 do
+		for i = #rows + 1, 8 do
 )lua"},
     Edit{R"lua(self.settingsMenu:findChild("menuItem1"):SetSettingsWidget("Video/Brightness")
 )lua",
@@ -368,14 +371,15 @@ inline constexpr std::array kFrontEndPage = {
 )lua"},
 };
 
-// The pause menu has five rows and room for seven. With Brightness, the last one, all rows
-// move up by two, which leaves the room of two rows for the test picture.
+// The pause menu has five rows and room for seven. A page with eight scrolls by one row. With
+// Brightness, the last one, it scrolls until five are left, which leaves the room of two rows
+// for the test picture.
 inline constexpr std::array kPauseCallout = {
     Edit{"	self.menuItem5Child = menuChild:findChild(\"menuItem5\")\n",
          R"lua(	self.menuItem5Child = menuChild:findChild("menuItem5")
 	self.pcNames = {}
 	self.pcRaised = 0
-	for i = 6, 7 do
+	for i = 6, 8 do
 		local row = _createEntity("IGSettings_menuItem", nil, "menuItem" .. i)
 		menuChild:addChild(row)
 		row.properties.Size = vector2.new(1000, 50)
@@ -391,10 +395,16 @@ inline constexpr std::array kPauseCallout = {
 	local brightnessChild = self.__entity:findChild("igsettings_brightness")
 	if self.menuChild:findChild("menuItem" .. num).self.settingKeyName == "Video/Brightness" then
 		brightnessChild.properties.Position = vector2.new(500,299)
-		self:PC_RaiseRows(2)
+		self:PC_RaiseRows(self.numMenuItems - 5)
 	else
 		brightnessChild.properties.Position = vector2.new(500,-1000)
-		self:PC_RaiseRows(0)
+		if self.numMenuItems <= 7 or num == 1 then
+			self:PC_RaiseRows(0)
+		elseif num == 7 then
+			self:PC_RaiseRows(1)
+		else
+			self:PC_RaiseRows(math.min(self.pcRaised, 1))
+		end
 	end
 )lua"},
     // The other pages of this menu have no more than five rows.
@@ -403,18 +413,16 @@ inline constexpr std::array kPauseCallout = {
          "	if screenType ~= self.pauseParent.self.SCREENS.PauseSettingsVideo then\n"
          "		self.menuItem6Child.self.active = false\n"
          "		self.menuItem7Child.self.active = false\n"
+         "		self.menuItem8Child.self.active = false\n"
          "	end\n"},
     Edit{"function IGCSettingsMenu:ResetDefaultSettingsConfirmed()\n",
          R"lua(function IGCSettingsMenu:PC_RaiseRows(count)
-	if count == self.pcRaised then
-		return
-	end
 	self.pcRaised = count
-	for i = 1, 7 do
+	for i = 1, 8 do
 		self["menuItem" .. i .. "Child"].properties.Position = vector2.new(0, 48 * (i - count) - 120)
 	end
-	for i = 1, 2 do
-		self["menuItem" .. i .. "Child"].properties.Color = count == 0 and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
+	for i = 1, self.numMenuItems do
+		self["menuItem" .. i .. "Child"].properties.Color = i > count and i - count <= 7 and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
 	end
 end
 

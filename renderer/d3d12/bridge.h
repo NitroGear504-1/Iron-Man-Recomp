@@ -17,6 +17,8 @@ struct IronManVideoOptions {
   bool vsync = false, keep_aspect = true;
   uint32_t anisotropy = 1;
   float brightness = 1;
+  // 0 is off, 1 FXAA, 2 SMAA and 3 TAA. MSAA is `samples`: 1, 2, 4 or 8.
+  uint32_t smoothing = 0, samples = 1;
 };
 struct IronManDisplayMode {
   uint32_t width, height;

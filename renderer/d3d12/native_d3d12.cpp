@@ -38,6 +38,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "antialiasing_shaders.h"
 #include "async_trace.h"
 #include "edram_layout.h"
 #include "geometry_arena.h"
@@ -50,6 +51,10 @@
 #include "overlay.h"
 #include "pipeline_cache.h"
 #include "pso_workers.h"
+#include "scene_motion.h"
+#include "smaa/AreaTex.h"
+#include "smaa/SearchTex.h"
+#include "smaa/smaa_library.h"
 #include "texture_content.h"
 #include "texture_heaps.h"
 #include "video_memory.h"
@@ -109,6 +114,7 @@ struct VideoOptions {
   std::atomic<bool> vsync{false}, keep_aspect{true};
   std::atomic<uint32_t> anisotropy{1};
   std::atomic<float> brightness{1.0f};
+  std::atomic<uint32_t> smoothing{0}, samples{1};
   std::atomic<uint32_t> output_width{0}, output_height{0};
 } video_options;
 // The mean color of the title's exposure meter image, as the last finished
@@ -377,12 +383,17 @@ struct ResourceReclaimer {
 };
 struct DepthTarget {
   ComPtr<ID3D12Resource> image;
+  uint32_t samples = 1;
+  // The second view in `dsv` only tests.
   ComPtr<ID3D12DescriptorHeap> dsv;
   uint64_t initialized_frame = 0;
   uint32_t width = 0, height = 0, pitch = 0;
 };
 struct ColorTarget {
   ComPtr<ID3D12Resource> image;
+  // With MSAA, what the samples of `image` come to. Also a render target between uses.
+  uint32_t samples = 1;
+  ComPtr<ID3D12Resource> single;
   ComPtr<ID3D12DescriptorHeap> rtv;
   DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
   uint32_t width = 0, height = 0, pitch = 0, base = 0, guest_format = 0;
@@ -442,7 +453,14 @@ struct Draw {
   std::shared_ptr<DepthTarget> depth_target;
   std::array<std::shared_ptr<ColorTarget>, 4> colors;
   uint32_t color_count = 1;
+  bool composite = false;
+  // Part of the solid world, with what is needed to find it in the last frame.
+  bool world = false;
+  uint64_t mesh = 0;
+  ID3D12PipelineState *stream = nullptr;
   void Release() {
+    composite = world = false;
+    stream = nullptr;
     pipeline.Reset();
     pending_pipeline = {};
     alias_clear_target.reset();
@@ -480,6 +498,7 @@ struct Frame {
   uint8_t *mapped = nullptr;
   uint64_t constant_size = 0, fence = 0, number = 0;
 };
+#include "antialiasing.h"
 // Descriptor counts already have hard D3D12 heap bounds. Reuse a bounded flat
 // table on the recording worker instead of allocating hash-map nodes per draw.
 template <size_t Capacity> class FrameDescriptorCache {
@@ -1044,7 +1063,8 @@ struct Renderer {
   }
   ComPtr<ID3DBlob> rectangle_gs;
   ComPtr<ID3D12RootSignature> resolve_root;
-  ComPtr<ID3D12PipelineState> resolve_depth_pipeline, resolve_color_pipeline;
+  ComPtr<ID3D12PipelineState> resolve_depth_pipeline, resolve_color_pipeline,
+      resolve_depth_samples_pipeline;
   ComPtr<ID3D12PipelineState> presentation_pipeline;
   ComPtr<ID3D12RootSignature> untile_root;
   ComPtr<ID3D12PipelineState> untile_pipeline;
@@ -1228,6 +1248,28 @@ struct Renderer {
   std::array<PipelineSlot, 256> pipeline_slots{};
   std::unordered_set<uint64_t> observed, frame_buffers, texture_views;
   std::map<uint32_t, uint64_t> primitive_counts;
+  // ---- Anti-aliasing ----
+  Antialiasing antialiasing;
+  ComPtr<IDXGIAdapter3> memory_adapter;
+  // What the settings asked for when it was last applied, and the samples that came of it.
+  uint32_t applied_smoothing = 0, applied_samples = 1, samples = 1;
+  // The last frame that had a finished scene. The one after it most likely has one too.
+  uint64_t composite_frame = 0;
+  std::array<float, 2> scene_jitter{};
+  struct StreamPipeline {
+    NativePsoWorkers::Future pending;
+    ComPtr<ID3D12PipelineState> pipeline;
+  };
+  std::unordered_map<uint64_t, StreamPipeline> stream_pipelines;
+  ironman::d3d12::SceneHistory scene_history;  // Of the recording thread.
+  struct ScenePlan {
+    size_t composite = SIZE_MAX;  // The command that finishes the scene,
+    size_t end = SIZE_MAX;        // and the first one after the last draw in the scene.
+    std::shared_ptr<DepthTarget> depth;
+    std::optional<ironman::d3d12::Matrix> motion;
+    std::vector<Antialiasing::Object> objects;
+    uint64_t constant_bytes = 0;
+  };
   DrawList draws;
   ironman::d3d12::ConstantStore constant_store;
   struct Command {
@@ -1267,6 +1309,7 @@ struct Renderer {
     bool capture = false, audit = false, snapshot = false, capture_bindings = false;
     std::string csv_prefix, csv_suffix;
     std::array<uint64_t, 5> geometry_stats{};
+    std::array<float, 2> jitter{};
     std::array<std::array<float, 4>, 256> gamma{};
   } job;
   // One prepared frame may be in flight on the recording thread.
@@ -1643,6 +1686,7 @@ struct Renderer {
     if (!device)
       throw std::runtime_error("No hardware D3D12 device");
     memory_trace.Start(adapter.Get(), output);
+    adapter.As(&memory_adapter);
     D3D12_COMMAND_QUEUE_DESC q{};
     Check(device->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)), "Queue");
     Check(queue->GetTimestampFrequency(&frequency), "Timestamp frequency");
@@ -1787,6 +1831,7 @@ struct Renderer {
                                       blob->GetBufferSize(),
                                       IID_PPV_ARGS(&root)),
           "Root signature");
+    antialiasing.Start(device.Get(), rs);
     DXGI_ADAPTER_DESC1 memory{};
     if (SUCCEEDED(adapter->GetDesc1(&memory)) &&
         memory.DedicatedVideoMemory < 4ull * 1024 * 1024 * 1024)
@@ -2134,7 +2179,14 @@ cbuffer ResolveRegion : register(b0) {
 #define guest_texels (options >> 16)
 // Pixels at the left and top that a full-size quad of the title leaves empty.
 #define gap uint2(options & 0xff, (options >> 8) & 0xff)
+#ifdef RESOLVE_SAMPLES
+// Depths have no average, so the first sample stands for all.
+Texture2DMS<RESOLVE_TEXEL> source : register(t0);
+RESOLVE_TEXEL Read(int2 pixel) { return source.Load(pixel, 0); }
+#else
 Texture2D<RESOLVE_TEXEL> source : register(t0);
+RESOLVE_TEXEL Read(int2 pixel) { return source.Load(int3(pixel, 0)); }
+#endif
 RWTexture2D<RESOLVE_TEXEL> destination : register(u0);
 
 // The average of the pixels that a block covers, by how much of them it does.
@@ -2148,7 +2200,7 @@ RESOLVE_TEXEL Block(int2 block) {
     [loop] for (int x = first.x; x <= last.x; ++x) {
       float2 covered = min(high, float2(x, y) + 1) - max(low, float2(x, y));
       float weight = covered.x * covered.y;
-      sum += source.Load(int3(int2(source_origin) + int2(x, y), 0)) * weight;
+      sum += Read(int2(source_origin) + int2(x, y)) * weight;
       total += weight;
     }
   return sum / total;
@@ -2171,14 +2223,14 @@ void main(uint3 thread : SV_DispatchThreadID) {
     destination[pixel] = lerp(top, bottom, t.y) * exposure;
     return;
   }
-  RESOLVE_TEXEL texel =
-      source.Load(int3(int2(source_origin + max(thread.xy, gap)), 0));
+  RESOLVE_TEXEL texel = Read(int2(source_origin + max(thread.xy, gap)));
   destination[pixel] = texel * exposure;
 }
 )hlsl";
-    for (unsigned depth = 0; depth < 2; ++depth) {
+    for (unsigned depth = 0; depth < 3; ++depth) {
       const D3D_SHADER_MACRO defines[] = {
-          {"RESOLVE_TEXEL", depth ? "float" : "float4"}, {nullptr, nullptr}};
+          {"RESOLVE_TEXEL", depth ? "float" : "float4"},
+          {depth == 2 ? "RESOLVE_SAMPLES" : nullptr, "1"}, {nullptr, nullptr}};
       ComPtr<ID3DBlob> shader;
       Check(D3DCompile(resolve_code, sizeof(resolve_code) - 1, nullptr, defines,
                        nullptr, "main", "cs_5_0",
@@ -2191,7 +2243,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
       Check(device->CreateComputePipelineState(
                 &state, IID_PPV_ARGS(&temporary_resolve_pipeline)),
             "Native resolve PSO");
-      if (depth)
+      if (depth == 2)
+        resolve_depth_samples_pipeline = temporary_resolve_pipeline;
+      else if (depth)
         resolve_depth_pipeline = temporary_resolve_pipeline;
       else
         resolve_color_pipeline = temporary_resolve_pipeline;
@@ -3362,6 +3416,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
       throw std::runtime_error("Unsupported guest render-target format");
     }
   }
+  // MSAA is for the targets with the width of the screen, which have the scene and the HUD.
+  uint32_t SamplesOf(uint32_t pitch) const { return pitch == Width ? samples : 1; }
   std::shared_ptr<ColorTarget> Color(
       uint32_t base, uint32_t format, uint32_t pitch,
       xenos::MSAASamples msaa = xenos::MSAASamples::k1X) {
@@ -3375,13 +3431,14 @@ void main(uint3 thread : SV_DispatchThreadID) {
     r->width = pitch;
     r->height = TargetHeight(pitch);
     r->format = ColorFormat(format);
+    r->samples = SamplesOf(pitch);
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     desc.Width = HostWide(r->width);
     desc.Height = HostHigh(r->height);
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
-    desc.SampleDesc.Count = 1;
+    desc.SampleDesc.Count = r->samples;
     desc.Format = r->format;
     desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     D3D12_CLEAR_VALUE clear{};
@@ -3431,6 +3488,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     const auto stencil = regs.Get<xenos::reg::RB_STENCILREFMASK>();
     key = Mix(key, stencil.value & 0x00ffff00);
+    if (draw.colors[0]->samples > 1)
+      key = Mix(key, draw.colors[0]->samples);
     draw.pipeline_key = key;
     auto &slot = pipeline_slots[key & (pipeline_slots.size() - 1)];
     if (slot.pipeline && slot.key == key) {
@@ -3473,7 +3532,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       p.RTVFormats[i] = draw.colors[i]->format;
     p.DSVFormat = draw.depth_target ? DXGI_FORMAT_D32_FLOAT_S8X24_UINT
                                     : DXGI_FORMAT_UNKNOWN;
-    p.SampleDesc.Count = 1;
+    p.SampleDesc.Count = draw.colors[0]->samples;
     p.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
     p.RasterizerState.CullMode = raster.cull_back    ? D3D12_CULL_MODE_BACK
                                  : raster.cull_front ? D3D12_CULL_MODE_FRONT
@@ -3750,6 +3809,123 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     return 0;
   }
+  // The pipeline that writes the places of the vertices of a draw, or null while it is made.
+  ID3D12PipelineState *StreamOf(const NativeIronManDraw &in) {
+    auto [it, added] = stream_pipelines.try_emplace(in.vs_key);
+    auto &stream = it->second;
+    if (added)
+      stream.pending = pso_workers.Enqueue(Mix(in.vs_key, 0x53747265616d4f75ull),
+                                           antialiasing.StreamPipeline(*in.vs), false);
+    if (stream.pending.valid() && stream.pending.wait_for(std::chrono::seconds(0)) ==
+                                      std::future_status::ready) {
+      try {
+        stream.pipeline = stream.pending.get();
+      } catch (const std::exception &e) {
+        // The object then moves as the ground does for TAA, which is only less sharp.
+        target_log << "{\"kind\":\"stream_failed\",\"vs\":" << in.vs_key << "}\n";
+      }
+      stream.pending = {};
+    }
+    return stream.pipeline.Get();
+  }
+  // What a draw needs for the setting of the anti-aliasing.
+  void PrepareSmoothing(const NativeIronManDraw &in, Draw &d,
+                        rex::gpu::DXBCShaderTranslator::SystemConstants &system,
+                        uint32_t native_pitch, uint32_t raster_scale, bool screen_space) {
+    d.composite = in.composite;
+    d.world = false;
+    d.stream = nullptr;
+    const uint32_t count = d.colors[0]->samples;
+    if (count > 1) {
+      // For cutouts that the title dithers into samples.
+      system.sample_count_log2[0] = count >= 4;
+      system.sample_count_log2[1] = 1;
+    }
+    if (in.composite && native_pitch == Width)
+      composite_frame = frame;
+    if (antialiasing.Mode() != SmoothingMode::kTaa || composite_frame == frame ||
+        native_pitch != Width || !d.depth_target || in.rectangle || screen_space)
+      return;
+    const auto &regs = *in.registers;
+    const auto control = regs.Get<xenos::reg::RB_DEPTHCONTROL>();
+    const auto &extent = in.viewport.xy_extent;
+    const auto &offset = in.viewport.xy_offset;
+    if (!control.z_enable || regs.Get<xenos::reg::RB_DEPTH_INFO>().depth_base != 0 ||
+        offset[0] * raster_scale > 2 || offset[1] * raster_scale > 2 ||
+        extent[0] * raster_scale < Width - 4 || extent[1] * raster_scale < Height - 4)
+      return;
+    // The scene. Each frame shows it from a part of a pixel beside the last one.
+    system.ndc_offset[0] += 2 * scene_jitter[0] / float(render_width);
+    system.ndc_offset[1] -= 2 * scene_jitter[1] / float(render_height);
+    if (!in.world || in.point || !control.z_write_enable ||
+        control.zfunc != xenos::CompareFunction::kGreaterEqual || d.colors[0]->base != 720 ||
+        !(in.color_targets_written & 1) || !(d.dump_color_mask & 7))
+      return;
+    d.world = true;
+    d.mesh = Mix(Mix(in.vs_key, in.index_key), in.indices.size());
+    for (const auto &stream : in.streams)
+      d.mesh = Mix(d.mesh, (uint64_t(stream.address) << 32) | stream.size);
+    d.stream = StreamOf(in);
+  }
+  // How many of the samples the display adapter can do, with the memory that it has left.
+  uint32_t PossibleSamples(uint32_t wanted) {
+    const auto supported = [&](DXGI_FORMAT format, uint32_t count) {
+      D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels{};
+      levels.Format = format;
+      levels.SampleCount = count;
+      return SUCCEEDED(device->CheckFeatureSupport(
+                 D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &levels, sizeof(levels))) &&
+             levels.NumQualityLevels > 0;
+    };
+    DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
+    const bool known = memory_adapter &&
+                       SUCCEEDED(memory_adapter->QueryVideoMemoryInfo(
+                           0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &memory));
+    for (uint32_t count = wanted; count > 1; count /= 2) {
+      // One target for color and one for depth and stencil, and room for the title's own.
+      const uint64_t bytes = uint64_t(render_width) * render_height * count * (4 + 8) +
+                             (uint64_t(128) << 20);
+      if (supported(DXGI_FORMAT_R8G8B8A8_UNORM, count) &&
+          supported(DXGI_FORMAT_D32_FLOAT_S8X24_UINT, count) &&
+          (!known || memory.CurrentUsage + bytes <= memory.Budget))
+        return count;
+    }
+    return 1;
+  }
+  // Between two frames, on the thread of the draws, as ChangeSize.
+  void ApplyAntialiasing() {
+    const uint32_t smoothing = video_options.smoothing.load(std::memory_order_relaxed);
+    const uint32_t wanted = video_options.samples.load(std::memory_order_relaxed);
+    if (smoothing == applied_smoothing && wanted == applied_samples)
+      return;
+    DrainRecording();
+    if (renderer_failed.load(std::memory_order_acquire))
+      return;
+    Wait(next_fence - 1);
+    applied_smoothing = smoothing;
+    applied_samples = wanted;
+    // Nothing may keep the old targets while there are new ones.
+    job.draws.clear();
+    job.commands.clear();
+    job.main.reset();
+    color_targets.clear();
+    depth_targets.clear();
+    last_main_color.reset();
+    repeat_possible = false;
+    scene_history.Forget();
+    samples = 1;
+    try {
+      antialiasing.SetMode(SmoothingMode(std::min(smoothing, 3u)));
+      samples = PossibleSamples(wanted);
+    } catch (const std::exception &e) {
+      antialiasing.SetMode(SmoothingMode::kNone);
+      std::ofstream(output / "antialiasing.txt", std::ios::app) << e.what() << '\n';
+      std::fprintf(stderr, "NATIVE_ANTIALIASING %s\n", e.what());
+    }
+    target_log << "{\"kind\":\"antialiasing\",\"frame\":" << frame
+               << ",\"smoothing\":" << smoothing << ",\"wanted\":" << wanted
+               << ",\"samples\":" << samples << "}\n";
+  }
   void Add(const NativeIronManDraw &in) {
     repeat_possible = false;
     // One draw of 16 is measured and counted 16 times.
@@ -3839,11 +4015,17 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                          TargetHeight(pitch)))};
     d.color_count =
         std::max(1u, uint32_t(std::bit_width(in.color_targets_written)));
+    // A pass that only writes depths names a target of its own that stays empty. With MSAA
+    // that would take a lot of memory for nothing, so it is given that of the scene.
+    const bool only_depth = SamplesOf(native_pitch) > 1 && d.color_count == 1 &&
+                            !(in.color_targets_written & d.dump_color_mask & 1) &&
+                            !(d.dump_color_mask & 15);
     for (unsigned i = 0; i < d.color_count; ++i) {
       auto info = regs.Get<xenos::reg::RB_COLOR_INFO>(
           xenos::reg::RB_COLOR_INFO::kRTRegisterIndices[i]);
       d.colors[i] =
-          Color(info.color_base, uint32_t(info.color_format), native_pitch,
+          Color(only_depth ? 720u : uint32_t(info.color_base),
+                only_depth ? 0u : uint32_t(info.color_format), native_pitch,
                 particle_surface.msaa_samples);
     }
     if (hud03_probe && in.vs_key == 15127336368909671628ull &&
@@ -4184,6 +4366,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     d.indices = GetBuffer(Mix(in.index_key, 0xa7b4893dull), in.indices.data(),
                           in.indices.size() * 4, "index");
     auto system = in.system;
+    PrepareSmoothing(in, d, system, native_pitch, raster_scale, screen_space);
     d.constants[1] = constant_store.Add(1, in.vs_constants.data(),
                                         in.vs_constants.size() * 4);
     d.constants[2] = constant_store.Add(2, in.ps_constants.data(),
@@ -4653,7 +4836,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     desc.Height = HostHigh(height);
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
-    desc.SampleDesc.Count = 1;
+    result->samples = SamplesOf(pitch);
+    desc.SampleDesc.Count = result->samples;
     desc.Format = DXGI_FORMAT_R32G8X24_TYPELESS;
     desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
     D3D12_CLEAR_VALUE clear{};
@@ -4666,15 +4850,18 @@ void main(uint3 thread : SV_DispatchThreadID) {
           "Guest depth target");
     D3D12_DESCRIPTOR_HEAP_DESC hd{};
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
-    hd.NumDescriptors = 1;
+    hd.NumDescriptors = 2;
     Check(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&result->dsv)),
           "Guest depth descriptor");
     D3D12_DEPTH_STENCIL_VIEW_DESC view{};
     view.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
-    view.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-    device->CreateDepthStencilView(
-        result->image.Get(), &view,
-        result->dsv->GetCPUDescriptorHandleForHeapStart());
+    view.ViewDimension = result->samples > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS
+                                             : D3D12_DSV_DIMENSION_TEXTURE2D;
+    auto place = result->dsv->GetCPUDescriptorHandleForHeapStart();
+    device->CreateDepthStencilView(result->image.Get(), &view, place);
+    view.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH | D3D12_DSV_FLAG_READ_ONLY_STENCIL;
+    place.ptr += dsv_step;
+    device->CreateDepthStencilView(result->image.Get(), &view, place);
     result->width = width;
     result->height = height;
     result->pitch = pitch;
@@ -5395,6 +5582,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     for (auto &target : undo_colors)
       target->initialized_frame = 0;
+    antialiasing.LoseFrame();
+    scene_history.Forget();
     f.untile_source.Reset();
     f.untile_scratch.Reset();
     f.untile_source_size = f.untile_size = 0;
@@ -5411,6 +5600,119 @@ void main(uint3 thread : SV_DispatchThreadID) {
     list->Close();
     undo.clear();
     undo_colors.clear();
+  }
+  // The picture in a target with one sample for each pixel, as a render target.
+  ID3D12Resource *SingleSample(ColorTarget &target) {
+    if (target.samples == 1)
+      return target.image.Get();
+    if (!target.single) {
+      auto desc = target.image->GetDesc();
+      desc.SampleDesc.Count = 1;
+      desc.Alignment = 0;
+      D3D12_CLEAR_VALUE clear{};
+      clear.Format = desc.Format;
+      auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
+      Check(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                            D3D12_RESOURCE_STATE_RENDER_TARGET, &clear,
+                                            IID_PPV_ARGS(&target.single)),
+            "MSAA picture");
+    }
+    Barrier(list.Get(), target.image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_RESOLVE_SOURCE);
+    Barrier(list.Get(), target.single.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_RESOLVE_DEST);
+    list->ResolveSubresource(target.single.Get(), 0, target.image.Get(), 0, target.format);
+    Barrier(list.Get(), target.single.Get(), D3D12_RESOURCE_STATE_RESOLVE_DEST,
+            D3D12_RESOURCE_STATE_RENDER_TARGET);
+    Barrier(list.Get(), target.image.Get(), D3D12_RESOURCE_STATE_RESOLVE_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET);
+    return target.single.Get();
+  }
+  // Finds the end of the scene in a frame, and for TAA what moved in it.
+  ScenePlan PlanScene(const DrawList &draws, const std::vector<Command> &commands) {
+    ScenePlan plan;
+    if (antialiasing.Mode() == SmoothingMode::kNone)
+      return plan;
+    for (size_t i = commands.size(); i-- > 0 && plan.composite == SIZE_MAX;)
+      if (commands[i].draw != SIZE_MAX) {
+        const auto &d = draws[commands[i].draw];
+        if (d.composite && d.colors[0] && d.colors[0]->pitch == Width &&
+            d.colors[0]->samples == 1 && d.colors[0]->format == DXGI_FORMAT_R8G8B8A8_UNORM)
+          plan.composite = i;
+      }
+    if (antialiasing.Mode() != SmoothingMode::kTaa)
+      return plan;
+    if (plan.composite == SIZE_MAX) {
+      scene_history.Forget();
+      return plan;
+    }
+    // The composite reads a copy of the scene. What is drawn after that copy is not in it.
+    const auto &composite = draws[commands[plan.composite].draw];
+    plan.end = plan.composite;
+    for (size_t i = plan.composite; i-- > 0;) {
+      const auto &c = commands[i];
+      if (c.resolve && c.color_target && !c.crop_source && c.color_target->pitch == Width &&
+          std::ranges::find(composite.textures, c.resolve) != composite.textures.end()) {
+        plan.end = i;
+        break;
+      }
+    }
+    scene_history.BeginFrame();
+    const Draw *reference = nullptr;
+    const float *reference_before = nullptr;
+    double least = HUGE_VAL;
+    uint64_t vertices = 0;
+    for (size_t i = 0; i < plan.end; ++i) {
+      if (commands[i].draw == SIZE_MAX)
+        continue;
+      const auto &d = draws[commands[i].draw];
+      if (!d.world)
+        continue;
+      const auto *constants = reinterpret_cast<const float *>(d.constants[1].data());
+      const auto match = scene_history.Add(d.mesh, constants, d.constants[1].size() / 4);
+      plan.depth = d.depth_target;
+      if (!match.before)
+        continue;
+      // The camera is found from something that stood still, best near the camera, where the
+      // numbers are the most exact. Something that moved does too if nothing stood still.
+      const double far_away = double(std::abs(constants[12])) + std::abs(constants[13]) +
+                              std::abs(constants[15]) + (match.moved ? 1e12 : 0);
+      if (far_away < least) {
+        least = far_away;
+        reference = &d;
+        reference_before = match.before;
+      }
+      const uint32_t count = d.index_count - d.index_count % 3;
+      if (!match.moved || !d.stream || !count ||
+          vertices + count > Antialiasing::kMostVertices)
+        continue;
+      vertices += count;
+      Antialiasing::Object object;
+      object.draw = commands[i].draw;
+      object.pipeline = d.stream;
+      object.vertices = count;
+      object.before = match.before;
+      object.before_bytes = d.constants[1].size();
+      plan.constant_bytes += Align(object.before_bytes, 256);
+      plan.objects.push_back(object);
+    }
+    if (reference) {
+      rex::gpu::DXBCShaderTranslator::SystemConstants system;
+      std::memcpy(&system, reference->constants[0].data(), sizeof(system));
+      const double wide = double(render_width) / Width, high = double(render_height) / Height;
+      const auto &v = reference->viewport;
+      ironman::d3d12::ScreenMapping mapping{
+          {system.ndc_scale[0], system.ndc_scale[1], system.ndc_scale[2]},
+          {system.ndc_offset[0], system.ndc_offset[1], system.ndc_offset[2]},
+          v.TopLeftX * wide, v.TopLeftY * high, v.Width * wide, v.Height * high,
+          v.MinDepth, v.MaxDepth};
+      plan.motion = ironman::d3d12::CameraMotion(
+          reinterpret_cast<const float *>(reference->constants[1].data()), reference_before,
+          mapping, job.jitter[0], job.jitter[1]);
+    }
+    if (!plan.motion)
+      plan.objects.clear();
+    return plan;
   }
   void ExecuteResolve(Command &cmd, Frame &f, uint32_t &view_index) {
     if ((cmd.resolve && (!cmd.resolve->gpu || !cmd.resolve->clear_uav)) ||
@@ -5493,7 +5795,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
       if (cmd.previous)
         f.keep.push_back(cmd.previous);
       ID3D12Resource *source = cmd.depth_source ? cmd.depth_source->image.Get()
-                                                : cmd.color_target->image.Get();
+                                                : SingleSample(*cmd.color_target);
+      const bool sampled_depth = cmd.depth_source && cmd.depth_source->samples > 1;
       const auto source_format = cmd.depth_source
                                      ? DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS
                                      : cmd.color_target->format;
@@ -5520,8 +5823,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
       gpu.ptr += view_index * view_step;
       D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
       srv.Format = source_format;
-      srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-      srv.Texture2D.MipLevels = 1;
+      srv.ViewDimension = sampled_depth ? D3D12_SRV_DIMENSION_TEXTURE2DMS
+                                        : D3D12_SRV_DIMENSION_TEXTURE2D;
+      if (!sampled_depth)
+        srv.Texture2D.MipLevels = 1;
       srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
       device->CreateShaderResourceView(source, &srv, cpu);
       auto ucpu = cpu;
@@ -5573,7 +5878,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         Barrier(list.Get(), image.gpu.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        list->SetPipelineState(cmd.depth_source ? resolve_depth_pipeline.Get()
+        list->SetPipelineState(sampled_depth      ? resolve_depth_samples_pipeline.Get()
+                               : cmd.depth_source ? resolve_depth_pipeline.Get()
                                                 : resolve_color_pipeline.Get());
         list->SetComputeRootSignature(resolve_root.Get());
         uint32_t constants[] = {extent_x,
@@ -5901,6 +6207,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     for (auto &d : draws)
       for (auto &c : d.constants)
         cbsize += Align(c.size(), 256);
+    ScenePlan scene = PlanScene(draws, commands);
+    cbsize += scene.constant_bytes + 256;
     const auto constant_capacity_start = Clock::now();
     if (cbsize > f.constant_size) {
       if (f.mapped)
@@ -6635,9 +6943,58 @@ void main(uint3 thread : SV_DispatchThreadID) {
     D3D12_CPU_DESCRIPTOR_HANDLE bound_dsv{};
     uint32_t bound_rt_count = 0;
     uint64_t constant_reuses = 0, root_binding_skips = 0;
+    // After passes of the renderer itself, a draw has to set everything again.
+    const auto restore_bindings = [&] {
+      list->SetGraphicsRootSignature(root.Get());
+      list->SetGraphicsRootUnorderedAccessView(9, unused_uav->GetGPUVirtualAddress());
+      bound_constants.fill(0);
+      bound_vertices = bound_indices = 0;
+      bound_textures = bound_samplers = UINT64_MAX;
+      bound_pipeline = nullptr;
+      bound_topology = D3D_PRIMITIVE_TOPOLOGY_UNDEFINED;
+      bound_rtv0 = {};
+      bound_dsv = {};
+      bound_rt_count = 0;
+      bound_viewport = {};
+      bound_scissor = {-1, -1, -1, -1};
+    };
+    const auto record_motion = [&] {
+      const auto address = f.constants->GetGPUVirtualAddress();
+      const uint64_t zeros = cb;
+      std::memset(f.mapped + cb, 0, 256);
+      cb += 256;
+      for (auto &object : scene.objects) {
+        std::memcpy(f.mapped + cb, object.before, object.before_bytes);
+        object.before_address = address + cb;
+        cb += Align(object.before_bytes, 256);
+      }
+      auto view = scene.depth->dsv->GetCPUDescriptorHandleForHeapStart();
+      view.ptr += dsv_step;
+      antialiasing.RecordMotion(
+          list.Get(), f, view_index, scene.depth->image.Get(), view, *scene.motion,
+          job.jitter.data(), scene.objects, address + zeros, f.constants.Get(),
+          [&](const Antialiasing::Object &object, bool before) {
+            const auto &d = draws[object.draw];
+            for (unsigned i = 0; i < 6; ++i)
+              list->SetGraphicsRootConstantBufferView(
+                  i, before && i == 1 ? object.before_address
+                                      : address + d.constant_offsets[i]);
+            list->SetGraphicsRootShaderResourceView(
+                6, d.vertices->gpu->GetGPUVirtualAddress() + d.vertices->offset +
+                       d.vertex_offset);
+            list->SetGraphicsRootUnorderedAccessView(9, unused_uav->GetGPUVirtualAddress());
+            const D3D12_INDEX_BUFFER_VIEW ib{
+                d.indices->gpu->GetGPUVirtualAddress() + d.indices->offset,
+                d.index_count * 4, DXGI_FORMAT_R32_UINT};
+            list->IASetIndexBuffer(&ib);
+          });
+      restore_bindings();
+    };
     for (size_t command_index = 0; command_index < commands.size();
          ++command_index) {
       auto &command = commands[command_index];
+      if (command_index == scene.end && scene.motion && scene.depth)
+        record_motion();
       if (command.draw == SIZE_MAX) {
         const auto resolve_start = Clock::now();
         const bool ui_copy = command_index == ui_copies[0] || command_index == ui_copies[1];
@@ -7174,6 +7531,14 @@ void main(uint3 thread : SV_DispatchThreadID) {
             scaled_rects.data());
         ++executed_alias_clears;
       }
+      if (command_index == scene.composite) {
+        if (!scene.motion)
+          antialiasing.ForgetPicture();
+        antialiasing.Record(list.Get(), f, view_index, d.colors[0]->image.Get(),
+                            d.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart(), frame,
+                            job.jitter.data());
+        restore_bindings();
+      }
       if (ui_depth_draw)
         capture_ui_target(command_index, "after_depth_draw");
       if (audit_frame) {
@@ -7192,7 +7557,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       presented = job.front->gpu.Get();
     } else if (job.main) {
       InitializeColor(job.main);
-      presented = job.main->image.Get();
+      presented = SingleSample(*job.main);
       presented_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
     }
     if (presented) {
@@ -7821,6 +8186,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
       f.meter_recorded = false;
     }
     repeat_possible = false;
+    // The memory may be enough for another number of samples now.
+    if (applied_samples > 1)
+      applied_samples = 0;
     target_log << "{\"kind\":\"size\",\"frame\":" << frame << ",\"width\":" << width
                << ",\"height\":" << height << "}\n";
   }
@@ -7946,6 +8314,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     job.hud03_candidates.clear();
     job.hud03_candidates.swap(hud03_candidates);
     job.number = frame;
+    job.jitter = scene_jitter;
     for (unsigned i = 0; i < 256; ++i) {
       const uint32_t entry =
           gamma ? gamma[i] : ((i * 4) << 20) | ((i * 4) << 10) | (i * 4);
@@ -8176,6 +8545,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
       const auto [width, height] = PictureSize(uint32_t(size >> 32), uint32_t(size));
       ChangeSize(width, height);
     }
+    ApplyAntialiasing();
+    // A frame without a scene is not smoothed, and must not be shifted either.
+    scene_jitter = {};
+    if (antialiasing.Mode() == SmoothingMode::kTaa && composite_frame + 1 == frame)
+      scene_jitter = ironman::d3d12::JitterOf(frame);
   }
   void Shutdown() {
     // Drain the owned frame before releasing watches, resources or the device.
@@ -8280,6 +8654,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
     rectangle_gs.Reset();
     resolve_root.Reset();
     resolve_depth_pipeline.Reset();
+    resolve_depth_samples_pipeline.Reset();
+    stream_pipelines.clear();
+    scene_history.Forget();
+    antialiasing.Release();
+    memory_adapter.Reset();
     resolve_color_pipeline.Reset();
     presentation_pipeline.Reset();
     untile_pipeline.Reset();
@@ -8393,6 +8772,8 @@ extern "C" void IronManSetVideoOptions(const IronManVideoOptions *options) {
                                  std::memory_order_relaxed);
   video_options.brightness.store(options->brightness,
                                  std::memory_order_relaxed);
+  video_options.smoothing.store(options->smoothing, std::memory_order_relaxed);
+  video_options.samples.store(options->samples, std::memory_order_relaxed);
 }
 extern "C" void IronManGetVideoStatus(IronManVideoStatus *status) {
   *status = {render_width, render_height,
