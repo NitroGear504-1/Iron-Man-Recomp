@@ -16,9 +16,11 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(bool, flight_down_ascends, false,
               "Opt into down-to-ascend forward-flight steering without changing guest saves",
               rex::kRequiresRestart);
-  REX_SETTING(std::string, video_resolution, "720p",
-              "Rendering resolution. auto fits the display",
-              rex::Allowed("auto", "720p", "1440p", "2160p", "2880p"), rex::kRequiresRestart);
+  REX_SETTING(std::string, video_resolution, "1280x720",
+              "Rendering resolution, as 1920x1080. auto takes that of the display");
+  REX_SETTING(std::string, video_shape, "16:9",
+              "Aspect ratio of the picture. auto takes that of the display",
+              rex::Allowed("auto", "4:3", "16:10", "16:9", "64:27", "32:9"));
   REX_SETTING(std::string, video_frame_rate, "60", "Most frames per second",
               rex::Allowed("30", "60", "120", "240"));
   REX_SETTING(bool, video_vsync, false, "Wait for the display when presenting");
@@ -28,7 +30,7 @@ class GameSettings final : public rex::SettingOwner {
               rex::Range{1, 16});
   REX_SETTING(std::string, video_shadows, "standard",
               "Shadow map resolution. high is 2 times and ultra 4 times the title's own",
-              rex::Allowed("standard", "high", "ultra"), rex::kRequiresRestart);
+              rex::Allowed("standard", "high", "ultra"));
   REX_SETTING(std::string, video_draw_distance, "ultra",
               "How far away objects and ground keep their detail. standard is the title's own",
               rex::Allowed("standard", "high", "ultra"));

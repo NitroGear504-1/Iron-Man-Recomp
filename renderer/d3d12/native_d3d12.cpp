@@ -62,11 +62,49 @@ std::atomic<bool> replay_armed{false}, replay_capture{false};
 std::atomic<uint64_t> replay_frame{0}, replay_rejects{0};
 std::atomic<uint64_t> frames_ended{0};
 std::atomic<bool> renderer_failed{false};
-// Host pixels per guest pixel on each axis. Guest coordinates, EDRAM layout and
-// CachedResource/target sizes stay in guest pixels everywhere; only host
-// resource sizes, copy boxes, clear rectangles and raster state are scaled.
-// Written once before Init.
-uint32_t render_scale = 1;
+// The size in host pixels that the title's picture of 1280x720 is rendered with. Guest
+// coordinates, EDRAM layout and CachedResource/target sizes stay in guest pixels
+// everywhere; only host resource sizes, copy boxes, clear rectangles and raster state are
+// scaled, each axis by its own factor. Written before Init and in ChangeSize(), where
+// nothing else is at work.
+constexpr uint32_t Width = 1280, Height = 720;
+uint32_t render_width = Width, render_height = Height;
+// Width over height of the finished picture. The game shows more or less at the sides for
+// it, see src/screen_shape.cpp.
+std::atomic<double> picture_aspect{double(Width) / Height};
+// The first host pixel whose center is not left of a guest coordinate. An area from a to b
+// covers exactly the pixels from HostPixel(a) up to HostPixel(b), at any factor.
+constexpr uint32_t HostPixel(uint32_t guest, uint32_t host_size, uint32_t guest_size) {
+  return uint32_t((uint64_t(guest) * host_size * 2 + guest_size - 1) / (guest_size * 2));
+}
+static_assert(HostPixel(1280, 1366, 1280) == 1366 && HostPixel(90, 810, 720) == 101 &&
+              HostPixel(90, 900, 720) == 112 && HostPixel(7, 720, 720) == 7);
+uint32_t HostX(uint32_t guest) { return HostPixel(guest, render_width, Width); }
+uint32_t HostY(uint32_t guest) { return HostPixel(guest, render_height, Height); }
+// The size of an image. The smallest ones must not vanish below 1280x720.
+uint32_t HostWide(uint32_t guest) { return std::max(1u, HostX(guest)); }
+uint32_t HostHigh(uint32_t guest) { return std::max(1u, HostY(guest)); }
+// The host pixels of a copy of `size` guest pixels between two places.
+uint32_t CopyWide(uint32_t from, uint32_t to, uint32_t size) {
+  return std::min(HostX(from + size) - HostX(from), HostX(to + size) - HostX(to));
+}
+uint32_t CopyHigh(uint32_t from, uint32_t to, uint32_t size) {
+  return std::min(HostY(from + size) - HostY(from), HostY(to + size) - HostY(to));
+}
+bool Scaled() { return render_width != Width || render_height != Height; }
+// Direct3D 9 places a quad half a pixel to the right and down. These are the pixels that a
+// pass over a whole target then leaves empty at its left or top.
+uint32_t EmptyEdge(uint32_t host_size, uint32_t guest_size) {
+  return host_size > guest_size ? (host_size + guest_size) / (2 * guest_size) : 0;
+}
+// Whether two shapes are as good as the same, as 1366x768 and 16:9 are.
+bool SameShape(double a, double b) { return std::abs(a / b - 1) < 0.01; }
+// The largest size of a shape inside another size.
+std::pair<uint32_t, uint32_t> FitShape(uint32_t width, uint32_t height, double aspect) {
+  if (SameShape(double(width) / height, aspect)) return {width, height};
+  return {std::max(1u, std::min(width, uint32_t(std::lround(height * aspect)))),
+          std::max(1u, std::min(height, uint32_t(std::lround(width / aspect))))};
+}
 struct VideoOptions {
   std::atomic<bool> vsync{false}, keep_aspect{true};
   std::atomic<uint32_t> anisotropy{1};
@@ -88,8 +126,7 @@ struct GeometryArenaExhausted : std::runtime_error {
 };
 // The view with the most scenery (5,292 pieces) needed more than 32,768 texture
 // descriptors in a frame. Every D3D12 device takes a million, at 32 bytes each.
-constexpr uint32_t Width = 1280, Height = 720, DescriptorCount = 262144,
-                   SamplerCount = 2048;
+constexpr uint32_t DescriptorCount = 262144, SamplerCount = 2048;
 // The first descriptors of a heap are written new in each frame. The others hold
 // texture tables that stay valid until a texture is replaced.
 constexpr uint32_t FrameDescriptorCount = 65536;
@@ -136,8 +173,9 @@ D3D12_RESOURCE_DESC BufferDesc(uint64_t size) {
   return d;
 }
 D3D12_RECT ScaleRect(const D3D12_RECT &r) {
-  const LONG s = LONG(render_scale);
-  return {r.left * s, r.top * s, r.right * s, r.bottom * s};
+  const auto x = [](LONG guest) { return LONG(HostX(uint32_t(std::max(guest, LONG(0))))); };
+  const auto y = [](LONG guest) { return LONG(HostY(uint32_t(std::max(guest, LONG(0))))); };
+  return {x(r.left), y(r.top), x(r.right), y(r.bottom)};
 }
 ComPtr<ID3D12Resource> Buffer(ID3D12Device *dev, uint64_t size,
                               D3D12_HEAP_TYPE type,
@@ -920,6 +958,36 @@ struct Hud03ProbeLog {
 };
 Hud03ProbeLog g_hud03_probe_log;
 
+// The display that the game is on, or the main one before it has a window.
+std::atomic<HWND> game_window{nullptr};
+bool DisplayOf(HWND window, MONITORINFOEXW &info) {
+  const HMONITOR monitor = window ? MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY)
+                                  : MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+  info = {};
+  info.cbSize = sizeof(info);
+  return GetMonitorInfoW(monitor, &info);
+}
+std::pair<uint32_t, uint32_t> DisplaySize() {
+  MONITORINFOEXW info;
+  if (!DisplayOf(game_window, info))
+    return {Width, Height};
+  return {uint32_t(std::max(1L, info.rcMonitor.right - info.rcMonitor.left)),
+          uint32_t(std::max(1L, info.rcMonitor.bottom - info.rcMonitor.top))};
+}
+// The size to render with, for one that was chosen. 0 is that of the display.
+std::pair<uint32_t, uint32_t> PictureSize(uint32_t width, uint32_t height) {
+  if (!width || !height)
+    std::tie(width, height) = DisplaySize();
+  std::tie(width, height) = FitShape(width, height, picture_aspect);
+  const double factor =
+      std::min({1.0, 4.0 * Width / width, 4.0 * Height / height});
+  return {std::max(Width / 4, uint32_t(std::lround(width * factor))),
+          std::max(Height / 4, uint32_t(std::lround(height * factor)))};
+}
+// The size that was chosen, width and height, and whether it or the shape is new. The
+// renderer looks at the end of a frame.
+std::atomic<uint64_t> requested_size{0};
+std::atomic<bool> size_requested{false};
 struct Renderer {
   VideoMemoryTrace memory_trace;
   NativeTextureHeaps texture_heaps;
@@ -1226,6 +1294,7 @@ struct Renderer {
   std::unordered_map<uint64_t, SparseAtlas> sparse_atlases;
   uint64_t sparse_sequence = 0;
   uint64_t resolve_pool_budget = 128ull * 1024 * 1024;
+  uint64_t title_pool_budget = resolve_pool_budget;  // At 1280x720.
   HWND output_window = nullptr;
   uint32_t output_width = Width, output_height = Height;
   std::unordered_map<uint64_t, std::shared_ptr<CachedResource>> cropped_images;
@@ -1409,7 +1478,8 @@ struct Renderer {
           uint64_t(
               std::clamp(std::strtoul(pool_option, nullptr, 10), 96ul, 768ul)) *
           1024 * 1024;
-    resolve_pool_budget *= uint64_t(render_scale) * render_scale;
+    title_pool_budget = resolve_pool_budget;
+    SizePools();
     char watch_option[8]{};
     GetEnvironmentVariableA("IRONMAN_NATIVE_BUFFER_WATCH", watch_option,
                             sizeof(watch_option));
@@ -1873,7 +1943,7 @@ void main(point V input[1], inout TriangleStream<O> strip) {
     }
     D3D12_ROOT_PARAMETER copy_params[3]{};
     copy_params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    copy_params[0].Constants = {0, 0, 8};
+    copy_params[0].Constants = {0, 0, 10};
     D3D12_DESCRIPTOR_RANGE copy_ranges[] = {
         {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0},
         {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 0}};
@@ -2058,22 +2128,30 @@ cbuffer ResolveRegion : register(b0) {
   uint2 destination_origin;
   float exposure;
   uint options;
+  float2 scale;  // Pixels for each one of the guest.
 };
-// Above 1: keep one value for each block of this size.
-#define guest_texel (options & 0xffff)
+// Keep one value for each pixel of the guest.
+#define guest_texels (options >> 16)
 // Pixels at the left and top that a full-size quad of the title leaves empty.
-#define gap (options >> 16)
+#define gap uint2(options & 0xff, (options >> 8) & 0xff)
 Texture2D<RESOLVE_TEXEL> source : register(t0);
 RWTexture2D<RESOLVE_TEXEL> destination : register(u0);
 
+// The average of the pixels that a block covers, by how much of them it does.
 RESOLVE_TEXEL Block(int2 block) {
-  block = clamp(block, 0, int2(extent / guest_texel) - 1);
+  block = clamp(block, 0, int2(float2(extent) / scale + 0.5) - 1);
+  float2 low = block * scale, high = min(low + scale, float2(extent));
+  int2 first = int2(floor(low)), last = int2(ceil(high)) - 1;
   RESOLVE_TEXEL sum = 0;
-  for (uint y = 0; y < guest_texel; ++y)
-    for (uint x = 0; x < guest_texel; ++x)
-      sum += source.Load(int3(int2(source_origin) + block * int(guest_texel) +
-                                  int2(x, y), 0));
-  return sum / float(guest_texel * guest_texel);
+  float total = 0;
+  [loop] for (int y = first.y; y <= last.y; ++y)
+    [loop] for (int x = first.x; x <= last.x; ++x) {
+      float2 covered = min(high, float2(x, y) + 1) - max(low, float2(x, y));
+      float weight = covered.x * covered.y;
+      sum += source.Load(int3(int2(source_origin) + int2(x, y), 0)) * weight;
+      total += weight;
+    }
+  return sum / total;
 }
 
 [numthreads(8, 8, 1)]
@@ -2082,9 +2160,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
   if (any(thread.xy >= extent))
     return;
   uint2 pixel = destination_origin + thread.xy;
-  if (guest_texel > 1) {
+  if (guest_texels) {
     // The same surface that a bilinear read of the small image gives.
-    float2 position = (float2(thread.xy) + 0.5) / float(guest_texel) - 0.5;
+    float2 position = (float2(thread.xy) + 0.5) / scale - 0.5;
     int2 low = int2(floor(position));
     float2 t = position - float2(low);
     RESOLVE_TEXEL top = lerp(Block(low), Block(low + int2(1, 0)), t.x);
@@ -2094,7 +2172,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     return;
   }
   RESOLVE_TEXEL texel =
-      source.Load(int3(int2(source_origin + max(thread.xy, uint2(gap, gap))), 0));
+      source.Load(int3(int2(source_origin + max(thread.xy, gap)), 0));
   destination[pixel] = texel * exposure;
 }
 )hlsl";
@@ -2149,10 +2227,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       const auto folder = std::filesystem::path(
                               cache_root[0] ? cache_root : "cache/pipelines") /
                           IRONMAN_PSO_CACHE_ABI /
-                          (render_scale == 1
-                               ? fingerprint
-                               : fingerprint + "-scale" +
-                                     std::to_string(render_scale));
+                          fingerprint;
       pipeline_cache.Open(folder);
       const auto start = Clock::now();
       for (auto &[key, pso] : pipeline_cache.Warm(device.Get(), root.Get()))
@@ -3302,8 +3377,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     r->format = ColorFormat(format);
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    desc.Width = uint64_t(r->width) * render_scale;
-    desc.Height = r->height * render_scale;
+    desc.Width = HostWide(r->width);
+    desc.Height = HostHigh(r->height);
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
     desc.SampleDesc.Count = 1;
@@ -3626,7 +3701,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       if (!(slots >> slot & 1))
         continue;
       auto image = GetTexture(t);
-      if (render_scale > 1 && image && image->native_resolve && !image->guest_resolution)
+      if (Scaled() && image && image->native_resolve && !image->guest_resolution)
         repeat_system.textures_resolution_scaled |= 1u << slot;
       d.swizzles[i] = Swizzle(t, image.get());
       d.textures[i] = std::move(image);
@@ -4127,9 +4202,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
                    .count();
     for (const auto &t : in.textures) {
       auto image = GetTexture(t);
-      // Rendered images have render_scale texels for each guest texel. The
+      // Rendered images have other texels than the guest. The
       // shaders need to know this for texel offsets and filter weights.
-      if (render_scale > 1 && image && image->native_resolve &&
+      if (Scaled() && image && image->native_resolve &&
           !image->guest_resolution) {
         system.textures_resolution_scaled |= 1u << t.binding.fetch_constant;
       }
@@ -4574,8 +4649,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     auto result = std::make_shared<DepthTarget>();
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    desc.Width = uint64_t(width) * render_scale;
-    desc.Height = height * render_scale;
+    desc.Width = HostWide(width);
+    desc.Height = HostHigh(height);
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
     desc.SampleDesc.Count = 1;
@@ -4626,8 +4701,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
     image->last_frame = frame;
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    desc.Width = uint64_t(width) * render_scale;
-    desc.Height = height * render_scale;
+    desc.Width = HostWide(width);
+    desc.Height = HostHigh(height);
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
     desc.Format = format;
@@ -4982,7 +5057,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
         }
         // The glow blur steps from texel to texel of its 160x90 images. Finer
         // texels would leave gaps between the steps.
-        r.guest_resolution = render_scale > 1 && !request.IsCopyingDepth() &&
+        r.guest_resolution = (render_width > Width || render_height > Height) && !request.IsCopyingDepth() &&
                              r.width == 160 && r.height == 90;
         r.last_frame = frame;
         r.alias_version = 0;
@@ -5164,9 +5239,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
   }
   static D3D12_SUBRESOURCE_FOOTPRINT MeterFootprint() {
-    return {DXGI_FORMAT_R8G8B8A8_UNORM, MeterWidth * render_scale,
-            MeterHeight * render_scale, 1,
-            uint32_t(Align(MeterWidth * render_scale * 4, 256))};
+    return {DXGI_FORMAT_R8G8B8A8_UNORM, HostWide(MeterWidth),
+            HostHigh(MeterHeight), 1,
+            uint32_t(Align(HostWide(MeterWidth) * 4, 256))};
   }
   void RecordMeter(CachedResource &image, Frame &f) {
     const auto footprint = MeterFootprint();
@@ -5368,8 +5443,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
           D3D12_BOX region{0,
                            0,
                            0,
-                           std::min(image.width, cmd.previous->width) * render_scale,
-                           std::min(image.height, cmd.previous->height) * render_scale,
+                           HostWide(std::min(image.width, cmd.previous->width)),
+                           HostHigh(std::min(image.height, cmd.previous->height)),
                            1};
           CopyImage(image.gpu.Get(), 0, 0, cmd.previous->gpu.Get(), &region);
         }
@@ -5397,10 +5472,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_COPY_DEST);
       }
-      D3D12_BOX box{0, 0, 0, cmd.width * render_scale,
-                    cmd.height * render_scale, 1};
+      D3D12_BOX box{0, 0, 0, CopyWide(0, cmd.dx, cmd.width),
+                    CopyHigh(0, cmd.dy, cmd.height), 1};
       if (cmd.width && cmd.height)
-        CopyImage(image.gpu.Get(), cmd.dx * render_scale, cmd.dy * render_scale,
+        CopyImage(image.gpu.Get(), HostX(cmd.dx), HostY(cmd.dy),
                   cmd.crop_source->gpu.Get(), &box);
       Barrier(list.Get(), cmd.crop_source->gpu.Get(),
               D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -5425,17 +5500,16 @@ void main(uint3 thread : SV_DispatchThreadID) {
       const auto source_state = cmd.depth_source
                                     ? D3D12_RESOURCE_STATE_DEPTH_WRITE
                                     : D3D12_RESOURCE_STATE_RENDER_TARGET;
-      // Direct3D 9 places a quad half a pixel to the right and down. That is
-      // up to two real pixels at a higher resolution, which a pass over a
-      // whole target then leaves empty at its left and top. Repeat the first
-      // pixels it did cover.
-      const uint32_t gap = !cmd.depth_source && !image.guest_resolution &&
-                                   render_scale > 1 && !cmd.sx && !cmd.sy &&
-                                   !cmd.dx && !cmd.dy
-                               ? (render_scale + 1) / 2
-                               : 0;
+      // Repeat the first pixels that a pass over the whole target did cover.
+      const bool whole = !cmd.depth_source && !image.guest_resolution && !cmd.sx &&
+                         !cmd.sy && !cmd.dx && !cmd.dy;
+      const uint32_t gap_x = whole ? EmptyEdge(render_width, Width) : 0,
+                     gap_y = whole ? EmptyEdge(render_height, Height) : 0;
       const bool compute = cmd.depth_source || source_format != image.format ||
-                           cmd.exposure != 1 || image.guest_resolution || gap;
+                           cmd.exposure != 1 || image.guest_resolution || gap_x ||
+                           gap_y;
+      const uint32_t extent_x = CopyWide(cmd.sx, cmd.dx, cmd.width),
+                     extent_y = CopyHigh(cmd.sy, cmd.dy, cmd.height);
       const bool partial = cmd.dx || cmd.dy || cmd.width != image.width ||
                            cmd.height != image.height;
       if (view_index + 2 >= FrameDescriptorCount)
@@ -5474,8 +5548,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
           D3D12_BOX region{0,
                            0,
                            0,
-                           std::min(image.width, cmd.previous->width) * render_scale,
-                           std::min(image.height, cmd.previous->height) * render_scale,
+                           HostWide(std::min(image.width, cmd.previous->width)),
+                           HostHigh(std::min(image.height, cmd.previous->height)),
                            1};
           CopyImage(image.gpu.Get(), 0, 0, cmd.previous->gpu.Get(), &region);
         }
@@ -5502,20 +5576,21 @@ void main(uint3 thread : SV_DispatchThreadID) {
         list->SetPipelineState(cmd.depth_source ? resolve_depth_pipeline.Get()
                                                 : resolve_color_pipeline.Get());
         list->SetComputeRootSignature(resolve_root.Get());
-        uint32_t constants[] = {cmd.width * render_scale,
-                                cmd.height * render_scale,
-                                cmd.sx * render_scale,
-                                cmd.sy * render_scale,
-                                cmd.dx * render_scale,
-                                cmd.dy * render_scale,
+        uint32_t constants[] = {extent_x,
+                                extent_y,
+                                HostX(cmd.sx),
+                                HostY(cmd.sy),
+                                HostX(cmd.dx),
+                                HostY(cmd.dy),
                                 std::bit_cast<uint32_t>(cmd.exposure),
-                                (image.guest_resolution ? render_scale : 1u) |
-                                    gap << 16};
-        list->SetComputeRoot32BitConstants(0, 8, constants, 0);
+                                gap_x | gap_y << 8 |
+                                    (image.guest_resolution ? 1u << 16 : 0u),
+                                std::bit_cast<uint32_t>(float(render_width) / Width),
+                                std::bit_cast<uint32_t>(float(render_height) / Height)};
+        list->SetComputeRoot32BitConstants(0, UINT(std::size(constants)), constants, 0);
         list->SetComputeRootDescriptorTable(1, gpu);
         list->SetComputeRootDescriptorTable(2, ugpu);
-        list->Dispatch((cmd.width * render_scale + 7) / 8,
-                       (cmd.height * render_scale + 7) / 8, 1);
+        list->Dispatch((extent_x + 7) / 8, (extent_y + 7) / 8, 1);
         Barrier(list.Get(), image.gpu.Get(),
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -5524,15 +5599,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
       } else {
         Barrier(list.Get(), source, source_state,
                 D3D12_RESOURCE_STATE_COPY_SOURCE);
-        D3D12_BOX box{cmd.sx * render_scale,
-                      cmd.sy * render_scale,
-                      0,
-                      (cmd.sx + cmd.width) * render_scale,
-                      (cmd.sy + cmd.height) * render_scale,
-                      1};
+        const uint32_t left = HostX(cmd.sx), top = HostY(cmd.sy);
+        D3D12_BOX box{left, top, 0, left + extent_x, top + extent_y, 1};
         if (cmd.width && cmd.height)
-          CopyImage(image.gpu.Get(), cmd.dx * render_scale,
-                    cmd.dy * render_scale, source, &box);
+          CopyImage(image.gpu.Get(), HostX(cmd.dx), HostY(cmd.dy), source, &box);
         Barrier(list.Get(), image.gpu.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_GENERIC_READ);
         Barrier(list.Get(), source, D3D12_RESOURCE_STATE_COPY_SOURCE,
@@ -6760,10 +6830,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
       }
       if (std::memcmp(&bound_viewport, &d.viewport, sizeof(d.viewport)) != 0) {
         D3D12_VIEWPORT scaled = d.viewport;
-        scaled.TopLeftX *= float(render_scale);
-        scaled.TopLeftY *= float(render_scale);
-        scaled.Width *= float(render_scale);
-        scaled.Height *= float(render_scale);
+        const float wide = float(render_width) / Width, high = float(render_height) / Height;
+        scaled.TopLeftX *= wide;
+        scaled.TopLeftY *= high;
+        scaled.Width *= wide;
+        scaled.Height *= high;
         if (!ValidViewport(scaled)) {
           std::ostringstream what;
           what << "viewport packet=" << d.guest_packet << " at=" << scaled.TopLeftX
@@ -7186,18 +7257,19 @@ void main(uint3 thread : SV_DispatchThreadID) {
       std::memcpy(f.mapped + cb + sizeof(tone_settings), job.gamma.data(),
                   sizeof(job.gamma));
       const auto presented_desc = presented->GetDesc();
-      const float source_width = float(std::min<uint64_t>(
-          presented_desc.Width, uint64_t(Width) * render_scale));
-      const float source_height =
-          float(std::min(presented_desc.Height, Height * render_scale));
+      // The finished picture can still be one from before the size was changed. A target can
+      // be wider than the picture.
+      const bool whole = job.front != nullptr;
+      const float source_width = float(
+          whole ? presented_desc.Width
+                : std::min<uint64_t>(presented_desc.Width, render_width));
+      const float source_height = float(
+          whole ? presented_desc.Height : std::min(presented_desc.Height, render_height));
       // Whole pixels, so an exact multiple stays exact.
       uint32_t shown_width = output_width, shown_height = output_height;
-      if (video_options.keep_aspect.load(std::memory_order_relaxed)) {
-        shown_width = std::min(
-            output_width, uint32_t(std::lround(output_height * 16.0 / 9.0)));
-        shown_height = std::min(
-            output_height, uint32_t(std::lround(output_width * 9.0 / 16.0)));
-      }
+      if (video_options.keep_aspect.load(std::memory_order_relaxed))
+        std::tie(shown_width, shown_height) =
+            FitShape(output_width, output_height, picture_aspect);
       shown_width = std::max(1u, shown_width);
       shown_height = std::max(1u, shown_height);
       const uint32_t shown_x = (output_width - shown_width) / 2;
@@ -7294,8 +7366,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
              image.format != DXGI_FORMAT_R32_FLOAT))
           continue;
         ImageReadback capture;
-        capture.width = image.width * render_scale;
-        capture.height = image.height * render_scale;
+        capture.width = HostWide(image.width);
+        capture.height = HostHigh(image.height);
         capture.format = image.format;
         capture.name = "resolve_" + std::to_string(frame) + "_" +
                        std::to_string(index) + "_" +
@@ -7716,6 +7788,42 @@ void main(uint3 thread : SV_DispatchThreadID) {
                  "to logs/\n",
                  (unsigned long long)job.draws.size());
   }
+  void SizePools() {
+    resolve_pool_budget =
+        std::max(title_pool_budget / 2,
+                 title_pool_budget * render_width / Width * render_height / Height);
+  }
+  // Renders with another size from here on. Between two frames, on the thread of the draws.
+  void ChangeSize(uint32_t width, uint32_t height) {
+    if (width == render_width && height == render_height)
+      return;
+    // The last frame is still recorded with the old size, and drawn with the old targets.
+    DrainRecording();
+    if (renderer_failed.load(std::memory_order_acquire))
+      return;
+    Wait(next_fence - 1);
+    render_width = width;
+    render_height = height;
+    SizePools();
+    // The next frame makes what it draws to. What is there already can still be sampled at
+    // any size, for as long as the title does not draw it again: the scene behind a menu.
+    color_targets.clear();
+    depth_targets.clear();
+    last_main_color.reset();
+    native_images.clear();
+    cropped_images.clear();
+    frame_textures.clear();
+    // Those that are put together from parts have to start again.
+    std::erase_if(resolved_images, [](const auto &entry) { return entry.second->compact; });
+    sparse_atlases.clear();
+    for (auto &f : frames) {
+      f.meter.Reset();
+      f.meter_recorded = false;
+    }
+    repeat_possible = false;
+    target_log << "{\"kind\":\"size\",\"frame\":" << frame << ",\"width\":" << width
+               << ",\"height\":" << height << "}\n";
+  }
   void Present(uint32_t frontbuffer, const uint32_t *gamma) {
     if (!initialized || renderer_failed.load(std::memory_order_acquire))
       return;
@@ -8063,6 +8171,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
             .count();
     if (frame % 60 == 0)
       timeline.flush();
+    if (size_requested.exchange(false, std::memory_order_acquire)) {
+      const uint64_t size = requested_size.load(std::memory_order_relaxed);
+      const auto [width, height] = PictureSize(uint32_t(size >> 32), uint32_t(size));
+      ChangeSize(width, height);
+    }
   }
   void Shutdown() {
     // Drain the owned frame before releasing watches, resources or the device.
@@ -8220,24 +8333,51 @@ const uint32_t hooks[] = {0x822EE610, 0x82247E80, 0x8224A3E8, 0x82241E38,
 std::array<std::atomic<uint64_t>, 20> hook_counts{};
 std::mutex hook_mutex;
 } // namespace
-extern "C" void IronManSelectRenderScale(void *hwnd, uint32_t scale) {
-  if (!scale) {
-    MONITORINFO info{};
-    info.cbSize = sizeof(info);
-    scale = 1;
-    if (GetMonitorInfoW(MonitorFromWindow(static_cast<HWND>(hwnd),
-                                          MONITOR_DEFAULTTOPRIMARY),
-                        &info)) {
-      const double wide =
-          double(info.rcMonitor.right - info.rcMonitor.left) / Width;
-      const double tall =
-          double(info.rcMonitor.bottom - info.rcMonitor.top) / Height;
-      scale = uint32_t(std::max(1.0, std::ceil(std::min(wide, tall) - 0.01)));
-    }
+static void SetPictureAspect(double aspect) {
+  if (!(aspect > 0)) {
+    const auto [display_width, display_height] = DisplaySize();
+    aspect = double(display_width) / display_height;
   }
-  render_scale = std::clamp(scale, 1u, 4u);
+  // What the title's picture can still be made into.
+  aspect = std::clamp(aspect, 1.0, 4.0);
+  picture_aspect = SameShape(aspect, double(Width) / Height) ? double(Width) / Height : aspect;
 }
-extern "C" uint32_t IronManRenderScale() { return render_scale; }
+extern "C" void IronManSelectRenderSize(void *hwnd, uint32_t width, uint32_t height,
+                                        double aspect) {
+  game_window = static_cast<HWND>(hwnd);
+  requested_size = uint64_t(width) << 32 | height;
+  SetPictureAspect(aspect);
+  std::tie(render_width, render_height) = PictureSize(width, height);
+}
+extern "C" void IronManChangeRenderSize(uint32_t width, uint32_t height) {
+  requested_size.store(uint64_t(width) << 32 | height, std::memory_order_relaxed);
+  size_requested.store(true, std::memory_order_release);
+}
+extern "C" void IronManChangeShape(double aspect) {
+  SetPictureAspect(aspect);
+  size_requested.store(true, std::memory_order_release);
+}
+extern "C" void IronManRenderSize(uint32_t *width, uint32_t *height) {
+  *width = render_width;
+  *height = render_height;
+}
+extern "C" double IronManPictureAspect() { return picture_aspect; }
+extern "C" uint32_t IronManDisplayModes(IronManDisplayMode *modes, uint32_t capacity) {
+  MONITORINFOEXW info;
+  const wchar_t *device = DisplayOf(game_window, info) ? info.szDevice : nullptr;
+  std::set<std::pair<uint32_t, uint32_t>> sizes;
+  DEVMODEW mode{};
+  mode.dmSize = sizeof(mode);
+  for (DWORD i = 0; EnumDisplaySettingsW(device, i, &mode); ++i)
+    if (mode.dmPelsWidth >= 640 && mode.dmPelsHeight >= 480 &&
+        mode.dmPelsWidth >= mode.dmPelsHeight)
+      sizes.insert({mode.dmPelsWidth, mode.dmPelsHeight});
+  uint32_t count = 0;
+  for (const auto &[width, height] : sizes)
+    if (count < capacity)
+      modes[count++] = {width, height};
+  return count;
+}
 extern "C" bool IronManSceneMeter(float mean[4]) {
   if (!scene_meter.valid.load(std::memory_order_acquire))
     return false;
@@ -8255,7 +8395,7 @@ extern "C" void IronManSetVideoOptions(const IronManVideoOptions *options) {
                                  std::memory_order_relaxed);
 }
 extern "C" void IronManGetVideoStatus(IronManVideoStatus *status) {
-  *status = {Width * render_scale, Height * render_scale,
+  *status = {render_width, render_height,
           video_options.output_width.load(std::memory_order_relaxed),
           video_options.output_height.load(std::memory_order_relaxed)};
 }

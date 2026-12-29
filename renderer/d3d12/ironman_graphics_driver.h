@@ -33,6 +33,7 @@ class IronManGraphicsDriver final : public XenosGraphicsDriverBase {
   std::string ReadSetting(std::string_view name) const;
   void ApplyVideoSettings();
 
+  std::string resolution_;  // As it was last applied.
   bool ready_ = false;
   bool overlay_drawn_ = false;
   bool overlay_visible_ = false;

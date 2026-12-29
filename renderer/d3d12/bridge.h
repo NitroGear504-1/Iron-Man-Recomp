@@ -18,6 +18,9 @@ struct IronManVideoOptions {
   uint32_t anisotropy = 1;
   float brightness = 1;
 };
+struct IronManDisplayMode {
+  uint32_t width, height;
+};
 struct IronManVideoStatus {
   uint32_t render_width = 0, render_height = 0, output_width = 0,
            output_height = 0;
@@ -49,10 +52,19 @@ struct IronManOverlayFrame {
   float width, height;
 };
 extern "C" {
-// Chooses the rendering scale over 1280x720, or 0 to fit the window's display.
-// Call before IronManInitialize; the scale is fixed for the process.
-IRONMAN_BACKEND_API void IronManSelectRenderScale(void *hwnd, uint32_t scale);
-IRONMAN_BACKEND_API uint32_t IronManRenderScale();
+// Chooses the size to render with and the shape of the picture, as width over height. The
+// picture is as large as fits in that size. 0 takes those of the display that the window is
+// on. Call before IronManInitialize.
+IRONMAN_BACKEND_API void IronManSelectRenderSize(void *hwnd, uint32_t width, uint32_t height,
+                                                 double aspect);
+// Another size or shape from the next frame on. From any thread. IronManPictureAspect() has
+// the new shape at once.
+IRONMAN_BACKEND_API void IronManChangeShape(double aspect);
+IRONMAN_BACKEND_API void IronManChangeRenderSize(uint32_t width, uint32_t height);
+IRONMAN_BACKEND_API void IronManRenderSize(uint32_t *width, uint32_t *height);
+IRONMAN_BACKEND_API double IronManPictureAspect();
+// The sizes that the display can show, from small to large. Returns how many there are.
+IRONMAN_BACKEND_API uint32_t IronManDisplayModes(IronManDisplayMode *modes, uint32_t capacity);
 // The mean color, 0 to 1, of the image the title measures its exposure from.
 // False until a frame has one.
 IRONMAN_BACKEND_API bool IronManSceneMeter(float mean[4]);

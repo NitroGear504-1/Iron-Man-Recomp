@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Changes the title's scripts while its packages load, and is the host side of
-// the Resolution, Frame Rate, Draw Distance, Anisotropic Filtering and Shadow Resolution rows in
+// the Resolution, Aspect Ratio, Frame Rate, Draw Distance, Anisotropic Filtering and Shadow Resolution rows in
 // Settings > Video.
 // video_menu_script.h and suit_script.h have the script side.
 #include "graphics_menu.h"
@@ -19,7 +19,10 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
+#include <vector>
 
+#include <rex/app/app.h>
 #include <rex/kernel/heap.h>
 #include <rex/kernel/thread_state.h>
 #include <rex/logging/log_category.h>
@@ -31,10 +34,13 @@
 #include "runtime/frame_rate.h"
 #include "cheat_script.h"
 #include "difficulty_script.h"
+#include "exit_script.h"
 #include "frame_rate_script.h"
 #include "long_beach_script.h"
 #include "popup_script.h"
 #include "reactor_script.h"
+#include "renderer/d3d12/bridge.h"
+#include "screen_shape.h"
 #include "suit_script.h"
 #include "video_menu_script.h"
 #include "warm_files.h"
@@ -44,21 +50,64 @@ namespace {
 
 constexpr auto kLabels =
     Join(Join(Join(video_menu::kLabels, suits::kLabels), long_beach::kLabels),
-         cheats::kLabels);
+         Join(cheats::kLabels, exit_menu::kLabels));
 constexpr auto kScripts =
-    Join(Join(Join(video_menu::kScripts, suits::kScripts), long_beach::kScripts),
+    Join(video_menu::kShapeScripts, Join(Join(Join(video_menu::kScripts, suits::kScripts), long_beach::kScripts),
          Join(Join(popup::kScripts, video_menu::kControllerScripts),
-              Join(Join(frame_rate_script::kScripts, difficulty::kScripts), reactor::kScripts)));
+              Join(Join(frame_rate_script::kScripts, difficulty::kScripts),
+                   Join(reactor::kScripts, exit_menu::kScripts)))));
 
 struct Choice {
   std::string_view value;  // As in IronMan.toml.
   std::string_view label;
 };
 
-constexpr std::array kResolutions = {
-    Choice{"720p", "1280 X 720"},  Choice{"1440p", "2560 X 1440"},
-    Choice{"2160p", "3840 X 2160"}, Choice{"2880p", "5120 X 2880"},
-    Choice{"auto", "MATCH DISPLAY"},
+// Those of the display, what the file has, and the display's own at the end.
+struct Resolutions {
+  explicit Resolutions(std::string_view saved) {
+    std::array<IronManDisplayMode, 128> modes{};
+    const uint32_t count = IronManDisplayModes(modes.data(), uint32_t(modes.size()));
+    std::vector<std::pair<uint32_t, uint32_t>> sizes{{1280, 720}};
+    for (uint32_t i = 0; i < count; ++i) sizes.push_back({modes[i].width, modes[i].height});
+    if (uint32_t width = 0, height = 0; Read(saved, width, height)) sizes.push_back({width, height});
+    std::ranges::sort(sizes);
+    const auto same = std::ranges::unique(sizes);
+    sizes.erase(same.begin(), same.end());
+    for (const auto& [width, height] : sizes) {
+      values.push_back(std::to_string(width) + "x" + std::to_string(height));
+      labels.push_back(std::to_string(width) + " X " + std::to_string(height));
+    }
+    values.push_back("auto");
+    labels.push_back("MATCH DISPLAY");
+    for (size_t i = 0; i < values.size(); ++i) choices.push_back({values[i], labels[i]});
+  }
+  // "1920x1080", or "1080p" as in older files.
+  static bool Read(std::string_view text, uint32_t& width, uint32_t& height) {
+    const char* end = text.data() + text.size();
+    const auto first = std::from_chars(text.data(), end, width);
+    if (first.ec != std::errc{} || first.ptr == end) return false;
+    if (*first.ptr == 'p') {
+      height = width;
+      width = height * 16 / 9;
+      return true;
+    }
+    return *first.ptr == 'x' && std::from_chars(first.ptr + 1, end, height).ec == std::errc{};
+  }
+  int IndexOf(std::string_view text) const {
+    uint32_t width = 0, height = 0;
+    const std::string value = Read(text, width, height)
+                                  ? std::to_string(width) + "x" + std::to_string(height)
+                                  : std::string(text);
+    const auto found = std::ranges::find(values, value);
+    return int((found == values.end() ? values.end() - 1 : found) - values.begin());
+  }
+  std::vector<std::string> values, labels;
+  std::vector<Choice> choices;
+};
+// The usual displays that are called 21:9 are a little wider than that.
+constexpr std::array kShapes = {
+    Choice{"4:3", "4:3"},     Choice{"16:10", "16:10"}, Choice{"16:9", "16:9"},
+    Choice{"64:27", "21:9"}, Choice{"32:9", "32:9"},   Choice{"auto", "MATCH DISPLAY"},
 };
 constexpr std::array kFrameRates = {
     Choice{"30", "30 FPS"}, Choice{"60", "60 FPS"}, Choice{"120", "120 FPS"},
@@ -82,6 +131,7 @@ std::atomic<GameSettings*> game_settings{nullptr};
 rex::gpu::GraphicsSettings* graphics_settings = nullptr;
 std::atomic<bool> restart_notice{false};
 std::atomic<int> draw_distance{-1};  // Read for every object, so it is kept here.
+std::atomic<int> shadow_scale{0};    // And this for every frame.
 
 // The macros add the offset that physical addresses have on the host.
 uint32_t Load(uint8_t* base, uint32_t address) { return REX_LOAD_U32(address); }
@@ -124,6 +174,15 @@ void SetFrameRate(std::string_view value) {
   }
   frame_rate = rate;
   REXLOG_INFO("IronMan: frame rate {}", rate);
+}
+
+// "16:9", or "auto" for that of the display.
+void SetShape(std::string_view value) {
+  double wide = 0, high = 0;
+  const char* end = value.data() + value.size();
+  const auto first = std::from_chars(value.data(), end, wide);
+  if (first.ec == std::errc{} && first.ptr != end) std::from_chars(first.ptr + 1, end, high);
+  IronManChangeShape(high > 0 ? wide / high : 0);
 }
 
 int IndexOf(std::span<const Choice> choices, std::string_view value) {
@@ -188,7 +247,7 @@ std::string AnswerSuit(GameSettings& settings, std::string_view request) {
 }
 
 // Answers "get|default|count <row>", "label|set|preview <row> <index>",
-// "cheat Health|Energy|Reload", "notice", "ultimate", "ultimatefilm" and "suit ...". "note <text>" writes to the log.
+// "cheat Health|Energy|Reload", "notice", "flat", "quit", "ultimate", "ultimatefilm" and "suit ...". "note <text>" writes to the log.
 std::string Answer(std::string_view request) {
   GameSettings* settings = game_settings.load(std::memory_order_acquire);
   const std::string_view verb = NextWord(request);
@@ -199,24 +258,34 @@ std::string Answer(std::string_view request) {
       WarmLevel(NextWord(request));
     return "1";
   }
+  if (verb == "flat") return FlatScaleText();
+  if (verb == "quit") {
+    REXLOG_INFO("IronMan: exit to desktop");
+    rex::app::RequestShutdown(0);
+    return "1";
+  }
   if (verb == "ultimate") return HasUltimateSuit() ? "1" : "0";
   if (verb == "ultimatefilm") return HasUltimateFilm() ? "1" : "0";
   if (verb == "suit") return settings ? AnswerSuit(*settings, request) : "none";
   const std::string_view row = NextWord(request);
   const bool resolution = row == "Resolution", shadows = row == "Shadows",
              distance = row == "Distance", health = row == "Health", energy = row == "Energy",
-             reload = row == "Reload", icons = row == "Icons", rate = row == "FrameRate";
+             reload = row == "Reload", icons = row == "Icons", rate = row == "FrameRate",
+             shape = row == "Aspect";
   if (verb == "cheat") {
     const bool on = settings && ((health && settings->cheat_health.Get()) ||
                                  (energy && settings->cheat_energy.Get()) ||
                                  (reload && settings->cheat_reload.Get()));
     return on ? "1" : "0";
   }
-  const bool at_start = resolution || shadows;
-  if (!settings || (!at_start && !distance && !health && !energy && !reload && !icons && !rate &&
+  const bool when_set = resolution || shadows || shape;
+  if (!settings || (!when_set && !distance && !health && !energy && !reload && !icons && !rate &&
                     row != "Anisotropy"))
     return "0";
-  const std::span<const Choice> choices = resolution ? std::span<const Choice>(kResolutions)
+  // The display is known by the time that a menu asks.
+  static const Resolutions resolutions(settings->video_resolution.GetText());
+  const std::span<const Choice> choices = resolution ? std::span<const Choice>(resolutions.choices)
+                                          : shape    ? std::span<const Choice>(kShapes)
                                           : shadows || distance
                                               ? std::span<const Choice>(kDetail)
                                           : health || energy || reload
@@ -226,6 +295,7 @@ std::string Answer(std::string_view request) {
                                               : std::span<const Choice>(kAnisotropy);
   rex::SettingBase& setting =
       resolution ? static_cast<rex::SettingBase&>(settings->video_resolution)
+      : shape    ? static_cast<rex::SettingBase&>(settings->video_shape)
       : shadows  ? static_cast<rex::SettingBase&>(settings->video_shadows)
       : distance ? static_cast<rex::SettingBase&>(settings->video_draw_distance)
       : health   ? static_cast<rex::SettingBase&>(settings->cheat_health)
@@ -234,9 +304,12 @@ std::string Answer(std::string_view request) {
       : icons    ? static_cast<rex::SettingBase&>(settings->button_icons)
       : rate     ? static_cast<rex::SettingBase&>(settings->video_frame_rate)
                  : static_cast<rex::SettingBase&>(settings->video_anisotropy);
+  const auto index_of = [&](std::string_view text) {
+    return resolution ? resolutions.IndexOf(text) : IndexOf(choices, text);
+  };
   if (verb == "count") return std::to_string(choices.size());
-  if (verb == "get") return std::to_string(IndexOf(choices, setting.GetText()));
-  if (verb == "default") return std::to_string(IndexOf(choices, setting.GetDefaultText()));
+  if (verb == "get") return std::to_string(index_of(setting.GetText()));
+  if (verb == "default") return std::to_string(index_of(setting.GetDefaultText()));
 
   int index = -1;
   const std::string_view number = NextWord(request);
@@ -245,13 +318,14 @@ std::string Answer(std::string_view request) {
   const Choice& choice = choices[size_t(index)];
   if (verb == "label") return std::string(choice.label);
 
-  // Filtering and distance change at once, so the player sees them while choosing. The
-  // render targets are made at the start, so the resolutions wait for the set.
-  if (verb == "set" || (verb == "preview" && !at_start)) {
-    if (index != IndexOf(choices, setting.GetText())) {
+  // Most change at once, so the player sees them while choosing. These three change without a
+  // restart too, but only when they are set, because each change takes a moment.
+  if (verb == "set" || (verb == "preview" && !when_set)) {
+    if (index != index_of(setting.GetText())) {
       const std::string text(choice.value);
       const auto stored =
           resolution ? settings->video_resolution.Set(rex::SettingLayer::kRuntime, text)
+          : shape    ? settings->video_shape.Set(rex::SettingLayer::kRuntime, text)
           : shadows  ? settings->video_shadows.Set(rex::SettingLayer::kRuntime, text)
           : distance ? settings->video_draw_distance.Set(rex::SettingLayer::kRuntime, text)
           : health   ? settings->cheat_health.Set(rex::SettingLayer::kRuntime, index == 1)
@@ -266,10 +340,11 @@ std::string Answer(std::string_view request) {
         return "0";
       }
       if (distance) draw_distance = index;
+      if (shadows) shadow_scale = 1 << index;
       if (icons) ShowPlayStationIcons(index == 1);
       if (rate) SetFrameRate(text);
-      // Either row can ask for the notice, so one must not cancel the other.
-      if (at_start && setting.IsRestartPending()) restart_notice = true;
+      if (shape) SetShape(text);
+      if (setting.IsRestartPending()) restart_notice = true;
     }
     if (verb == "set") {
       REXLOG_INFO("IronMan: settings menu set {} to {}", row, choice.value);
@@ -345,10 +420,14 @@ void AddVideoMenu(GameSettings& settings, rex::gpu::GraphicsSettings& graphics) 
 }
 
 int ShadowMapScale() {
-  const GameSettings* settings = game_settings.load(std::memory_order_acquire);
-  if (!settings) return 1;
-  const std::string value(settings->video_shadows.Get());
-  return value == "ultra" ? 4 : value == "high" ? 2 : 1;
+  int value = shadow_scale.load(std::memory_order_relaxed);
+  if (!value) {
+    const GameSettings* settings = game_settings.load(std::memory_order_acquire);
+    if (!settings) return 1;
+    value = 1 << IndexOf(kDetail, settings->video_shadows.Get());
+    shadow_scale = value;
+  }
+  return value;
 }
 
 int DrawDistance() {
