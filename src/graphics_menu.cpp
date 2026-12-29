@@ -161,6 +161,13 @@ constexpr std::array kSharpenings = {
 
 constexpr std::array kIconSets = {Choice{"xbox", "XBOX"}, Choice{"playstation", "PLAYSTATION"}};
 
+constexpr std::array kUpscalers = {Choice{"none", "NONE"}, Choice{"fsr3", "FSR3"}};
+constexpr std::array kUpscalingQualities = {
+    Choice{"native", "NATIVE"},           Choice{"ultra", "ULTRA QUALITY"},
+    Choice{"quality", "QUALITY"},         Choice{"balanced", "BALANCED"},
+    Choice{"performance", "PERFORMANCE"}, Choice{"ultra_performance", "ULTRA PERFORMANCE"},
+};
+
 constexpr std::array kSwitch = {Choice{"false", "OFF"}, Choice{"true", "ON"}};
 
 std::atomic<GameSettings*> game_settings{nullptr};
@@ -313,16 +320,17 @@ std::string Answer(std::string_view request) {
              shape = row == "Aspect", smoothing = row == "Antialiasing",
              vsync = row == "VSync", view = row == "FieldOfView", sharpening = row == "Sharpening",
              rays = row == "RayTracing", ray_shadows = row == "RayShadows",
-             reflections = row == "RayReflections";
+             reflections = row == "RayReflections", ray_light = row == "RayLight",
+             upscaler = row == "Upscaling", upscaling = row == "UpscalingQuality";
   if (verb == "cheat") {
     const bool on = settings && ((health && settings->cheat_health.Get()) ||
                                  (energy && settings->cheat_energy.Get()) ||
                                  (reload && settings->cheat_reload.Get()));
     return on ? "1" : "0";
   }
-  const bool when_set = resolution || shadows || shape || smoothing;
+  const bool when_set = resolution || shadows || shape || smoothing || upscaler || upscaling;
   if (!settings || (!when_set && !distance && !health && !energy && !reload && !icons && !rate &&
-                    !vsync && !view && !sharpening && !rays && !ray_shadows && !reflections &&
+                    !vsync && !view && !sharpening && !rays && !ray_shadows && !reflections && !ray_light &&
                     row != "Anisotropy"))
     return "0";
   // The display is known by the time that a menu asks.
@@ -336,12 +344,16 @@ std::string Answer(std::string_view request) {
                                               ? std::span<const Choice>(kSwitch)
                                           : icons ? std::span<const Choice>(kIconSets)
                                           : smoothing ? std::span<const Choice>(kAntialiasing)
+                                          : upscaler
+                                              ? std::span<const Choice>(kUpscalers)
+                                                    .first(IronManCanUpscale() ? 2 : 1)
+                                          : upscaling ? std::span<const Choice>(kUpscalingQualities)
                                           : rate  ? std::span<const Choice>(kFrameRates)
                                           : view  ? std::span<const Choice>(fields_of_view.choices)
                                           : sharpening ? std::span<const Choice>(kSharpenings)
                                           : rays  ? std::span<const Choice>(kRayTracings)
                                           : ray_shadows ? std::span<const Choice>(kSunShadows)
-                                          : reflections ? std::span<const Choice>(kReflections)
+                                          : reflections || ray_light ? std::span<const Choice>(kReflections)
                                               : std::span<const Choice>(kAnisotropy);
   rex::SettingBase& setting =
       resolution ? static_cast<rex::SettingBase&>(settings->video_resolution)
@@ -354,11 +366,14 @@ std::string Answer(std::string_view request) {
       : icons    ? static_cast<rex::SettingBase&>(settings->button_icons)
       : rate     ? static_cast<rex::SettingBase&>(settings->video_frame_rate)
       : smoothing ? static_cast<rex::SettingBase&>(settings->video_antialiasing)
+      : upscaler  ? static_cast<rex::SettingBase&>(settings->video_upscaling)
+      : upscaling ? static_cast<rex::SettingBase&>(settings->video_upscaling_quality)
       : vsync     ? static_cast<rex::SettingBase&>(settings->video_vsync)
       : view      ? static_cast<rex::SettingBase&>(settings->video_fov_degrees)
       : sharpening ? static_cast<rex::SettingBase&>(settings->video_sharpening)
       : ray_shadows ? static_cast<rex::SettingBase&>(settings->video_sun_shadows)
       : reflections ? static_cast<rex::SettingBase&>(settings->video_reflections)
+      : ray_light ? static_cast<rex::SettingBase&>(settings->video_global_illumination)
       : rays      ? static_cast<rex::SettingBase&>(settings->video_ray_tracing)
                  : static_cast<rex::SettingBase&>(settings->video_anisotropy);
   const auto index_of = [&](std::string_view text) {
@@ -378,7 +393,7 @@ std::string Answer(std::string_view request) {
   // Holding left or right moves on, see held_direction.h.
   if (view && verb == "preview") held_direction::Allow();
 
-  // Most change at once, so the player sees them while choosing. These four change without a
+  // Most change at once, so the player sees them while choosing. These change without a
   // restart too, but only when they are set, because each change takes a moment.
   if (verb == "set" || (verb == "preview" && !when_set)) {
     if (index != index_of(setting.GetText())) {
@@ -394,12 +409,15 @@ std::string Answer(std::string_view request) {
           : icons    ? settings->button_icons.Set(rex::SettingLayer::kRuntime, text)
           : rate     ? settings->video_frame_rate.Set(rex::SettingLayer::kRuntime, text)
           : smoothing ? settings->video_antialiasing.Set(rex::SettingLayer::kRuntime, text)
+          : upscaler  ? settings->video_upscaling.Set(rex::SettingLayer::kRuntime, text)
+          : upscaling ? settings->video_upscaling_quality.Set(rex::SettingLayer::kRuntime, text)
           : vsync     ? settings->video_vsync.Set(rex::SettingLayer::kRuntime, index == 1)
           : view      ? settings->video_fov_degrees.Set(rex::SettingLayer::kRuntime,
                                                           rex::i32(std::stoi(text)))
           : sharpening ? settings->video_sharpening.Set(rex::SettingLayer::kRuntime, text)
           : ray_shadows ? settings->video_sun_shadows.Set(rex::SettingLayer::kRuntime, text)
           : reflections ? settings->video_reflections.Set(rex::SettingLayer::kRuntime, text)
+          : ray_light ? settings->video_global_illumination.Set(rex::SettingLayer::kRuntime, text)
           : rays      ? settings->video_ray_tracing.Set(rex::SettingLayer::kRuntime, text)
                      : settings->video_anisotropy.Set(rex::SettingLayer::kRuntime,
                                                       rex::i32(std::stoi(text)));

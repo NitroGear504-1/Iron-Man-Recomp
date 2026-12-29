@@ -79,9 +79,44 @@ inline Matrix ToScreen(const ScreenMapping &m, double shift_x, double shift_y) {
           m.offset[2] * z + m.near_depth, 1};
 }
 
-// Shifts of the picture by less than a pixel, from frame to frame. Each run of eight
+// The camera of a draw, from its first 16 constants. All of it is in the units of the world.
+struct Lens {
+  float near_plane = 0.25f, far_plane = 5000;
+  float angle = 1;  // From the bottom of the picture to its top.
+};
+inline Lens LensOf(const float *constants, const ScreenMapping &mapping) {
+  const Matrix m = LoadMatrix(constants);
+  double along = 0, whole = 0, high = 0;
+  for (size_t row = 0; row < 12; row += 4) {
+    along += m[row + 2] * m[row + 3];
+    whole += m[row + 3] * m[row + 3];
+    high += m[row + 1] * m[row + 1];
+  }
+  Lens lens;
+  if (!(whole > 0) || !(high > 0))
+    return lens;
+  // z = slope * w + rest, and depth = z / w * range + from.
+  const double slope = along / whole, rest = m[14] - slope * m[15];
+  const double viewport = mapping.far_depth - mapping.near_depth;
+  const double range = mapping.scale[2] * viewport,
+               from = mapping.offset[2] * viewport + mapping.near_depth;
+  const auto distance = [&](double depth) { return range * rest / (depth - from - range * slope); };
+  const double near_plane = distance(1), far_plane = distance(0);
+  if (std::isfinite(near_plane) && near_plane > 1e-4) {
+    lens.near_plane = float(near_plane);
+    lens.far_plane = float(std::isfinite(far_plane) && far_plane > near_plane * 2
+                               ? std::min(far_plane, near_plane * 1e5)
+                               : near_plane * 1e5);
+  }
+  const double angle = 2 * std::atan(std::sqrt(whole / high) / std::abs(mapping.scale[1]));
+  if (std::isfinite(angle) && angle > 0.02 && angle < 3)
+    lens.angle = float(angle);
+  return lens;
+}
+
+// Shifts of the picture by less than a pixel, from frame to frame. Each run of `count`
 // covers a pixel evenly.
-inline std::array<float, 2> JitterOf(uint64_t frame) {
+inline std::array<float, 2> JitterOf(uint64_t frame, uint32_t count = 8) {
   const auto halton = [](uint32_t index, uint32_t base) {
     float value = 0, part = 1;
     for (; index; index /= base) {
@@ -90,7 +125,7 @@ inline std::array<float, 2> JitterOf(uint64_t frame) {
     }
     return value;
   };
-  const uint32_t index = uint32_t(frame % 8) + 1;
+  const uint32_t index = uint32_t(frame % count) + 1;
   return {halton(index, 2) - 0.5f, halton(index, 3) - 0.5f};
 }
 

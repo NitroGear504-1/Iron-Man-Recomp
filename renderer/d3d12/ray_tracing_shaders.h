@@ -320,4 +320,109 @@ float4 main(float4 position : SV_Position) : SV_Target {
 }
 )hlsl";
 
+// Global illumination, after ray_light.hlsl: smooths it, and then changes the picture by it.
+inline constexpr char kLightCommon[] = R"hlsl(
+cbuffer LightSettings : register(b0) {
+  row_major float4x4 to_place;
+  uint2 full_size;
+  uint2 half_size;
+  float3 eye;
+  uint epoch;
+  float3 exposure;
+  int shift;
+  float3 ground;
+  float reach;
+  float3 sky;
+  float from;
+  float3 sun;
+  float fade_end;
+  float3 sunlight;
+  uint apart;
+  uint4 unused;
+};
+#ifdef MANY_SAMPLES
+Texture2DMS<float> depth : register(t1);
+float DepthAt(int2 pixel) {
+  return depth.Load(clamp(pixel, int2(0, 0), int2(full_size) - 1), 0);
+}
+#else
+Texture2D<float> depth : register(t1);
+float DepthAt(int2 pixel) {
+  return depth.Load(int3(clamp(pixel, int2(0, 0), int2(full_size) - 1), 0));
+}
+#endif
+Texture2D<float4> picture : register(t2);
+Texture2D<float4> change : register(t3);    // The light that is more or less, see ray_light.hlsl.
+Texture2D<float2> sun_open : register(t4);  // Whether the sun shines on a pixel, with unused.x.
+)hlsl";
+inline constexpr char kLightSmoothCS[] = R"hlsl(
+RWTexture2D<float4> result : register(u0);
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+  if (any(id.xy >= half_size))
+    return;
+  int2 pixel = int2(id.xy);
+  float4 middle = change.Load(int3(pixel, 0));
+  float z = DepthAt(pixel * 2);
+  if (z <= 0 || middle.a <= 0) {
+    result[id.xy] = middle;
+    return;
+  }
+  float2 slopes = SlopesOf(pixel * 2, z, 2) * 2;
+  float4 sum = float4(middle.rgb, 1) * 0.001;
+  for (int y = 0; y < 4; ++y)
+    for (int x = 0; x < 4; ++x) {
+      int2 other = clamp(pixel + (int2(x, y) + shift) * int(apart), int2(0, 0),
+                         int2(half_size) - 1);
+      float4 value = change.Load(int3(other, 0));
+      float weight = value.a > 0 ? SameSurface(z + dot(slopes, float2(other - pixel)),
+                                               DepthAt(other * 2), z) : 0;
+      sum += float4(value.rgb, 1) * weight;
+    }
+  result[id.xy] = float4(sum.rgb / sum.w, middle.a);
+}
+)hlsl";
+inline constexpr char kLightApplyPS[] = R"hlsl(
+float4 main(float4 position : SV_Position) : SV_Target {
+  int2 pixel = int2(position.xy);
+  float z = DepthAt(pixel);
+  if (z <= 0)
+    discard;
+  float2 slopes = SlopesOf(pixel, z, 1);
+  float2 at = (position.xy - 0.5) * 0.5;
+  int2 corner = int2(floor(at));
+  float2 part = at - floor(at);
+  float4 sum = float4(0, 0, 0, 0);
+  float best = 0, surface = 0;
+  for (int y = 0; y < 2; ++y)
+    for (int x = 0; x < 2; ++x) {
+      int2 other = clamp(corner + int2(x, y), int2(0, 0), int2(half_size) - 1);
+      float4 value = change.Load(int3(other, 0));
+      float weight = (x ? part.x : 1 - part.x) * (y ? part.y : 1 - part.y) + 0.01;
+      weight *= 0.0001 + SameSurface(z + dot(slopes, float2(other * 2 - pixel)),
+                                     DepthAt(other * 2), z);
+      if (value.a <= 0)
+        continue;
+      sum += float4(value.rgb, 1) * weight;
+      if (weight > best) {
+        best = weight;
+        surface = value.a;
+      }
+    }
+  if (sum.w <= 0)
+    discard;
+  // How much light the title has on it tells what color it is, and that how much of the change
+  // comes from it.
+  float open = unused.x ? sun_open.Load(int3(pixel, 0)).x : 0.6;
+  float3 lit = lerp(ground, sky, saturate((frac(surface) - 0.02) / 0.96)) +
+               sunlight * (floor(surface) / 31 * open);
+  float3 scale = max(exposure, 0.001);
+  float3 color = picture.Load(int3(pixel, 0)).rgb / scale;
+  color *= color;
+  float3 own = min(color / max(lit, 0.02), 0.85);
+  float3 changed = clamp(color + own * sum.rgb / sum.w, color * 0.15, color * 4 + 0.02);
+  return float4(saturate(sqrt(changed) * scale), 1);
+}
+)hlsl";
+
 }  // namespace ironman::d3d12

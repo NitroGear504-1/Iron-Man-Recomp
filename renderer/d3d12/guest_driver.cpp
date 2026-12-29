@@ -606,13 +606,16 @@ protected:
       return true;
     }
     auto &sys = draw.system;
-    // For the changes that Prepare-Runtime makes to the translator.
+    // For the changes that Prepare-Runtime makes to the translator. With upscaling a scene has
+    // another size, see SetSizes in native_d3d12.cpp. Row 3 is for the places of pixels, the
+    // others are for textures.
     const float wide = float(render_width) / 1280, high = float(render_height) / 720;
     const float factors[2][4] = {{1 / wide, 1 / high, 1, 1}, {wide, high, 1, 1}};
     std::memcpy(sys.edram_rt_clamp, factors, sizeof(factors));
     // Non-ROV shaders read row 2 as uints to match HostWide/HostHigh exactly.
     const u32 host_pixels[2] = {render_width, render_height};
     std::memcpy(sys.edram_rt_clamp[2], host_pixels, sizeof(host_pixels));
+    std::memcpy(sys.edram_rt_clamp[3], factors[0], sizeof(factors[0]));
     sys.flags = point ? 0 : DXBCShaderTranslator::kSysFlagPrimitivePolygonal;
     if (point) {
       auto limits = regs.Get<xenos::reg::PA_SU_POINT_MINMAX>();
@@ -878,6 +881,7 @@ protected:
     draw.impostor = ps && ps->IsDepthWritten();
     draw.moves = false;
     draw.shine = ShineKind::kNone;
+    draw.lit = false;
     draw.sun_slot = UINT32_MAX;
     draw.sun_component = 0;
     if (ps) {
@@ -912,19 +916,23 @@ protected:
           }
         }
       }
+      const auto place_of = [&](uint32_t c) {
+        uint32_t before = 0;
+        for (uint32_t word = 0; word < c / 64; ++word)
+          before += uint32_t(std::popcount(used[word]));
+        return before + uint32_t(std::popcount(used[c / 64] & ((1ull << (c % 64)) - 1)));
+      };
       if (draw.shine != ShineKind::kNone)
         for (size_t i = 0; i < draw.shine_constants.size(); ++i) {
           const uint32_t c = kShineConstants[size_t(draw.shine)][i];
           // The suits with StealthFactor have frameTime in c32 too.
           const bool there = has(c) && (draw.shine != ShineKind::kSuit || i < 4 || has(32));
-          uint32_t before = 0;
-          if (there) {
-            for (uint32_t word = 0; word < c / 64; ++word)
-              before += uint32_t(std::popcount(used[word]));
-            before += uint32_t(std::popcount(used[c / 64] & ((1ull << (c % 64)) - 1)));
-          }
-          draw.shine_constants[i] = there ? before : UINT32_MAX;
+          draw.shine_constants[i] = there ? place_of(c) : UINT32_MAX;
         }
+      draw.lit = !all && has(25) && has(40) && has(41) && has(23) && has(30);
+      if (draw.lit)
+        draw.light_constants = {place_of(25), place_of(40), place_of(41), place_of(23),
+                                place_of(30)};
       // directSunAndSkyLightMap comes with lightMapSize in c92, worldSunHueSat in c23 and
       // localSunIntensity in c30. frameDimensions in c42 is for the place in the shadow mask.
       constexpr uint64_t kLight = 1ull << 23 | 1ull << 30 | 1ull << 42;
@@ -1831,6 +1839,18 @@ void IronManGraphicsDriver::ApplyVideoSettings() {
                     : smoothing == "msaa4x" ? 4
                     : smoothing == "msaa8x" ? 8
                                             : 1;
+  // It smooths edges by itself, so it takes the place of anti-aliasing.
+  if (ReadSetting("ironman.video_upscaling") == "fsr3" && IronManCanUpscale()) {
+    const std::string quality = ReadSetting("ironman.video_upscaling_quality");
+    options.smoothing = 4;
+    options.samples = 1;
+    options.upscaling = quality == "native"        ? 1.0f
+                        : quality == "ultra"       ? 1.3f
+                        : quality == "balanced"    ? 1.7f
+                        : quality == "performance" ? 2.0f
+                        : quality == "ultra_performance" ? 3.0f
+                                                   : 1.5f;
+  }
   const std::string sharpening = ReadSetting("ironman.video_sharpening");
   options.sharpening = sharpening == "high"     ? 2.6f
                        : sharpening == "medium" ? 1.7f
@@ -1841,7 +1861,9 @@ void IronManGraphicsDriver::ApplyVideoSettings() {
   options.ray_level_shadows = sun == "all";
   options.ray_shadows = sun == "moving" || options.ray_level_shadows;
   options.ray_reflections = ReadSetting("ironman.video_reflections") == "on";
-  rays_on.store(options.rays || options.ray_shadows || options.ray_reflections,
+  options.ray_light = ReadSetting("ironman.video_global_illumination") == "on";
+  rays_on.store(options.rays || options.ray_shadows || options.ray_reflections ||
+                    options.ray_light,
                 std::memory_order_relaxed);
   IronManSetVideoOptions(&options);
   if (!ready_)

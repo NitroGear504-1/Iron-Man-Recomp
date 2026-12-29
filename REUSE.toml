@@ -138,3 +138,8 @@ SPDX-License-Identifier = "GPL-3.0-only"
 path = "renderer/d3d12/smaa/**"
 SPDX-FileCopyrightText = "Copyright (C) 2013 Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro, Diego Gutierrez"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "renderer/d3d12/fsr3/**"
+SPDX-FileCopyrightText = "Copyright (C) 2024 Advanced Micro Devices, Inc."
+SPDX-License-Identifier = "MIT"

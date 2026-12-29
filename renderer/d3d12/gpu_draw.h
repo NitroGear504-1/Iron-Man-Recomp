@@ -101,6 +101,10 @@ struct NativeIronManDraw {
   ShineKind shine = ShineKind::kNone;
   std::array<uint32_t, 3> shine_slots{};
   std::array<uint32_t, 11> shine_constants{};
+  // Where in ps_constants exposureAndWhiteBalance, groundEmission, skyEmission, worldSunHueSat
+  // and localSunIntensity are, for a shader that has all of these.
+  bool lit = false;
+  std::array<uint32_t, 5> light_constants{};
   // Makes the shadows of what moves, for all materials.
   bool shadow_mask = false;
   // Puts the finished scene on the screen. Only the HUD comes after it.

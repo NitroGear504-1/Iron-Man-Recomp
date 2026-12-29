@@ -4,6 +4,7 @@
 // of its levels, so the first is only added to it. The second takes the place of the shadows
 // that the title makes for what moves, and of those in the light of its levels. The third are
 // the reflections on suits, metal and water, in place of the color of the sky or the ground.
+// The fourth is the light that surfaces give to each other, of which the title has none.
 //
 // The title has its models in many forms that only its vertex shaders can read. So these
 // write once where the vertices come to be on the screen, and from there they go back to the
@@ -36,6 +37,9 @@ public:
     std::array<float, 4> camera{};          // For the log.
     std::array<float, 3> sun{};             // Where it is, or 0 where that is not known.
     std::string sun_state;                  // For the log.
+    // How the title lights things: from below, from above, and by the sun.
+    std::array<float, 3> ground{}, sky{}, sunlight{};
+    bool lit = false;                       // Whether these are known.
     bool cutouts = false;                   // Whether the map of these is drawn,
     std::array<float, 6> cutouts_from{};    // and the middle of each of its parts.
     // Draws whose camera is not the one of the scene. `lost` says that none was found.
@@ -130,6 +134,18 @@ private:
     uint32_t mirrored, unused;
   };
   static_assert(sizeof(ShineConstants) == 48 * 4);
+  // As in ray_light.hlsl.
+  struct LightConstants {
+    float to_place[16];
+    uint32_t full_size[2], half_size[2];
+    float eye[3];
+    uint32_t epoch;
+    float exposure[3];
+    int32_t shift;
+    float ground[3], reach, sky[3], from, sun[3], fade_end, sunlight[3];
+    uint32_t apart, sun_known, unused[3];
+  };
+  static_assert(sizeof(LightConstants) == sizeof(ShineConstants));
   static constexpr uint32_t kMemoryEntries = 1u << 20;  // Of 8 bytes.
   // After these: how many pixels of water had a ray, how many of these hit the level, and how
   // many something that moves. They only grow. The last is how high the water is. In the times
@@ -153,7 +169,7 @@ private:
     std::vector<std::pair<uint64_t, bool>> models;  // The shader of each, and if it bends.
     D3D12_RAYTRACING_INSTANCE_DESC *mapped = nullptr;
     const uint64_t *ticks = nullptr;
-    bool timed = false, sun_timed = false, shine_timed = false;
+    bool timed = false, sun_timed = false, shine_timed = false, light_timed = false;
   };
   struct Kept {
     ComPtr<ID3D12Resource> structure;
@@ -163,7 +179,8 @@ private:
   ComPtr<ID3D12Device5> device_;
   bool possible_ = false;
   // An error in a frame turns these off, on the thread that records.
-  std::atomic<bool> on_{false}, occlusion_{false}, sun_{false}, shine_{false};
+  std::atomic<bool> on_{false}, occlusion_{false}, sun_{false}, shine_{false},
+      light_{false};
   ComPtr<ID3D12RootSignature> model_root_, root_;
   ComPtr<ID3D12PipelineState> places_, rays_[2], smooth_[2], apply_, rays_sun_, apply_sun_;
   uint32_t samples_ = 0;  // Of the picture that apply_ is for.
@@ -173,6 +190,7 @@ private:
   std::array<ComPtr<ID3DBlob>, 3> aim_ps_;
   ComPtr<ID3DBlob> impostor_ps_;
   ComPtr<ID3D12PipelineState> learn_[2], shine_rays_[2], apply_shine_;
+  ComPtr<ID3D12PipelineState> light_rays_[2], light_smooth_[2], apply_light_;
   // The way of the reflection, what the title has made of it and its color, their depth, the
   // picture as it was, and what the rays found.
   ComPtr<ID3D12Resource> aim_, own_, tint_, shiny_depth_, picture_, found_, memory_;
@@ -187,6 +205,7 @@ private:
   std::unordered_map<uint64_t, Kept> kept_;
   uint64_t kept_bytes_ = 0;
   std::array<ComPtr<ID3D12Resource>, 2> images_, sun_images_;  // Of half and of full size.
+  std::array<ComPtr<ID3D12Resource>, 2> light_images_;         // Of half size.
   ComPtr<ID3D12Resource> cutouts_;
   ComPtr<ID3D12DescriptorHeap> cutouts_view_;
   uint32_t width_ = 0, height_ = 0, view_step_ = 0;
@@ -202,9 +221,11 @@ private:
     std::array<float, 4> camera{};  // Its place, and how much of depth is the near plane.
     std::map<std::pair<uint64_t, bool>, uint32_t> wrong;
     uint32_t sun_timed = 0;
-    double milliseconds = 0, sun_milliseconds = 0, shine_milliseconds = 0;
+    double milliseconds = 0, sun_milliseconds = 0, shine_milliseconds = 0, light_milliseconds = 0;
+    uint32_t light_timed = 0;
     uint32_t shine_timed = 0;
     uint64_t shiny = 0;
+    std::array<float, 3> light{};  // The green of what is from below, above and the sun.
     std::array<uint64_t, 6> shine_seen{};
     std::array<uint64_t, 3> shine_kinds{};
     std::array<uint64_t, 3> water{};
@@ -219,6 +240,7 @@ public:
   bool Occlusion() const { return on_ && occlusion_; }
   bool Sun() const { return on_ && sun_; }
   bool Shine() const { return on_ && shine_; }
+  bool Light() const { return on_ && light_; }
   // Whether water is in view, or was a moment ago, and how high it is.
   bool Water(float &height) const {
     height = water_height_;
@@ -238,7 +260,8 @@ public:
     const bool built = sizeof(kRaysPlain) > 64 && sizeof(kRaysMany) > 64 &&
                        sizeof(kRaysSun) > 64 && sizeof(kRaysLearn) > 64 &&
                        sizeof(kRaysLearnMany) > 64 && sizeof(kRaysShine) > 64 &&
-                       sizeof(kRaysShineMany) > 64;
+                       sizeof(kRaysShineMany) > 64 && sizeof(kRaysLight) > 64 &&
+                       sizeof(kRaysLightMany) > 64;
     if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options,
                                            sizeof(options))))
       options = {};
@@ -256,9 +279,10 @@ public:
   }
 
   // With nothing in flight. `samples` are those of the picture.
-  void Set(bool occlusion, bool sun, bool shine, uint32_t samples) {
-    const bool before = on_, on = occlusion || sun || shine;
+  void Set(bool occlusion, bool sun, bool shine, bool light, uint32_t samples) {
+    const bool before = on_, on = occlusion || sun || shine || light;
     shine_ = shine;
+    light_ = light;
     occlusion_ = occlusion;
     sun_ = sun;
     on_ = false;
@@ -274,7 +298,7 @@ public:
       ReleaseMemory();
     if (on_ || before)
       log_ << "{\"kind\":\"set\",\"on\":" << on_ << ",\"occlusion\":" << occlusion
-           << ",\"sun\":" << sun << ",\"shine\":" << shine << ",\"samples\":" << samples << "}\n"
+           << ",\"sun\":" << sun << ",\"shine\":" << shine << ",\"light\":" << light << ",\"samples\":" << samples << "}\n"
            << std::flush;
   }
   void Release() {
@@ -287,7 +311,8 @@ public:
     apply_.Reset();
     rays_sun_.Reset();
     apply_sun_.Reset();
-    for (auto *pipelines : {&learn_, &shine_rays_})
+    apply_light_.Reset();
+    for (auto *pipelines : {&learn_, &shine_rays_, &light_rays_, &light_smooth_})
       for (auto &pipeline : *pipelines)
         pipeline.Reset();
     apply_shine_.Reset();
@@ -317,6 +342,7 @@ public:
       totals_.shine_seen[i] += view.shine_seen[i];
     totals_.camera = view.camera;
     totals_.sun = view.sun;
+    totals_.light = {view.ground[1], view.sky[1], view.sunlight[1]};
     if (Sun() && view.sun_state != sun_state_ && sun_states_ < 40) {
       ++sun_states_;
       sun_state_ = view.sun_state;
@@ -370,12 +396,12 @@ public:
     RecordScene(list.Get(), slot, plan);
   }
   // Where a pass starts in the time of the GPU. 0 is that of the sun, 1 that of the occlusion
-  // and 2 that of the reflections.
+  // and 2 that of the reflections. 3 is that of the light between surfaces.
   void StartTime(ID3D12GraphicsCommandList *list, const Plan &plan, uint32_t pass) {
-    list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, plan.slot * 6 + pass * 2);
+    list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, plan.slot * 8 + pass * 2);
   }
   void EndTime(ID3D12GraphicsCommandList *list, const Plan &plan, uint32_t pass) {
-    const uint32_t first = plan.slot * 6 + pass * 2;
+    const uint32_t first = plan.slot * 8 + pass * 2;
     list->EndQuery(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, first + 1);
     list->ResolveQueryData(queries_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, first, 2,
                            slots_[plan.slot].times.Get(), pass * 16);
@@ -469,7 +495,7 @@ public:
     Barrier(list, depth, kDepthRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     Barrier(list, slot.counts.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
             D3D12_RESOURCE_STATE_COPY_SOURCE);
-    list->CopyBufferRegion(slot.times.Get(), 48, slot.counts.Get(), 0, kCounts * 4);
+    list->CopyBufferRegion(slot.times.Get(), 64, slot.counts.Get(), 0, kCounts * 4);
     Barrier(list, slot.counts.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE,
             D3D12_RESOURCE_STATE_COMMON);
     slot.timed = true;
@@ -555,11 +581,95 @@ public:
     Barrier(list, tint_.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, kRead);
     Barrier(list, shiny_depth_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, kRead);
   }
-  // Learns the light of the picture, and with `any` puts in the reflections. `depth` is as for
-  // the occlusion. `picture` is a render target, `single` its image with one sample.
+  void CopyPicture(ID3D12GraphicsCommandList *list, ID3D12Resource *single) {
+    Barrier(list, single, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Barrier(list, picture_.Get(), kRead, D3D12_RESOURCE_STATE_COPY_DEST);
+    D3D12_TEXTURE_COPY_LOCATION from{}, to{};
+    from.pResource = single;
+    to.pResource = picture_.Get();
+    from.Type = to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    const D3D12_BOX all{0, 0, 0, width_, height_, 1};
+    list->CopyTextureRegion(&to, 0, 0, 0, &from, &all);
+    Barrier(list, single, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    Barrier(list, picture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, kRead);
+  }
+  // The light between surfaces. Nearer than the occlusion goes is left to that. The arguments
+  // are as for the reflections.
+  void RecordLight(ID3D12GraphicsCommandList *list, Frame &f, uint32_t &view_index,
+                   const Plan &plan, const View &view, const std::array<float, 3> &exposure,
+                   bool sun_known, ID3D12Resource *depth, uint32_t depth_samples,
+                   ID3D12Resource *single, D3D12_CPU_DESCRIPTOR_HANDLE picture) {
+    constexpr auto kDepthRead = D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_DEPTH_READ | kRead);
+    constexpr auto kWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+    CopyPicture(list, single);
+    Barrier(list, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, kDepthRead);
+    Barrier(list, memory_.Get(), D3D12_RESOURCE_STATE_COMMON, kWrite);
+    LightConstants constants{};
+    std::ranges::copy(view.to_place, constants.to_place);
+    constants.full_size[0] = width_;
+    constants.full_size[1] = height_;
+    constants.half_size[0] = HalfWidth();
+    constants.half_size[1] = HalfHeight();
+    for (size_t i = 0; i < 3; ++i)
+      constants.eye[i] = view.camera[i];
+    constants.epoch = epoch_;
+    std::ranges::copy(exposure, constants.exposure);
+    std::ranges::copy(view.ground, constants.ground);
+    std::ranges::copy(view.sky, constants.sky);
+    std::ranges::copy(view.sun, constants.sun);
+    std::ranges::copy(view.sunlight, constants.sunlight);
+    constants.reach = 60;
+    constants.from = Occlusion() ? 1.2f : 0.0f;
+    constants.fade_end = 400;
+    constants.sun_known = sun_known;
+    list->SetComputeRootSignature(shine_root_.Get());
+    list->SetComputeRootShaderResourceView(1, plan.scene);
+    list->SetComputeRootUnorderedAccessView(3, memory_->GetGPUVirtualAddress());
+    ID3D12Resource *const sun = sun_known ? sun_images_[1].Get() : nullptr;
+    const auto pass = [&](ID3D12PipelineState *pipeline, uint32_t to, int32_t shift,
+                          uint32_t apart) {
+      constants.shift = shift;
+      constants.apart = apart;
+      Barrier(list, light_images_[to].Get(), kRead, kWrite);
+      list->SetPipelineState(pipeline);
+      list->SetComputeRoot32BitConstants(0, sizeof(constants) / 4, &constants, 0);
+      list->SetComputeRootDescriptorTable(
+          2, LightTable(f, view_index, depth, depth_samples, light_images_[1 - to].Get(), sun,
+                        light_images_[to].Get()));
+      list->Dispatch((HalfWidth() + 7) / 8, (HalfHeight() + 7) / 8, 1);
+      Barrier(list, light_images_[to].Get(), kWrite, kRead);
+    };
+    const bool many = depth_samples > 1;
+    pass(light_rays_[many].Get(), 0, 0, 1);
+    pass(light_smooth_[many].Get(), 1, -2, 1);
+    pass(light_smooth_[many].Get(), 0, -2, 4);
+    pass(light_smooth_[many].Get(), 1, -1, 1);
+    pass(light_smooth_[many].Get(), 0, -1, 2);
+    Barrier(list, memory_.Get(), kWrite, D3D12_RESOURCE_STATE_COMMON);
+
+    const D3D12_VIEWPORT viewport{0, 0, float(width_), float(height_), 0, 1};
+    const D3D12_RECT area{0, 0, LONG(width_), LONG(height_)};
+    list->SetGraphicsRootSignature(shine_root_.Get());
+    list->SetPipelineState(apply_light_.Get());
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->RSSetViewports(1, &viewport);
+    list->RSSetScissorRects(1, &area);
+    list->OMSetRenderTargets(1, &picture, FALSE, nullptr);
+    list->SetGraphicsRoot32BitConstants(0, sizeof(constants) / 4, &constants, 0);
+    list->SetGraphicsRootShaderResourceView(1, plan.scene);
+    list->SetGraphicsRootUnorderedAccessView(3, memory_->GetGPUVirtualAddress());
+    list->SetGraphicsRootDescriptorTable(
+        2, LightTable(f, view_index, depth, depth_samples, light_images_[0].Get(), sun, nullptr));
+    list->DrawInstanced(3, 1, 0, 0);
+    Barrier(list, depth, kDepthRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    slots_[plan.slot].light_timed = true;
+  }
+  // With `learn` learns the light of the picture, and with `any` puts in the reflections. The
+  // light between surfaces has to come after the first, or it would add to itself in each frame.
+  // `depth` is as for the occlusion. `picture` is a render target, `single` its image with one sample.
   void RecordShine(ID3D12GraphicsCommandList *list, Frame &f, uint32_t &view_index,
                    const Plan &plan, const View &view, const std::array<float, 3> &exposure,
-                   uint64_t frame, bool any, const Mirror &mirror, ID3D12Resource *depth,
+                   uint64_t frame, bool learn, bool any, const Mirror &mirror, ID3D12Resource *depth,
                    uint32_t depth_samples, ID3D12Resource *single, D3D12_CPU_DESCRIPTOR_HANDLE picture) {
     Slot &slot = slots_[plan.slot];
     constexpr auto kDepthRead = D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_DEPTH_READ | kRead);
@@ -572,16 +682,7 @@ public:
       ++epoch_;
     last_eye_ = {view.camera[0], view.camera[1], view.camera[2]};
 
-    Barrier(list, single, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    Barrier(list, picture_.Get(), kRead, D3D12_RESOURCE_STATE_COPY_DEST);
-    D3D12_TEXTURE_COPY_LOCATION from{}, to{};
-    from.pResource = single;
-    to.pResource = picture_.Get();
-    from.Type = to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-    const D3D12_BOX all{0, 0, 0, width_, height_, 1};
-    list->CopyTextureRegion(&to, 0, 0, 0, &from, &all);
-    Barrier(list, single, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    Barrier(list, picture_.Get(), D3D12_RESOURCE_STATE_COPY_DEST, kRead);
+    CopyPicture(list, single);
     Barrier(list, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, kDepthRead);
     Barrier(list, memory_.Get(), D3D12_RESOURCE_STATE_COMMON, kWrite);
     Barrier(list, found_.Get(), kRead, kWrite);
@@ -607,8 +708,10 @@ public:
     list->SetComputeRootShaderResourceView(1, plan.scene);
     list->SetComputeRootDescriptorTable(2, table);
     list->SetComputeRootUnorderedAccessView(3, memory_->GetGPUVirtualAddress());
-    list->SetPipelineState(learn_[depth_samples > 1].Get());
-    list->Dispatch((constants.learn_size[0] + 7) / 8, (constants.learn_size[1] + 7) / 8, 1);
+    if (learn) {
+      list->SetPipelineState(learn_[depth_samples > 1].Get());
+      list->Dispatch((constants.learn_size[0] + 7) / 8, (constants.learn_size[1] + 7) / 8, 1);
+    }
     if (any) {
       D3D12_RESOURCE_BARRIER wait{};
       wait.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
@@ -618,7 +721,7 @@ public:
     }
     Barrier(list, found_.Get(), kWrite, kRead);
     Barrier(list, memory_.Get(), kWrite, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    list->CopyBufferRegion(slot.times.Get(), 48 + kCounts * 4, memory_.Get(),
+    list->CopyBufferRegion(slot.times.Get(), 64 + kCounts * 4, memory_.Get(),
                            uint64_t(kMemoryEntries) * 8, kWaterCounts * 4);
     Barrier(list, memory_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
     if (any) {
@@ -638,7 +741,7 @@ public:
       list->DrawInstanced(3, 1, 0, 0);
     }
     Barrier(list, depth, kDepthRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    slot.shine_timed = true;
+    slot.shine_timed |= any || learn;
   }
   // Direct3D refused the frame, so nothing that it built is there.
   void LoseFrame(uint64_t frame) {
@@ -649,7 +752,7 @@ public:
       return true;
     });
     for (auto &slot : slots_)
-      slot.timed = slot.sun_timed = slot.shine_timed = false;
+      slot.timed = slot.sun_timed = slot.shine_timed = slot.light_timed = false;
   }
 
 private:
@@ -701,7 +804,10 @@ private:
          << (totals_.sun_timed ? totals_.sun_milliseconds / totals_.sun_timed : 0)
          << ",\"shine_ms\":"
          << (totals_.shine_timed ? totals_.shine_milliseconds / totals_.shine_timed : 0)
-         << ",\"shiny\":" << double(totals_.shiny) / totals_.frames << ",\"epoch\":" << epoch_
+         << ",\"light_ms\":"
+         << (totals_.light_timed ? totals_.light_milliseconds / totals_.light_timed : 0)
+         << ",\"light\":[" << totals_.light[0] << "," << totals_.light[1] << "," << totals_.light[2]
+         << "],\"shiny\":" << double(totals_.shiny) / totals_.frames << ",\"epoch\":" << epoch_
          << ",\"water\":[" << totals_.water[0] << "," << totals_.water[1] << ","
          << totals_.water[2] << "],\"water_height\":" << (std::isfinite(water_height_) ? water_height_ : 0)
          << ",\"water_age\":" << water_age_
@@ -747,7 +853,7 @@ private:
       totals_.shine_milliseconds += double(slot.ticks[5] - slot.ticks[4]) / frequency_ * 1000;
       ++totals_.shine_timed;
       std::array<uint32_t, kWaterCounts> water;
-      std::memcpy(water.data(), reinterpret_cast<const uint8_t *>(slot.ticks) + 48 + kCounts * 4,
+      std::memcpy(water.data(), reinterpret_cast<const uint8_t *>(slot.ticks) + 64 + kCounts * 4,
                   sizeof(water));
       for (size_t i = 0; i < totals_.water.size(); ++i)
         totals_.water[i] += water[i] - water_before_[i];
@@ -760,6 +866,11 @@ private:
       water_before_ = water;
     }
     slot.shine_timed = false;
+    if (slot.light_timed && slot.ticks[7] > slot.ticks[6]) {
+      totals_.light_milliseconds += double(slot.ticks[7] - slot.ticks[6]) / frequency_ * 1000;
+      ++totals_.light_timed;
+    }
+    slot.light_timed = false;
     if (!slot.timed)
       return;
     slot.timed = false;
@@ -769,7 +880,7 @@ private:
       ++totals_.timed;
     }
     std::array<uint32_t, kCounts> counts;
-    std::memcpy(counts.data(), slot.ticks + 6, sizeof(counts));
+    std::memcpy(counts.data(), slot.ticks + 8, sizeof(counts));
     for (size_t i = 0; i < totals_.seen.size(); ++i)
       totals_.seen[i] += counts[i];
     // The camera only ever sees the ground from above.
@@ -786,7 +897,7 @@ private:
       slot = {};
     kept_.clear();
     kept_bytes_ = 0;
-    for (auto *images : {&images_, &sun_images_})
+    for (auto *images : {&images_, &sun_images_, &light_images_})
       for (auto &image : *images)
         image.Reset();
     cutouts_.Reset();
@@ -893,6 +1004,17 @@ private:
       shine_rays_[0] = Compute(shine_root.Get(), kRaysShine, sizeof(kRaysShine));
       shine_rays_[1] = Compute(shine_root.Get(), kRaysShineMany, sizeof(kRaysShineMany));
 
+      light_rays_[0] = Compute(shine_root.Get(), kRaysLight, sizeof(kRaysLight));
+      light_rays_[1] = Compute(shine_root.Get(), kRaysLightMany, sizeof(kRaysLightMany));
+      for (const bool many : {false, true}) {
+        const auto smooth =
+            Compile(std::string(ironman::d3d12::kLightCommon) + ironman::d3d12::kRaySurface +
+                        ironman::d3d12::kLightSmoothCS,
+                    "cs_5_0", many);
+        light_smooth_[many] =
+            Compute(shine_root.Get(), smooth->GetBufferPointer(), smooth->GetBufferSize());
+      }
+
       const auto places = Compile(ironman::d3d12::kModelPlacesCS, "cs_5_0", false);
       places_ = Compute(model_root.Get(), places->GetBufferPointer(), places->GetBufferSize());
       for (const bool many : {false, true}) {
@@ -905,7 +1027,7 @@ private:
       rays_[0] = Compute(root.Get(), kRaysPlain, sizeof(kRaysPlain));
       rays_[1] = Compute(root.Get(), kRaysMany, sizeof(kRaysMany));
       rays_sun_ = Compute(root.Get(), kRaysSun, sizeof(kRaysSun));
-      const D3D12_QUERY_HEAP_DESC queries{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kSlots * 6, 0};
+      const D3D12_QUERY_HEAP_DESC queries{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kSlots * 8, 0};
       Check(device_->CreateQueryHeap(&queries, IID_PPV_ARGS(&queries_)), "Ray tracing queries");
       aim_root_ = std::move(aim_root);
       shine_root_ = std::move(shine_root);
@@ -957,6 +1079,14 @@ private:
     ComPtr<ID3D12PipelineState> apply_shine;
     Check(device_->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&apply_shine)),
           "Ray tracing apply reflections");
+    const auto light = Compile(std::string(ironman::d3d12::kLightCommon) +
+                                   ironman::d3d12::kRaySurface + ironman::d3d12::kLightApplyPS,
+                               "ps_5_0", samples > 1);
+    p.PS = {light->GetBufferPointer(), light->GetBufferSize()};
+    ComPtr<ID3D12PipelineState> apply_light;
+    Check(device_->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&apply_light)),
+          "Ray tracing apply light");
+    apply_light_ = std::move(apply_light);
     apply_shine_ = std::move(apply_shine);
     apply_ = std::move(apply);
     apply_sun_ = std::move(apply_sun);
@@ -985,7 +1115,7 @@ private:
   }
   void MakeImages(uint32_t width, uint32_t height, Frame &f) {
     if (width_ != width || height_ != height)
-      for (auto *images : {&images_, &sun_images_})
+      for (auto *images : {&images_, &sun_images_, &light_images_})
         for (auto &image : *images)
           if (image)
             f.uploads.push_back(std::move(image));
@@ -1001,8 +1131,10 @@ private:
       MakePair(sun_images_, width_, height_);
       MakeCutouts();
     }
-    if (shine_)
+    if (shine_ || light_)
       MakeShine();
+    if (light_)
+      MakePair(light_images_, HalfWidth(), HalfHeight(), kAimFormat);
   }
   std::array<ComPtr<ID3D12Resource> *, 8> ShineImages() {
     return {&mirror_, &mirror_depth_, &aim_, &own_, &tint_, &shiny_depth_, &picture_, &found_};
@@ -1107,7 +1239,8 @@ private:
                                     cutouts_view_->GetCPUDescriptorHandleForHeapStart());
     cutouts_ = std::move(map);
   }
-  void MakePair(std::array<ComPtr<ID3D12Resource>, 2> &images, uint32_t width, uint32_t height) {
+  void MakePair(std::array<ComPtr<ID3D12Resource>, 2> &images, uint32_t width, uint32_t height,
+                DXGI_FORMAT format = DXGI_FORMAT_R16G16_FLOAT) {
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     desc.Width = width;
@@ -1115,7 +1248,7 @@ private:
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
     desc.SampleDesc.Count = 1;
-    desc.Format = DXGI_FORMAT_R16G16_FLOAT;
+    desc.Format = format;
     desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     const auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
     for (auto &image : images)
@@ -1130,13 +1263,13 @@ private:
     slot.counter =
         Buffer(device_.Get(), 64, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON);
     slot.times =
-        Buffer(device_.Get(), 48 + (kCounts + kWaterCounts) * 4, D3D12_HEAP_TYPE_READBACK,
+        Buffer(device_.Get(), 64 + (kCounts + kWaterCounts) * 4, D3D12_HEAP_TYPE_READBACK,
                D3D12_RESOURCE_STATE_COPY_DEST);
     slot.counts = WritableBuffer(kCounts * 4, D3D12_RESOURCE_STATE_COMMON);
     auto instances =
         Buffer(device_.Get(), kMostModels * sizeof(D3D12_RAYTRACING_INSTANCE_DESC),
                D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-    const D3D12_RANGE read{0, 48 + (kCounts + kWaterCounts) * 4}, none{0, 0};
+    const D3D12_RANGE read{0, 64 + (kCounts + kWaterCounts) * 4}, none{0, 0};
     void *ticks = nullptr, *mapped = nullptr;
     Check(slot.times->Map(0, &read, &ticks), "Ray tracing times");
     Check(instances->Map(0, &none, &mapped), "Ray tracing instances");
@@ -1351,10 +1484,10 @@ private:
     WaitForWrites(list);
   }
 
-  // For shine_root_: t1 to t8 and u0. `last` is t5.
-  D3D12_GPU_DESCRIPTOR_HANDLE ShineTable(Frame &f, uint32_t &view_index, ID3D12Resource *depth,
-                                         uint32_t depth_samples, ID3D12Resource *last,
-                                         DXGI_FORMAT last_format, ID3D12Resource *written) {
+  // For shine_root_: t1 to t8 and u0.
+  using Images = std::array<std::pair<ID3D12Resource *, DXGI_FORMAT>, 8>;
+  D3D12_GPU_DESCRIPTOR_HANDLE EightTable(Frame &f, uint32_t &view_index, const Images &images,
+                                         uint32_t depth_samples, ID3D12Resource *written) {
     if (view_index + 9 > FrameDescriptorCount)
       throw std::runtime_error("Ray tracing descriptor capacity");
     auto cpu = f.views->GetCPUDescriptorHandleForHeapStart();
@@ -1362,26 +1495,17 @@ private:
     cpu.ptr += SIZE_T(view_index) * view_step_;
     gpu.ptr += UINT64(view_index) * view_step_;
     view_index += 9;
-    const std::pair<ID3D12Resource *, DXGI_FORMAT> images[8] = {
-        {depth, kDepthFormat},
-        {picture_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM},
-        {aim_.Get(), kAimFormat},
-        {own_.Get(), kOwnFormat},
-        {last, last_format},
-        {tint_.Get(), kTintFormat},
-        {mirror_.Get(), kMirrorFormat},
-        {mirror_depth_.Get(), DXGI_FORMAT_R32_FLOAT}};
-    for (const auto &[image, format] : images) {
+    for (size_t i = 0; i < images.size(); ++i) {
       D3D12_SHADER_RESOURCE_VIEW_DESC view{};
       view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-      view.Format = format;
-      if (image == depth && depth_samples > 1) {
+      view.Format = images[i].second;
+      if (i == 0 && depth_samples > 1) {
         view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
       } else {
         view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         view.Texture2D.MipLevels = 1;
       }
-      device_->CreateShaderResourceView(image, &view, cpu);
+      device_->CreateShaderResourceView(images[i].first, &view, cpu);
       cpu.ptr += view_step_;
     }
     D3D12_UNORDERED_ACCESS_VIEW_DESC view{};
@@ -1389,6 +1513,33 @@ private:
     view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
     device_->CreateUnorderedAccessView(written, nullptr, &view, cpu);
     return gpu;
+  }
+  // `last` is t5.
+  D3D12_GPU_DESCRIPTOR_HANDLE ShineTable(Frame &f, uint32_t &view_index, ID3D12Resource *depth,
+                                         uint32_t depth_samples, ID3D12Resource *last,
+                                         DXGI_FORMAT last_format, ID3D12Resource *written) {
+    return EightTable(f, view_index,
+                      {{{depth, kDepthFormat},
+                        {picture_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM},
+                        {aim_.Get(), kAimFormat},
+                        {own_.Get(), kOwnFormat},
+                        {last, last_format},
+                        {tint_.Get(), kTintFormat},
+                        {mirror_.Get(), kMirrorFormat},
+                        {mirror_depth_.Get(), DXGI_FORMAT_R32_FLOAT}}},
+                      depth_samples, written);
+  }
+  D3D12_GPU_DESCRIPTOR_HANDLE LightTable(Frame &f, uint32_t &view_index, ID3D12Resource *depth,
+                                         uint32_t depth_samples, ID3D12Resource *change,
+                                         ID3D12Resource *sun, ID3D12Resource *written) {
+    constexpr std::pair<ID3D12Resource *, DXGI_FORMAT> kNone{nullptr, kAimFormat};
+    return EightTable(f, view_index,
+                      {{{depth, kDepthFormat},
+                        {picture_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM},
+                        {change, kAimFormat},
+                        {sun, DXGI_FORMAT_R16G16_FLOAT},
+                        kNone, kNone, kNone, kNone}},
+                      depth_samples, written);
   }
   D3D12_GPU_DESCRIPTOR_HANDLE Table(Frame &f, uint32_t &view_index, ID3D12Resource *depth,
                                     DXGI_FORMAT depth_format, uint32_t depth_samples,

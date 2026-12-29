@@ -6,7 +6,8 @@
 
 // Part of native_d3d12.cpp, which has the helpers and headers that this uses.
 
-enum class SmoothingMode : uint32_t { kNone, kFxaa, kSmaa, kTaa };
+// With kUpscale it only makes the motion vectors, for upscaler.h.
+enum class SmoothingMode : uint32_t { kNone, kFxaa, kSmaa, kTaa, kUpscale };
 
 class Antialiasing {
   // What an image is in between two passes. A frame that Direct3D refuses then leaves
@@ -48,6 +49,10 @@ class Antialiasing {
 public:
   bool Sharpens() const { return sharpness_ > 0 && sharpen_; }
   SmoothingMode Mode() const { return mode_; }
+  // Whether it needs to know how things moved.
+  bool Moves() const { return mode_ == SmoothingMode::kTaa || mode_ == SmoothingMode::kUpscale; }
+  // The motion vectors, between two passes.
+  ID3D12Resource *Velocity() const { return images_[kVelocity].texture.Get(); }
   ID3D12RootSignature *StreamRoot() const { return stream_root_.Get(); }
 
   // `like` is the root signature of the title's own shaders, which the pass that writes
@@ -106,12 +111,14 @@ public:
       weights_ = Pipeline(kFullScreenVS, code, "WeightsPS", {DXGI_FORMAT_R8G8B8A8_UNORM}, 15);
       blend_ = Pipeline(kFullScreenVS, code, "BlendPS", {DXGI_FORMAT_R8G8B8A8_UNORM}, 7);
     }
-    if (mode == SmoothingMode::kTaa && !temporal_) {
-      const std::string common = kAntialiasingCommon;
+    const std::string common = kAntialiasingCommon;
+    if (Moves() && !object_) {
       camera_ = Pipeline(kFullScreenVS, common + kCameraMotionPS, "main",
                          {DXGI_FORMAT_R16G16B16A16_FLOAT}, 15);
       object_ = Pipeline(common + kObjectMotionVS, common + kObjectMotionPS, "main",
                          {DXGI_FORMAT_R16G16B16A16_FLOAT}, 15, true);
+    }
+    if (mode == SmoothingMode::kTaa && !temporal_) {
       temporal_ = Pipeline(kFullScreenVS, common + kTemporalPS, "main",
                            {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM}, 7);
     }
@@ -477,8 +484,9 @@ private:
       MakeImage(kAreas, DXGI_FORMAT_R8G8_UNORM, AREATEX_WIDTH, AREATEX_HEIGHT, false);
       MakeImage(kSearches, DXGI_FORMAT_R8_UNORM, SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT, false);
     }
-    if (mode_ == SmoothingMode::kTaa) {
+    if (Moves())
       MakeImage(kVelocity, DXGI_FORMAT_R16G16B16A16_FLOAT, width, height, true);
+    if (mode_ == SmoothingMode::kTaa) {
       MakeImage(kKept0, DXGI_FORMAT_R10G10B10A2_UNORM, width, height, true);
       MakeImage(kKept1, DXGI_FORMAT_R10G10B10A2_UNORM, width, height, true);
     }

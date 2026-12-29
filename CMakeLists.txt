@@ -38,9 +38,25 @@ set(RAY_SHADERS "${CMAKE_BINARY_DIR}/ray_tracing_built.h")
 add_custom_command(OUTPUT "${RAY_SHADERS}"
   COMMAND "${CMAKE_COMMAND}" "-DDXC=${IRONMAN_DXC}" "-DSOURCE=${WORKSPACE}/renderer/d3d12/ray_tracing.hlsl"
     "-DOUTPUT=${RAY_SHADERS}" -P "${WORKSPACE}/scripts/Compile-RayTracing.cmake"
-  DEPENDS renderer/d3d12/ray_tracing.hlsl renderer/d3d12/ray_shine.hlsl renderer/d3d12/ray_tracing_common.hlsli scripts/Compile-RayTracing.cmake
+  DEPENDS renderer/d3d12/ray_tracing.hlsl renderer/d3d12/ray_shine.hlsl renderer/d3d12/ray_light.hlsl renderer/d3d12/ray_places.hlsli renderer/d3d12/ray_memory.hlsli renderer/d3d12/ray_tracing_common.hlsli scripts/Compile-RayTracing.cmake
   VERBATIM)
 target_sources(ironman_native_backend PRIVATE "${RAY_SHADERS}")
+# AMD FSR 3, from its source.
+set(FSR3 "${WORKSPACE}/renderer/d3d12/fsr3")
+set(FSR3_SHADERS "${CMAKE_BINARY_DIR}/fsr3_built.h")
+file(GLOB_RECURSE FSR3_SOURCES CONFIGURE_DEPENDS "${FSR3}/include/FidelityFX/gpu/*.h" "${FSR3}/shaders/*.hlsl")
+add_custom_command(OUTPUT "${FSR3_SHADERS}"
+  COMMAND "${CMAKE_COMMAND}" "-DDXC=${IRONMAN_DXC}" "-DSOURCE=${FSR3}" "-DOUTPUT=${FSR3_SHADERS}"
+    -P "${WORKSPACE}/scripts/Compile-Fsr3.cmake"
+  DEPENDS ${FSR3_SOURCES} scripts/Compile-Fsr3.cmake
+  VERBATIM)
+target_sources(ironman_native_backend PRIVATE "${FSR3_SHADERS}"
+  "${FSR3}/src/ffx_fsr3upscaler.cpp" "${FSR3}/src/ffx_object_management.cpp"
+  "${FSR3}/src/ffx_assert.cpp" "${FSR3}/src/ffx_message.cpp")
+target_include_directories(ironman_native_backend PRIVATE "${FSR3}/include" "${FSR3}/src")
+# ffx_util.h has std::popcount without the header for it.
+set_source_files_properties("${FSR3}/src/ffx_fsr3upscaler.cpp" "${FSR3}/src/ffx_object_management.cpp"
+  "${FSR3}/src/ffx_assert.cpp" "${FSR3}/src/ffx_message.cpp" PROPERTIES COMPILE_OPTIONS "-include;bit")
 target_include_directories(ironman_native_backend PRIVATE "${CMAKE_BINARY_DIR}")
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/renderer/d3d12/pipeline_contract.h" NATIVE_CACHE_SOURCE)
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/renderer/d3d12/pipeline_cache.h" NATIVE_CACHE_HEADER)

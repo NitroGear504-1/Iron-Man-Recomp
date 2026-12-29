@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Edits to the title's own menu scripts for the settings of the PC, in the front end and in the
 // pause menu: Resolution, Aspect Ratio, Frame Rate, V-Sync and Field of View in Settings >
-// Video, and Settings > Graphics with Draw Distance, Anti-Aliasing, Sharpening, Anisotropic
-// Filtering and Shadow Resolution. Settings > Ray Tracing has Ambient Occlusion, Sun Shadows and Reflections,
-// and is only there where the graphics card can do it.
+// Video, and Settings > Graphics with Draw Distance, Upscaling, Upscaling Quality,
+// Anti-Aliasing, Sharpening, Anisotropic Filtering and Shadow Resolution. Settings > Ray Tracing has Ambient Occlusion, Sun Shadows,
+// Reflections and Global Illumination, and is only there where the graphics card can do it.
 // The title's menu flow has a fixed set of pages, so Graphics and Cheats are the Video page
 // with other rows: _G.PC_page tells which one was chosen. The lists that lead to them are in
 // cheat_script.h.
@@ -22,7 +22,7 @@ inline constexpr std::string_view kRequest = "pcvideo:";
 
 // Display strings the title does not have. The scripts name them by id, like
 // every other string of the title.
-inline constexpr std::array<Label, 17> kLabels = {{
+inline constexpr std::array<Label, 20> kLabels = {{
     {"sPC_GRAPHICS", "GRAPHICS"},
     {"sPC_VIDEO_RESOLUTION", "RESOLUTION"},
     {"sPC_VIDEO_ASPECT", "ASPECT RATIO"},
@@ -34,7 +34,10 @@ inline constexpr std::array<Label, 17> kLabels = {{
     {"sPC_RAYS_OCCLUSION", "AMBIENT OCCLUSION"},
     {"sPC_RAYS_SHADOWS", "SUN SHADOWS"},
     {"sPC_RAYS_REFLECTIONS", "REFLECTIONS"},
+    {"sPC_RAYS_LIGHT", "GLOBAL ILLUMINATION"},
     {"sPC_VIDEO_DISTANCE", "DRAW DISTANCE"},
+    {"sPC_VIDEO_UPSCALING", "UPSCALING"},
+    {"sPC_VIDEO_UPSCALING_QUALITY", "UPSCALING QUALITY"},
     {"sPC_VIDEO_ANTIALIASING", "ANTI-ALIASING"},
     {"sPC_VIDEO_ANISOTROPY", "ANISOTROPIC FILTERING"},
     {"sPC_VIDEO_SHADOWS", "SHADOW RESOLUTION"},
@@ -87,6 +90,34 @@ inline constexpr std::string_view kRowOpen = R"lua(	self.settingKeyName = event.
 		local toggle = self.__entity:findChild("toggle").self
 		toggle.toggleTextChild.properties.String = toggle.togglers[self.inputEntity.self:GetSetting()]
 	end
+	-- With an upscaler, Anti-Aliasing has the name of that. What the player chose for it stays
+	-- as it is below that, for when there is none again.
+	self.PC_ShowUpscaler = function(self)
+		local row, from = _G.PC_smoothingRow, _G.PC_upscalerRow
+		if not row or not from then
+			return
+		end
+		local toggle, chosen = row.inputEntity.self, from.inputEntity.self
+		local index = chosen:GetSetting()
+		local on = index > 0
+		toggle.UpdateSetting = on and function() end or nil
+		toggle.toggleTextChild.properties.String = on and chosen.togglers[index] or toggle.togglers[toggle:GetSetting()]
+		for _, name in ipairs({"bumperLeft", "bumperRight"}) do
+			row.__entity:findChild("toggle"):findChild(name).properties.Color = on and SidecarUI_INVISIBLE or SidecarUI_VISIBLE
+		end
+	end
+	if _G.PC_smoothingRow == self then
+		local toggle = self.__entity:findChild("toggle")
+		toggle.self.UpdateSetting = nil
+		if not self.pcSlider then
+			toggle:findChild("bumperLeft").properties.Color = SidecarUI_VISIBLE
+			toggle:findChild("bumperRight").properties.Color = SidecarUI_VISIBLE
+		end
+		_G.PC_smoothingRow = nil
+	end
+	if _G.PC_upscalerRow == self then
+		_G.PC_upscalerRow = nil
+	end
 	self:PC_ShowSlider(self.settingKeyName == "PC/FieldOfView")
 	self.pcSetting = nil
 	if string.sub(self.settingKeyName, 1, 3) == "PC/" then
@@ -114,6 +145,12 @@ inline constexpr std::string_view kRowOpen = R"lua(	self.settingKeyName = event.
 		self.__entity:findChild("meter").properties.Color = SidecarUI_INVISIBLE
 		self.inputEntity.properties.SettingValue = self.originalValue
 		self.inputEntity.self.toggleTextChild.properties.String = self.inputEntity.self.togglers[self.originalValue]
+		if name == "Upscaling" then
+			_G.PC_upscalerRow = self
+		elseif name == "Antialiasing" then
+			_G.PC_smoothingRow = self
+		end
+		self:PC_ShowUpscaler()
 		return
 	end
 )lua";
@@ -163,6 +200,7 @@ inline constexpr std::string_view kRowDefault =
            "	if self.pcSetting then\n"                                                            \
            "		stringTable.lookup(\"pcvideo:preview \" .. self.pcSetting .. \" \" .. "             \
            "self.inputEntity.self:GetSetting())\n"                                               \
+           "		self:PC_ShowUpscaler()\n"                                                          \
            "		if self.pcSetting == \"FieldOfView\" then\n"                                       \
            "			self:PC_ShowDegrees()\n"                                                          \
            "			self:PC_WidenCamera()\n"                                                          \
@@ -187,8 +225,11 @@ inline constexpr std::array kFrontEndVideo = {
 					{"sPC_RAYS_OCCLUSION", "PC/RayTracing"},
 					{"sPC_RAYS_SHADOWS", "PC/RayShadows"},
 					{"sPC_RAYS_REFLECTIONS", "PC/RayReflections"},
+					{"sPC_RAYS_LIGHT", "PC/RayLight"},
 				} or _G.PC_page == "Graphics" and {
 					{"sPC_VIDEO_DISTANCE", "PC/Distance"},
+					{"sPC_VIDEO_UPSCALING", "PC/Upscaling"},
+					{"sPC_VIDEO_UPSCALING_QUALITY", "PC/UpscalingQuality"},
 					{"sPC_VIDEO_ANTIALIASING", "PC/Antialiasing"},
 					{"sPC_VIDEO_SHARPENING", "PC/Sharpening"},
 					{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
@@ -298,6 +339,8 @@ inline constexpr std::array kPauseVideo = {
 			self.settingsMenu.properties.MenuName = "sPC_GRAPHICS"
 			rows = {
 				{"sPC_VIDEO_DISTANCE", "PC/Distance"},
+				{"sPC_VIDEO_UPSCALING", "PC/Upscaling"},
+				{"sPC_VIDEO_UPSCALING_QUALITY", "PC/UpscalingQuality"},
 				{"sPC_VIDEO_ANTIALIASING", "PC/Antialiasing"},
 				{"sPC_VIDEO_SHARPENING", "PC/Sharpening"},
 				{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
@@ -309,6 +352,7 @@ inline constexpr std::array kPauseVideo = {
 				{"sPC_RAYS_OCCLUSION", "PC/RayTracing"},
 				{"sPC_RAYS_SHADOWS", "PC/RayShadows"},
 				{"sPC_RAYS_REFLECTIONS", "PC/RayReflections"},
+				{"sPC_RAYS_LIGHT", "PC/RayLight"},
 			}
 		elseif _G.PC_page == "Cheats" then
 			self.settingsMenu.properties.MenuName = "sPC_CHEATS"
@@ -339,8 +383,8 @@ inline constexpr std::array kPauseVideo = {
          "		brightnessChild.properties.Scale = vector2.new(0.35,0.35)\n"},
 };
 
-// The page of the front end has four rows. Pages with a fifth and a sixth have those from a
-// second one of the title's own blocks of four. That block is 80 or 128 high instead of 224,
+// The page of the front end has four rows. Pages with a fifth to a seventh have those from a
+// second one of the title's own blocks of four. That block is 80, 128 or 154 high instead of 224,
 // and its panel starts where the fourth row ends. The panel of the first block moves up to end
 // there: its height is animated, so it can not get smaller. The other rows and lines of the
 // second block are hidden, and what is in it keeps its size.
@@ -382,11 +426,13 @@ function Settings_callout:PC_SetRows(count)
 		more:findChild("settings_brightness").properties.Color = SidecarUI_INVISIBLE
 		self.menuItem5Child = more.self.menuItem1Child
 		self.menuItem6Child = more.self.menuItem2Child
+		self.menuItem7Child = more.self.menuItem3Child
 		self.pcMore = more
 	end
 	local more = self.pcMore
 	if extra > 0 then
-		local high = 48 * extra + 32
+		-- with three, the names of the buttons are close below
+		local high = 48 * extra + (extra > 2 and 10 or 32)
 		local size = high / 224
 		more.properties.Scale = vector2.new(1, size)
 		more.properties.Position = vector2.new(640, 206 + high / 2)
@@ -402,6 +448,7 @@ function Settings_callout:PC_SetRows(count)
 			row.properties.Position = vector2.new(0, top + 48 * i - 24)
 		end
 		more.self:PC_Decorate("horiz4", extra > 1, top + 48)
+		more.self:PC_Decorate("horiz3", extra > 2, top + 96)
 		more.self:PC_Decorate("horiz5", true, top + 48 * extra)
 	end
 	more.properties.Color = extra > 0 and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
