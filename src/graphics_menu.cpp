@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Changes the title's scripts while its packages load, and is the host side of
 // the Resolution, Aspect Ratio, Frame Rate, Draw Distance, Anti-Aliasing, Anisotropic Filtering
-// and Shadow Resolution rows in Settings > Video.
+// and Shadow Resolution rows in Settings > Video and Settings > Graphics.
 // video_menu_script.h and suit_script.h have the script side.
 #include "graphics_menu.h"
 
@@ -269,6 +269,7 @@ std::string Answer(std::string_view request) {
     rex::app::RequestShutdown(0);
     return "1";
   }
+  if (verb == "shoulders") return TurnControllerPicture(NextWord(request)) ? "1" : "0";
   if (verb == "ultimate") return HasUltimateSuit() ? "1" : "0";
   if (verb == "ultimatefilm") return HasUltimateFilm() ? "1" : "0";
   if (verb == "suit") return settings ? AnswerSuit(*settings, request) : "none";
