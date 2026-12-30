@@ -71,8 +71,12 @@ class MenuInput final : public rex::ui::IUIEventListener {
   bool missionIntro=false, hubMovie=false, hudSeen=false;
   scene::Clip lastClip=scene::Clip::None;
   int remainingTrace=0;
-  Clock::time_point lastMove{}, nextProbe{}, briefingClosed{}, traceEnd{};
+  Clock::time_point busySince{}, lastMove{}, nextProbe{}, briefingClosed{}, traceEnd{};
   float lastX=-1, lastY=-1;
+  // Where the mouse was when it last really moved, and when that was. A mouse that
+  // lies still must not move the rows of someone who uses a controller or the keys.
+  float restX=-1, restY=-1;
+  Clock::time_point movedAt{};
   unsigned lastWidth=0, lastHeight=0;
   Clock::time_point sceneEnd{};
   void InvalidatePointer() {
@@ -133,9 +137,12 @@ class MenuInput final : public rex::ui::IUIEventListener {
       EndScene();
     }
   }
-  bool ShowTabs() const {
-    return screen=="main" && ready && scene::Playing()==scene::Clip::None;
+  // The tabs stay in view while a native animation holds the menu's input,
+  // which is after every step in it. They only take clicks when it is over.
+  bool TabsVisible() const {
+    return screen=="main" && scene::Playing()==scene::Clip::None;
   }
+  bool ShowTabs() const { return TabsVisible() && ready; }
   void DropHover() {
     hover={};
     lastBand=0;
@@ -150,7 +157,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
   bool suppressed[256]{};
   bool refresh=false, failed=false;
   unsigned finger=rex::ui::TouchEvent::kPointerIDNone;
-  bool Editing() const { return screen=="keys4" || screen=="keys7"; }
+  bool Editing() const { return screen=="frontKeys" || screen=="pauseKeys"; }
   void ClearClicks() {
     panel={};
     requestedLink=Item::None;
@@ -211,7 +218,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
       return Prompt::None;
     }
     const bool pause=screen=="pause" || screen=="pauseList" ||
-        screen=="pauseRows" || screen=="keys7" || screen=="pauseMap" || screen=="pauseMapBack";
+        screen=="pauseRows" || screen=="pauseKeys" || screen=="pauseMap" || screen=="pauseMapBack";
     const bool settings=Editing() || screen=="rows" || screen=="pauseRows";
     if(std::abs(y-(pause?590:658))>23) return Prompt::None;
     const int offset=x-(pause?147:76);
@@ -232,10 +239,10 @@ class MenuInput final : public rex::ui::IUIEventListener {
     const int x=p.x,y=p.y;
     if(screen=="pause")
       return x>=160 && x<=632 && y>=164 && y<404 ? 1+(y-164)/48 : 0;
-    if(screen=="pauseList" || screen=="pauseRows" || screen=="keys7")
+    if(screen=="pauseList" || screen=="pauseRows" || screen=="pauseKeys")
       return x>=153 && x<=1150 && y>=212 && y<548 ? 1+(y-212)/48 : 0;
-    if(screen=="rows" || screen=="keys4")
-      return x>=210 && x<=1050 && y>=290 && y<(screen=="rows"?626:482) ? 1+(y-290)/48 : 0;
+    if(screen=="rows" || screen=="frontKeys")
+      return x>=210 && x<=1050 && y>=290 && y<626 ? 1+(y-290)/48 : 0;
     if(screen=="main" || screen=="settings" || screen=="front" || screen=="native") {
       const int left=(screen=="settings" || screen=="front")?500:127;
       // The selected tab stays at y=304. Settings can have eight tabs.
@@ -251,6 +258,8 @@ class MenuInput final : public rex::ui::IUIEventListener {
   void Motion(float x,float y,Clock::time_point now) {
     const auto size=session.input.GetPointer();
     if(!size.window_width || !size.window_height) return;
+    if(restX<0) { restX=x; restY=y; }
+    if(std::abs(x-restX)+std::abs(y-restY)>=4) { restX=x; restY=y; movedAt=now; }
     const bool moved=lastX!=x || lastY!=y || lastWidth!=size.window_width ||
                      lastHeight!=size.window_height;
     if(moved || resample) {
@@ -279,7 +288,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
       else if(band && (screen=="rows" || screen=="pauseRows" ||
                        (Editing() && band<=2))) {
         // Stepping across a settings row can enter a different arrow.
-        const bool paused=screen=="pauseRows" || screen=="keys7";
+        const bool paused=screen=="pauseRows" || screen=="pauseKeys";
         const int left=paused ? 789 : 686, right=paused ? 1150 : 1050;
         const int side=pos.x>=left-26 && pos.x<left+40 ? 1 : pos.x>=right-54 ? 2 : 0;
         hot=100+band*3+side;
@@ -287,6 +296,10 @@ class MenuInput final : public rex::ui::IUIEventListener {
     }
     if(Movie() || capture || !down.action.empty() ||
        finger!=rex::ui::TouchEvent::kPointerIDNone) return;
+    if(now-movedAt>std::chrono::milliseconds(1500)) {
+      lastBand=band;
+      return;
+    }
     if(!pending.empty() || refresh || menuWheel.Active()) {
       // Keep motion that came after an action until its final release.
       // A stationary pointer must not undo keyboard or wheel navigation.
@@ -416,12 +429,12 @@ class MenuInput final : public rex::ui::IUIEventListener {
   bool MainMenu() {
     std::lock_guard lock(mutex);
     SyncScene();
-    return ShowTabs();
+    return TabsVisible();
   }
   community::Panel PaintPanel(bool visible) {
     std::lock_guard lock(mutex);
     SyncScene();
-    const bool paint=visible && ShowTabs();
+    const bool paint=visible && TabsVisible();
     if(panel.painted!=paint) InvalidatePointer();
     if(!paint) { panel={}; requestedLink=Item::None; }
     panel.painted=paint;
@@ -569,7 +582,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
     const bool initial=screen=="native";
     if(kind!=screen) {
       // A parent can also see the event that opened the editor.
-      if(Editing() || kind=="keys4" || kind=="keys7") return "";
+      if(Editing() || kind=="frontKeys" || kind=="pauseKeys") return "";
       if(!initial || kind=="popup" || kind=="frontPopup" || kind=="frontExit" ||
          kind=="exitDialog" || kind=="returnDialog") ClearClicks();
       if(initial) { menuWheel.Clear(); down={}; }
@@ -580,8 +593,16 @@ class MenuInput final : public rex::ui::IUIEventListener {
     if(ready!=interactive) {
       REXLOG_INFO("IronMan: KBM09 {} input {}",screen,interactive?"ready":"busy");
       ready=interactive;
-      if(!ready) lastMove=Clock::now();
+      if(!ready) busySince=lastMove=Clock::now();
       InvalidatePointer();
+    }
+    // The native menu can come back from a page with its input still off.
+    // No animation of it takes this long, so nothing would turn it on again.
+    if(!ready && (screen=="main" || screen=="settings") &&
+       Clock::now()-busySince>std::chrono::milliseconds(700)) {
+      ready=true;
+      InvalidatePointer();
+      return "stuck";
     }
     if(!ready) {
       panel.tab=Item::None;
@@ -714,6 +735,8 @@ class MenuInput final : public rex::ui::IUIEventListener {
     }
     if(screen=="movie" && (action=="root" || action=="open" || action=="pause" || action=="mission")) EndScene();
     if(action=="reflow") {
+      // The menu has just turned its input on. It may not poll until the next button.
+      if(screen=="main" || screen=="settings") ready=true;
       // Only refresh a hover after native layout changes if the mouse
       // was the last input. Leave controller and wheel navigation alone.
       if(!Editing() && !Modal() && !Movie() && (lastBand || !ready)) {
@@ -765,7 +788,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
       rootOpen=false;
       editor.Stop(); ClearClicks(); screen.clear(); refresh=false;
     } else if(action=="start") {
-      screen=n==7?"keys7":"keys4";
+      screen=n==1?"pauseKeys":"frontKeys";
       confirmKey=session.current.keys[10]; // A / Select
       editor.Begin(session.current); failed=false; refresh=false; ClearClicks();
     } else if(action=="save") {
@@ -792,7 +815,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
       return session.input.VirtualKeyToString(key);
     }
     if(action=="save" || action=="cancel") {
-      editor.Stop(); ClearClicks(); refresh=false; screen=screen=="keys7"?"pauseList":"settings";
+      editor.Stop(); ClearClicks(); refresh=false; screen=screen=="pauseKeys"?"pauseList":"settings";
     }
     return "1";
   }

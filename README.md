@@ -126,6 +126,7 @@ runtime\
   game\          your extracted game, with game\Default.xex
   user\          saves and settings
   ps3-files\     optional, for the Ultimate suit
+  Suits\         optional, for suits of your own
 ```
 
 Put your game into `game` and start `IronMan.exe`. A path in `disc_path.txt` without a drive starts at the folder of `IronMan.exe`, so it stays right when the folder moves. A full path works too. To keep the saves you made with `Play.bat`, copy the contents of `runtime\user` in the project into this `user` folder.
@@ -135,6 +136,24 @@ Put your game into `game` and start `IronMan.exe`. A path in `disc_path.txt` wit
 ### Optional: Ultimate suit
 
 The Ultimate suit is only on the PlayStation 3 version. If you own that version, copy `IronMan_Ultimate.pkg` from `PS3_GAME/USRDIR` of your own disc into the [`ps3-files`](ps3-files/README.txt) folder. The game converts it at the next start and adds the suit to the suit selection menu. Without the file the suit is not listed. This project does not include any part of it.
+
+### Optional: films and pictures of your own for the suits
+
+In the suit selection menu Iron Monger shows the film and the picture of the Hulkbuster, and Titanium Man and the Mark I show those of the Classic Mark I. To show your own, put them in the folder with the game files. The game looks for them at the start.
+
+| Suit | Film | Picture |
+| --- | --- | --- |
+| Iron Monger | `EvolutionSuit_Monger.sfd` | `EvolutionSuit_Monger.png` |
+| Titanium Man | `EvolutionSuit_Titanium.sfd` | `EvolutionSuit_Titanium.png` |
+| Mark I | `EvolutionSuit_Escape.sfd` | `EvolutionSuit_Escape.png` |
+
+The other suits can have a picture too: `Default` (Mark III), `Flight` (Mark II), `Classic`, `TinCans` (Classic Mark I), `Extremis`, `Hulkbuster`, `SilverCenturion` and `Ultimate`. Names that start with `Evolution_Suit_`, like those of the game, also work.
+
+A picture is a PNG with a transparent background. It is shown in a space of 269 by 456 pixels, and any other size is made to fit.
+
+### Optional: suits of your own
+
+Every folder in [`Suits`](Suits/README.txt) with a changed suit package in it is one more suit in the suit selection menu, such as `Suits\GoldMarkI\IronMan_TinCanGold.pkg`. A `.txt` file next to it has the name and the description, and an `.ini` file the film for the menu, the stats and the special ability. The game reads the folder at the start and never changes your game files. It is the `Suits` folder next to `IronMan.exe`, or with `Play.bat` the one in the project. A `Suits` folder with the game files works too.
 
 ## Graphics settings
 
@@ -160,7 +179,7 @@ Open **Settings → Keyboard & Mouse** from the main menu or pause menu to chang
 - **Cancel a rebind** with right-click or by holding **Esc** for a second. A quick tap binds **Esc** instead.
 - **Save** with **Save and Return**, **Tab** or your current **A / Select** key (**Space** by default). Outside a rebind, **Esc** discards unsaved edits. **X** restores defaults in the editor.
 
-**F2** toggles mouse capture during gameplay. The mouse buttons stay mapped to RT and LT. You can change their keyboard alternatives. Function keys are reserved. Settings are saved in `IronMan.controls` next to the active configuration file.
+**F1** shows or hides a performance overlay with frame rate, CPU, RAM, GPU and VRAM use. **F2** toggles mouse capture during gameplay. The mouse buttons stay mapped to RT and LT. You can change their keyboard alternatives. Function keys are reserved. Settings are saved in `IronMan.controls` next to the active configuration file.
 
 ## Known limitations
 

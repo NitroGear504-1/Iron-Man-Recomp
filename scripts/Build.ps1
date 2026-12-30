@@ -30,7 +30,7 @@ if ($Clean -and (Test-Path -LiteralPath $buildDirectory)) {
         }
     }
     # The build folder can also be played from, so it can hold saves and a game.
-    foreach ($name in 'game', 'user', 'ps3-files') {
+    foreach ($name in 'game', 'user', 'ps3-files', 'Suits') {
         $kept = Join-Path $buildDirectory "runtime/$name"
         if (Get-ChildItem -LiteralPath $kept -Recurse -File -ErrorAction SilentlyContinue |
             Where-Object Name -ne 'README.txt' | Select-Object -First 1) {

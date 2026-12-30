@@ -76,24 +76,24 @@ inline constexpr std::array kFrontEndMenu = {
     Edit{R"lua(			elseif screenID == self.SCREENS.SettingsVideo then
 )lua",
          R"lua(			elseif screenID == self.SCREENS.SettingsVideo and _G.PC_page == "Keyboard" then
-				stringTable.lookup("pcvideo:edit start 4")
+				stringTable.lookup("pcvideo:edit start 0")
 				local page = self.settingsCalloutChild
 				if page.properties.MenuName then page.properties.MenuName = "sPC_KEYBOARD" end
 				page.self.pcKeyFirst = nil
 				page.self.pcKeyPage = true
 				page.self:SetPCList({
 					{"sPC_BIND0", "PC/Key0"}, {"sPC_BIND1", "PC/Key1"},
-					{"sPC_BIND2", "PC/Key2"}, {"sPC_BIND3", "PC/Key3"}
+					{"sPC_BIND2", "PC/Key2"}, {"sPC_BIND3", "PC/Key3"},
+					{"sPC_BIND4", "PC/Key4"}, {"sPC_BIND5", "PC/Key5"},
+					{"sPC_BIND6", "PC/Key6"}
 				})
 				page:findChild("settings_brightness").properties.Position = vector2.new(640,-1000)
 			elseif screenID == self.SCREENS.SettingsVideo and _G.PC_page == "Cheats" then
-				self.settingsCalloutChild.properties.ButtonName1 = "sPC_CHEAT_HEALTH"
-				self.settingsCalloutChild.properties.ButtonName2 = "sPC_CHEAT_ENERGY"
-				self.settingsCalloutChild.properties.ButtonName3 = "sPC_CHEAT_RELOAD"
-				self.settingsCalloutChild.properties.ButtonName4 = "sUI_GLOBALS_Empty"
-				self.settingsCalloutChild.self.menuItem1Child:SetSettingsWidget("PC/Health")
-				self.settingsCalloutChild.self.menuItem2Child:SetSettingsWidget("PC/Energy")
-				self.settingsCalloutChild.self.menuItem3Child:SetSettingsWidget("PC/Reload")
+				self.settingsCalloutChild.self:SetPCList({
+					{"sPC_CHEAT_HEALTH", "PC/Health"},
+					{"sPC_CHEAT_ENERGY", "PC/Energy"},
+					{"sPC_CHEAT_RELOAD", "PC/Reload"},
+				})
 				self.settingsCalloutChild:findChild("settings_brightness").properties.Position = vector2.new(640,-1000)
 
 			elseif screenID == self.SCREENS.SettingsVideo then

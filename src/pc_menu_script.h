@@ -65,7 +65,11 @@ local function PC04_keys(self, slots, action, hit)
       local label = "sPC_BIND" .. k
       local key = "PC/Key" .. k
       local item = self["menuItem" .. i .. "Child"]
-      if i > 5 then
+      if self.pcMore and i > 4 then
+        -- The front end has these rows from a second block of four.
+        self.pcMore.properties["ButtonName" .. i - 4] = label
+        item.properties.ButtonName = self.pcMore.properties["ButtonName" .. i - 4]
+      elseif i > 5 then
         self["pcName" .. i] = stringTable.lookup(label)
         item.properties.ButtonName = self["pcName" .. i]
       else
@@ -86,35 +90,6 @@ local function PC04_keys(self, slots, action, hit)
   self.pcKeyIndex = index
 end
 
--- Front-end tabs move behind a fixed selection bar. Preview the tab in
--- place, otherwise the list scrolls itself away from the pointer. Restore
--- the tab before any native navigation, animation or page transition.
-local function PC06_unmark(self)
-  local tab = self.pcHoverTab
-  if tab then
-    local p = tab.properties.Position
-    if p and p.x == self.pcHoverX + 12 then
-      tab.properties.Position = vector2.new(self.pcHoverX, p.y)
-    end
-    self.pcHoverTab = nil
-  end
-end
-
-local function PC06_mark(self, tab)
-  -- A native animation can rewrite Position without changing the tab.
-  if tab and tab == self.pcHoverTab then
-    local p = tab.properties.Position
-    if p and p.x == self.pcHoverX + 12 and p.y == self.pcHoverY then return end
-  end
-  PC06_unmark(self)
-  if not tab or not tab.properties or not vector2 then return end
-  local p = tab.properties.Position
-  if not p then return end
-  self.pcHoverX, self.pcHoverY = p.x, p.y
-  self.pcHoverTab = tab
-  tab.properties.Position = vector2.new(p.x + 12, p.y)
-end
-
 -- Prefer the same focus routine as the D-pad. A State of zero can
 -- leave the previous highlight drawn, even when the property reads zero.
 local function PC07_pause(self, i, item)
@@ -123,15 +98,11 @@ local function PC07_pause(self, i, item)
   local focus = self.pcFocusMethod and self[self.pcFocusMethod]
   if focus and pcall then
     local ok = pcall(focus, self, i)
-    if ok and self.currentSelection == i then
-      PC06_unmark(self)
-      return
-    end
+    if ok and self.currentSelection == i then return end
   end
   local previous = old and self.__entity:findChild("menuItem" .. old)
-  local changed = false
   if previous and pcall then
-    changed = pcall(function()
+    pcall(function()
       if not self.pcFocusOn then
         local active, idle = previous.properties.State, item.properties.State
         self.pcFocusOn = active and active ~= 0 and active ~= idle and active or 1
@@ -154,7 +125,6 @@ local function PC07_pause(self, i, item)
       item.properties.State = self.pcFocusOn
     end)
   end
-  if changed then PC06_unmark(self) else PC06_mark(self, item) end
   self.currentSelection = i
 end
 
@@ -183,8 +153,8 @@ local function PC04_poll(self, kind, pad)
       kind = "pauseList"
     elseif _G.PC_page == "Keyboard" and (self.pcKeyPage or
            (setting and string.sub(setting,1,6) == "PC/Key")) then
-      slots = kind == "rows" and 4 or 7
-      kind = "keys" .. slots
+      slots = 7
+      kind = kind == "rows" and "frontKeys" or "pauseKeys"
       keyPage = true
     end
   end
@@ -201,12 +171,21 @@ local function PC04_poll(self, kind, pad)
   elseif popup then target = front and "frontPopup" or "popup" end
   local blocked = not popup and not keyPage and self.allowInput == false
   local event = stringTable.lookup("pcvideo:poll " .. target .. (blocked and " busy" or ""))
-  local hover = string.sub(event,1,6) == "hover "
-  if popup or blocked then
-    PC06_unmark(self)
-    return "",nil
+  if event == "stuck" then
+    stringTable.lookup("pcvideo:note KBM09 " .. target .. " input was off, state=" .. tostring(self.__entity.properties.State) ..
+      " animation=" .. tostring(self.currentAnimation) .. " playing=" .. tostring(self.sidecarAnimationHook and self.sidecarAnimationHook.isPlaying) ..
+      " row=" .. tostring(self.currentMenuItem) .. "/" .. tostring(self.nextMenuItem))
+    -- Finish the step that did not end, if there was one.
+    local next = self.nextMenuItem
+    if type(next) == "number" and next >= 1 and next <= (self.pcRowCount or self.numMenuItems or 0) then
+      self.currentMenuItem = next
+    end
+    self.allowInput = true
+    blocked = false
+    event = ""
   end
-  if not hover and event ~= "" then PC06_unmark(self) end
+  local hover = string.sub(event,1,6) == "hover "
+  if popup or blocked then return "",nil end
   if event == "leave" then return "handled",nil end
   if event == "" and not keyPage then return "", nil end
   local hit = nil
@@ -214,8 +193,8 @@ local function PC04_poll(self, kind, pad)
   local _, _, sx, sy = string.find(event, hover and "^hover (%d+) (%d+)$" or "^click (%d+) (%d+)$")
   if sx then
     local x, y = tonumber(sx), tonumber(sy)
-    local paused = kind == "pauseRows" or kind == "keys7" or kind == "pauseList"
-    local frontRows = kind == "keys4" or kind == "rows"
+    local paused = kind == "pauseRows" or kind == "pauseKeys" or kind == "pauseList"
+    local frontRows = kind == "frontKeys" or kind == "rows"
     action = ""
     if paused or frontRows then
       local xmin, xmax = 210, 1050
@@ -251,10 +230,9 @@ local function PC04_poll(self, kind, pad)
         local n = choice + math.floor((y - 304 + 19) / 38)
         local count = self.pcRowCount or math.min(6,self.buttonGroup.numChildren or 6)
         if n >= 1 and n <= count then
-          local tab = self.buttonGroup:findChild("menutab" .. n)
+          local tab = self.PC_Tab and self:PC_Tab(n) or self.buttonGroup:findChild("menutab" .. n)
           if tab and tab.self.active ~= false and n > choice - 6 then
             if hover then
-              PC06_mark(self, tab)
               stringTable.lookup("pcvideo:note KBM09 focus " .. kind .. " " .. n)
               return "handled",nil
             end
@@ -279,7 +257,6 @@ local function PC04_poll(self, kind, pad)
           -- later tick. Store the clicked row before running the native branch.
           PC07_pause(self,i,item)
           if hover then return "handled",nil end
-          PC06_unmark(self)
           action,hit = "accept",i
           stringTable.lookup("pcvideo:note KBM09 pause row " .. i)
         else
@@ -292,13 +269,18 @@ local function PC04_poll(self, kind, pad)
     if kind == "main" or kind == "settings" then
       stringTable.lookup("pcvideo:note KBM09 outside " .. kind .. " selected=" .. tostring(choice))
     end
-    PC06_unmark(self)
     return "handled",nil
   end
   if keyPage then
     if action == "" and pad then
       if pad:binaryChannelChanged(_G.CancelKey) == 1 then action = "back"
-      elseif pad:binaryChannelChanged(_G.AcceptKey) == 1 then action = "save" end
+      elseif pad:binaryChannelChanged(_G.AcceptKey) == 1 then action = "save"
+      elseif pad:binaryChannelChanged(_G.Keys.PS2SQUARE) == 1 then action = "reset"
+      elseif pad:binaryChannelChanged(_G.Keys.PS2DY) == 1 then
+        action = pad:channel(_G.Keys.PS2DY) < 0 and "down" or "up"
+      elseif pad:binaryChannelChanged(_G.Keys.PS2DX) == 1 then
+        action = pad:channel(_G.Keys.PS2DX) < 0 and "left" or "right"
+      end
     end
     PC04_keys(self,slots,action,hit)
     return "handled",nil
@@ -441,7 +423,6 @@ inline int AttachMenuInput(std::string_view start,std::string& source) {
       accepts|=action=="accept";
       cancels|=action=="back";
       auto replacement="(pc04Action == \""+action+"\" and 1 or "+expr+")";
-      if(kind=="front" || kind=="pause") replacement="pc06Pad("+replacement+")";
       if(kind=="pause" && (action=="up" || action=="down"))
         replacement="(pc04Hit and 0 or "+replacement+")";
       body.replace(at,expr.size(),replacement);
@@ -492,13 +473,6 @@ inline int AttachMenuInput(std::string_view start,std::string& source) {
       if(source.find(".properties.State = 2")!=source.npos ||
          source.find(".properties.State=2")!=source.npos)
         prefix="\n  self.pcFadeState = 2\n"+prefix;
-    }
-    if(kind=="front" || kind=="pause") {
-      prefix+=R"lua(  local function pc06Pad(value)
-    if value == 1 then PC06_unmark(self) end
-    return value
-  end
-)lua";
     }
     source.replace(head+1,end-head-1,prefix+body);
     begin=head+1+prefix.size()+body.size();

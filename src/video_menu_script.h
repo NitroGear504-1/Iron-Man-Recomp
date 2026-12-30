@@ -364,7 +364,7 @@ inline constexpr std::array kPauseVideo = {
 			{"sUI_SETTINGS_VideoMenu_ButtonName1", "Video/Brightness"},
 		}
 		if _G.PC_page == "Keyboard" then
-			stringTable.lookup("pcvideo:edit start 7")
+			stringTable.lookup("pcvideo:edit start 1")
 			self.settingsMenu.properties.MenuName = "sPC_KEYBOARD"
 			self.settingsMenu.self.pcKeyFirst = nil
 			self.settingsMenu.self.pcKeyPage = true
@@ -431,13 +431,23 @@ inline constexpr std::string_view kMoreRows = R"lua(function Settings_callout:Se
 		owner.properties[name] = item[1]
 		local row = self["menuItem" .. i .. "Child"]
 		row.properties.ButtonName = owner.properties[name]
+		self:PC_ClearRow(row)
+		row.self.settingKeyName = item[2]
 		row:SetSettingsWidget(item[2])
 	end
 	for i = #list + 1, 4 do
 		self.__entity.properties["ButtonName" .. i] = "sUI_GLOBALS_Empty"
 		self["menuItem" .. i .. "Child"].properties.ButtonName = self.__entity.properties["ButtonName" .. i]
+		self:PC_ClearRow(self["menuItem" .. i .. "Child"])
 	end
 	self.pcPlaced = true
+end
+
+-- A row takes its setting a little after it is asked to. What the last page had
+-- in it must not show until then.
+function Settings_callout:PC_ClearRow(row)
+	row:findChild("meter").properties.Color = SidecarUI_INVISIBLE
+	row:findChild("toggle").properties.Color = SidecarUI_INVISIBLE
 end
 
 function Settings_callout:PC_SetRows(count)

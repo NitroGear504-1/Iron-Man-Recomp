@@ -45,6 +45,7 @@
 #include "reactor_script.h"
 #include "renderer/d3d12/bridge.h"
 #include "screen_shape.h"
+#include "suit_pictures.h"
 #include "suit_script.h"
 #include "video_menu_script.h"
 #include "warm_files.h"
@@ -257,9 +258,48 @@ std::string_view NextWord(std::string_view& text) {
 // some levels bring their own.
 std::atomic<bool> titanium_worn{false};
 
+// The suits of the player: "mod count", "mod worn", which is a number or none, and
+// "mod name|base|picture|ability|package|film <number>", or one of kSuitParts, which
+// gives the suit that it is from. With Stat after the part it is the number for the
+// menu, or nothing, and with Scale how much stronger the part is.
+std::string AnswerMod(const GameSettings& settings, std::string_view request) {
+  const std::string_view verb = NextWord(request);
+  const std::vector<AddedSuitMod>& mods = SuitMods();
+  if (verb == "count") return std::to_string(mods.size());
+  if (verb == "worn") {
+    const std::string folder(settings.suit_mod.Get());
+    for (size_t i = 0; i < mods.size(); ++i)
+      if (!folder.empty() && mods[i].folder == folder) return std::to_string(i);
+    return "none";
+  }
+  const std::string_view number = NextWord(request);
+  size_t index = mods.size();
+  std::from_chars(number.data(), number.data() + number.size(), index);
+  if (index >= mods.size()) return "";
+  const AddedSuitMod& mod = mods[index];
+  for (size_t i = 0; i < kSuitParts.size(); ++i)
+    if (verb.starts_with(kSuitParts[i])) {
+      const std::string_view what = verb.substr(kSuitParts[i].size());
+      if (what == "Stat") return mod.stats[i] ? std::to_string(mod.stats[i]) : "";
+      if (what == "Scale") return std::to_string(SuitScale(mod, i));
+      return mod.parts[i];
+    }
+  return verb == "name"      ? mod.name
+         : verb == "base"    ? mod.base
+         : verb == "picture" ? mod.picture
+         : verb == "ability" ? mod.ability
+         : verb == "package" ? mod.title_package
+         : verb == "film"    ? mod.title_film
+                             : "";
+}
+
 // The two bosses as suits: "suit get", "suit set <name>|none", "suit has <name>"
 // and "suit unlock <name>", which answers 1 when it was locked until now.
+// "suit film <name>" is the player's own film for the menu, or nothing.
+// "suit picture <name>" draws the player's own picture, see suit_pictures.h.
 // "suit worn <name>|none" tells what the level is loaded with, "suit worn" asks.
+// "suit set pcmod<number>" is for a suit of the player, which takes the place of
+// a boss.
 std::string AnswerSuit(GameSettings& settings, std::string_view request) {
   const std::string_view verb = NextWord(request), name = NextWord(request);
   const auto made = [](std::string_view suit) {
@@ -269,14 +309,28 @@ std::string AnswerSuit(GameSettings& settings, std::string_view request) {
     const std::string suit(settings.suit.Get());
     return made(suit) ? suit : "none";
   }
+  if (verb == "film") return SuitFilmOf(name);
+  if (verb == "picture") return DrawSuitPicture(name) ? "1" : "0";
   if (verb == "worn") {
     if (name.empty()) return titanium_worn ? "titaniumsuit" : "none";
     titanium_worn = name == "titaniumsuit";
     return "1";
   }
   if (verb == "set") {
-    if (settings.suit.Get() == name) return "1";
-    if (!settings.suit.Set(rex::SettingLayer::kRuntime, std::string(name))) return "0";
+    std::string mod;
+    if (name.starts_with("pcmod")) {
+      const std::string_view number = name.substr(5);
+      size_t index = SuitMods().size();
+      std::from_chars(number.data(), number.data() + number.size(), index);
+      if (index >= SuitMods().size()) return "0";
+      mod = SuitMods()[index].folder;
+    }
+    const std::string boss(mod.empty() ? name : std::string_view("none"));
+    if (settings.suit.Get() == boss && settings.suit_mod.Get() == mod) return "1";
+    if (!settings.suit.Set(rex::SettingLayer::kRuntime, boss) ||
+        !settings.suit_mod.Set(rex::SettingLayer::kRuntime, mod))
+      return "0";
+    REXLOG_INFO("IronMan: suit chosen, {}", mod.empty() ? boss : "Suits\\" + mod);
     Save();
     return "1";
   }
@@ -292,7 +346,7 @@ std::string AnswerSuit(GameSettings& settings, std::string_view request) {
 }
 
 // Answers "get|default|count <row>", "label|set|preview <row> <index>",
-// "cheat Health|Energy|Reload", "notice", "flat", "quit", "ultimate", "ultimatefilm" and "suit ...". "note <text>" writes to the log.
+// "cheat Health|Energy|Reload", "notice", "flat", "quit", "ultimate", "ultimatefilm", "mod ..." and "suit ...". "note <text>" writes to the log.
 std::string Answer(std::string_view request) {
   GameSettings* settings = game_settings.load(std::memory_order_acquire);
   const std::string_view verb = NextWord(request);
@@ -340,6 +394,7 @@ std::string Answer(std::string_view request) {
   if (verb == "shoulders") return TurnControllerPicture(NextWord(request)) ? "1" : "0";
   if (verb == "ultimate") return HasUltimateSuit() ? "1" : "0";
   if (verb == "ultimatefilm") return HasUltimateFilm() ? "1" : "0";
+  if (verb == "mod") return settings ? AnswerMod(*settings, request) : "none";
   if (verb == "suit") return settings ? AnswerSuit(*settings, request) : "none";
   const std::string_view row = NextWord(request);
   if (row.starts_with("Key")) {
@@ -483,12 +538,17 @@ std::string Answer(std::string_view request) {
 
 // One string table entry for each label, in the form the title's table holds:
 // two header words, the distance to the text, the id hash, the length, the text.
+// The labels of the suits of the player come after the others.
 uint32_t LabelEntry(uint8_t* base, size_t index) {
   static std::mutex mutex;
-  static std::array<uint32_t, kLabels.size()> entries{};
+  static std::vector<uint32_t> entries;
   std::lock_guard lock(mutex);
+  if (entries.size() <= index) entries.resize(index + 1);
   if (!entries[index]) {
-    const Label& label = kLabels[index];
+    const bool own = index < kLabels.size();
+    const std::string id = own ? "" : "sPC_MOD_" + std::to_string(index - kLabels.size());
+    const Label label =
+        own ? kLabels[index] : Label{id, SuitMods()[index - kLabels.size()].description};
     const uint32_t entry = Allocate(uint32_t(label.text.size()) + 32);
     if (!entry) return 0;
     Store(base, entry, 0);
@@ -603,9 +663,10 @@ REX_HOOK_RAW(sub_822715C8) {
   __imp__sub_822715C8(ctx, base);
   if (ctx.r3.u32) return;
   static const auto hashes = [] {
-    std::array<uint32_t, ironman::kLabels.size()> out{};
-    for (size_t i = 0; i < out.size(); ++i)
-      out[i] = ironman::HashStringId(ironman::kLabels[i].id);
+    std::vector<uint32_t> out;
+    for (const auto& label : ironman::kLabels) out.push_back(ironman::HashStringId(label.id));
+    for (size_t i = 0; i < ironman::SuitMods().size(); ++i)
+      out.push_back(ironman::HashStringId("sPC_MOD_" + std::to_string(i)));
     return out;
   }();
   for (size_t i = 0; i < hashes.size(); ++i) {

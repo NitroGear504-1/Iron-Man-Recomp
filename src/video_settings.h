@@ -73,6 +73,8 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, suit, "none",
               "The boss suit that is worn in place of the suit that the save game names",
               rex::Allowed("none", "mongersuit", "titaniumsuit"));
+  REX_SETTING(std::string, suit_mod, "",
+              "The folder in Suits whose suit is worn in place of the one that the save game names");
   REX_SETTING(bool, unlocked_mongersuit, false, "Iron Monger is unlocked, by the Long Beach mission");
   REX_SETTING(bool, unlocked_titaniumsuit, false, "Titanium Man is unlocked, by the mission On Defense");
   REX_SETTING(rex::i32, video_brightness, 100, "Brightness in percent", rex::Range{50, 200});

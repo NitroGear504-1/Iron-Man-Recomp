@@ -126,7 +126,7 @@ template<class State> inline void PollEditorWake(State& state) {
     return;
   }
   if(elapsed<0 || (elapsed/40)%2) return;
-  state.gamepad.buttons=std::uint16_t(0x0002); // D-pad down, never accept or cancel
+  state.gamepad.buttons=std::uint16_t(0x8000); // Y, which the page does nothing with
   state.packet_number=std::uint32_t(state.packet_number)^0x80000000u;
 }
 } // namespace ironman::controls

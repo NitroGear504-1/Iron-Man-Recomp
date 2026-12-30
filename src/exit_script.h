@@ -19,14 +19,27 @@ inline constexpr std::array<Label, 4> kLabels = {{
 // The title animates six positions. Shift the rows for later selections
 // and reuse the 5-to-6 and 6-to-5 animations in either direction.
 inline constexpr std::array kMainMenu = {
+    Edit{"self.buttonGroup:findChild(\"menutab\" .. i)", "self:PC_Tab(i)", true},
+    Edit{"self.buttonGroup:findChild(\"menutab\" .. self.currentMenuItem)", "self:PC_Tab(self.currentMenuItem)", true},
+    // The title turns the input back on after this loop. Should a row fail, the menu must still
+    // take input, and the log says which row it was.
     Edit{"		for i = 1, self.buttonGroup.numChildren do",
-         "		self:PC_AddRows()\n		for i = 1, self.buttonGroup.numChildren do"},
+         "		self:PC_AddRows()\n"
+         "		local pcRow = 0\n"
+         "		local pcDone, pcWhy = pcall(function()\n"
+         "		for i = 1, self.pcRowCount or 6 do\n"
+         "			pcRow = i"},
     Edit{"			local stringID = self.__entity.properties[\"ButtonName\" .. i];\n",
          "			local stringID = i > 6 and stringTable.lookup(self:PC_RowLabel(i)) or self.__entity.properties[\"ButtonName\" .. i];\n"},
     Edit{R"lua(		if propValue == 1 then
 			self.upArrow.properties.State = self.upArrow.properties.State
 )lua",
          R"lua(		self:PC_ShowRows(self.currentMenuItem)
+		end)
+		if not pcDone then
+			stringTable.lookup("pcvideo:note menu row " .. pcRow .. " of " .. tostring(self.pcRowCount) .. ", children " .. tostring(self.buttonGroup.numChildren) .. ": " .. tostring(pcWhy))
+			self.numMenuItems = self.pcRowCount or 6
+		end
 		if propValue == 1 then
 			self:PC_StartupBrightness()
 			self.upArrow.properties.State = self.upArrow.properties.State
@@ -90,12 +103,17 @@ function menu:PC_StartupBrightness()
 	if not pcall then return end
 	owner.pcBrightnessDone = true
 	local ok, value = pcall(function()
-		item:SetSettingsWidget("Video/Brightness")
 		local row = item.self
+		-- The row takes its setting a little later, so this is for the next try. Asking
+		-- again then would show the meter after it is hidden below.
+		if row and row.settingKeyName ~= "Video/Brightness" then item:SetSettingsWidget("Video/Brightness") end
 		if not row or row.settingKeyName ~= "Video/Brightness" or not row.inputEntity or not row.inputEntity.self then return nil end
 		local current = row.inputEntity.self:GetSetting()
 		if type(current) ~= "number" then return nil end
 		row:SendEventToFlowMgr({settingKeyName = row.settingKeyName, settingValue = current, value = current})
+		-- The first page that opens has this row too, and must not show the meter.
+		row.__entity:findChild("meter").properties.Color = SidecarUI_INVISIBLE
+		row.settingKeyName = ""
 		return current
 	end)
 	if ok and value == nil and not owner.pcBrightnessRetried then
@@ -110,6 +128,12 @@ function menu:PC_StartupBrightness()
 	end
 end
 
+-- No two entities can be created with the same name, so the extra rows of the
+-- main menu and of the settings list, which are both there, have their own.
+function menu:PC_Tab(i)
+	return self.pcTabs and self.pcTabs[i] or self.buttonGroup:findChild("menutab" .. i)
+end
+
 function menu:PC_AddRows(forceSettings)
 	local screens = self.menuSystemParent.self.SCREENS
 	local main = not forceSettings and self.screenType == screens.MainMenu
@@ -122,18 +146,28 @@ function menu:PC_AddRows(forceSettings)
 		stringTable.lookup("pcvideo:edit open")
 	end
 	for i = 7, 8 do
-		local id = "menutab" .. i
-		local row = self.buttonGroup:findChild(id)
+		local row = self:PC_Tab(i)
 		if i <= (self.pcRowCount or 0) then
 			if not row then
-				row = _createEntity("menuTab", nil, id)
-				if row then self.buttonGroup:addChild(row) end
+				row = _createEntity("menuTab", nil, (settings and "pcSettingsTab" or "pcMainTab") .. i)
+				if row then
+					self.buttonGroup:addChild(row)
+					self.pcTabs = self.pcTabs or {}
+					self.pcTabs[i] = row
+				else
+					stringTable.lookup("pcvideo:note menu row " .. i .. " was not created")
+				end
 			end
 			if row then
 				row.properties.Size = vector2.new(330, 38)
 				row.properties.Position = vector2.new(0, 38 * (i - (self.pcOffset or 0)) - 99)
 				row.self:EnableMenuItem()
 				row.properties.Color = SidecarUI_VISIBLE
+				-- Until it has a text, a row says UNKNOWN.
+				local ok, why = pcall(function() row.self:SetText(stringTable.lookup(self:PC_RowLabel(i))) end)
+				if not ok then
+					stringTable.lookup("pcvideo:note menu row " .. i .. " text: " .. tostring(why))
+				end
 			end
 		elseif row then
 			row.self.active = false
@@ -145,7 +179,7 @@ end
 function menu:PC_PlaceRows(offset, groupY)
 	self.pcOffset = offset
 	for i = 1, self.pcRowCount or 6 do
-		local row = self.buttonGroup:findChild("menutab" .. i)
+		local row = self:PC_Tab(i)
 		if row then row.properties.Position = vector2.new(0, 38 * (i - offset) - 99) end
 	end
 	self.buttonGroup.properties.Position = vector2.new(165, groupY)
@@ -154,7 +188,7 @@ end
 function menu:PC_ShowRows(choice)
 	if not self.pcRowCount or not choice then return end
 	for i = 1, 2 do
-		local row = self.buttonGroup:findChild("menutab" .. i)
+		local row = self:PC_Tab(i)
 		row.properties.Color = i <= choice - 6 and SidecarUI_INVISIBLE or SidecarUI_VISIBLE
 	end
 end
