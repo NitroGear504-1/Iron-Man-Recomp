@@ -17,6 +17,8 @@
 #include <rex/logging/log_category.h>
 #include <rex/ppc/hook.h>
 
+#include "suit_pictures.h"
+
 namespace ironman {
 namespace {
 
@@ -134,6 +136,7 @@ void Show(const Loaded& icon) {
 void Created(uint8_t* base, uint32_t texture, uint32_t name_address) {
   if (!name_address) return;
   const std::string_view name(reinterpret_cast<const char*>(REX_RAW_ADDR(name_address)));
+  SuitTextureCreated(base, texture, name);
   for (Picture& picture : pictures) {
     if (name != picture.name) continue;
     std::lock_guard lock(mutex);
@@ -169,6 +172,7 @@ void Changed(uint32_t texture) {
 }
 
 void Deleted(uint32_t texture) {
+  SuitTextureDeleted(texture);
   std::lock_guard lock(mutex);
   for (Picture& picture : pictures)
     if (picture.texture == texture) picture.texture = 0;

@@ -45,6 +45,7 @@
 #include "reactor_script.h"
 #include "renderer/d3d12/bridge.h"
 #include "screen_shape.h"
+#include "suit_pictures.h"
 #include "suit_script.h"
 #include "video_menu_script.h"
 #include "warm_files.h"
@@ -295,6 +296,7 @@ std::string AnswerMod(const GameSettings& settings, std::string_view request) {
 // The two bosses as suits: "suit get", "suit set <name>|none", "suit has <name>"
 // and "suit unlock <name>", which answers 1 when it was locked until now.
 // "suit film <name>" is the player's own film for the menu, or nothing.
+// "suit picture <name>" draws the player's own picture, see suit_pictures.h.
 // "suit worn <name>|none" tells what the level is loaded with, "suit worn" asks.
 // "suit set pcmod<number>" is for a suit of the player, which takes the place of
 // a boss.
@@ -308,6 +310,7 @@ std::string AnswerSuit(GameSettings& settings, std::string_view request) {
     return made(suit) ? suit : "none";
   }
   if (verb == "film") return SuitFilmOf(name);
+  if (verb == "picture") return DrawSuitPicture(name) ? "1" : "0";
   if (verb == "worn") {
     if (name.empty()) return titanium_worn ? "titaniumsuit" : "none";
     titanium_worn = name == "titaniumsuit";

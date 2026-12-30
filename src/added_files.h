@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,6 +37,9 @@ bool HasBossSuit(int boss);
 // EvolutionSuit_Monger.sfd, EvolutionSuit_Titanium.sfd or EvolutionSuit_Escape.sfd
 // in the folder of the title. Empty without one.
 std::string SuitFilmOf(std::string_view suit);
+
+// The player's own picture, such as EvolutionSuit_Monger.png, for any of the suits.
+std::filesystem::path SuitPictureOf(std::string_view suit);
 
 // A suit of the player, and its files as the title sees them on d:, the package
 // without .pkg. The film can be empty.

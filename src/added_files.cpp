@@ -50,18 +50,25 @@ constexpr BossSuit kBosses[] = {
      "IronMan_Titanium.txt", "TinCan"},
 };
 
-// Suits that show the film of another suit in the menu, unless the player has one
-// for them. The second name is written like those of the title.
-struct SuitFilm {
+// What the player's own film and picture of a suit in the menu are called, after
+// EvolutionSuit_, or Evolution_Suit_ like those of the title. The title has films
+// of its own for most suits. The others show that of another one.
+struct SuitNames {
   std::string_view suit;  // Its name in the scripts.
-  const char* names[2];
+  const char* name;
+  bool has_film;
 };
-constexpr SuitFilm kSuitFilms[] = {
-    {"mongersuit", {"EvolutionSuit_Monger.sfd", "Evolution_Suit_Monger.sfd"}},
-    {"titaniumsuit", {"EvolutionSuit_Titanium.sfd", "Evolution_Suit_Titanium.sfd"}},
-    {"escapesuit", {"EvolutionSuit_Escape.sfd", "Evolution_Suit_Escape.sfd"}},
+constexpr SuitNames kSuitNames[] = {
+    {"defaultsuit", "Default", true},     {"flightsuit", "Flight", true},
+    {"classicsuit", "Classic", true},     {"tinsuit", "TinCans", true},
+    {"extremissuit", "Extremis", true},   {"hulksuit", "Hulkbuster", true},
+    {"silversuit", "SilverCenturion", true}, {"ultimatesuit", "Ultimate", true},
+    {"escapesuit", "Escape", false},      {"mongersuit", "Monger", false},
+    {"titaniumsuit", "Titanium", false},
 };
-std::atomic<const char*> suit_films[std::size(kSuitFilms)]{};
+// These do not change after AddFiles.
+std::string suit_films[std::size(kSuitNames)];
+fs::path suit_pictures[std::size(kSuitNames)];
 
 std::atomic<bool> ultimate_suit{false}, ultimate_film{false};
 std::atomic<bool> boss_suits[2]{};
@@ -229,13 +236,23 @@ void AddFiles(rex::filesystem::IFileSystem& files) {
                  added = Folder("IRONMAN_ADDED_FILES");
   if (game.empty() || added.empty()) return;
   AddSuitMods(files, game, added);
-  for (size_t i = 0; i < std::size(kSuitFilms); ++i) {
-    const char* found = nullptr;
-    for (const char* name : kSuitFilms[i].names)
-      if (!found && IsFile(game / name)) found = name;
-    suit_films[i] = found;
-    REXLOG_INFO("IronMan: film of {} in the menu: {}", kSuitFilms[i].suit,
-                found ? found : "that of another suit");
+  for (size_t i = 0; i < std::size(kSuitNames); ++i) {
+    const SuitNames& suit = kSuitNames[i];
+    suit_films[i].clear();
+    suit_pictures[i].clear();
+    for (const char* start : {"EvolutionSuit_", "Evolution_Suit_"}) {
+      const std::string name = std::string(start) + suit.name;
+      if (!suit.has_film && suit_films[i].empty() && IsFile(game / (name + ".sfd")))
+        suit_films[i] = name + ".sfd";
+      if (suit_pictures[i].empty() && IsFile(game / (name + ".png")))
+        suit_pictures[i] = game / (name + ".png");
+    }
+    if (!suit.has_film)
+      REXLOG_INFO("IronMan: film of {} in the menu: {}", suit.suit,
+                  suit_films[i].empty() ? "that of another suit" : suit_films[i]);
+    if (!suit_pictures[i].empty())
+      REXLOG_INFO("IronMan: picture of {} in the menu: {}", suit.suit,
+                  rex::string::PathToUTF8(suit_pictures[i].filename()));
   }
   bool ultimate = false, bosses[2]{};
   if (ps3.empty() || !IsFile(ps3 / kSuit)) {
@@ -277,9 +294,12 @@ void AddFiles(rex::filesystem::IFileSystem& files) {
 
 bool HasBossSuit(int boss) { return boss >= 0 && boss < 2 && boss_suits[boss]; }
 std::string SuitFilmOf(std::string_view suit) {
-  for (size_t i = 0; i < std::size(kSuitFilms); ++i)
-    if (const char* film = suit_films[i]; film && kSuitFilms[i].suit == suit) return film;
-  return "";
+  const auto found = std::ranges::find(kSuitNames, suit, &SuitNames::suit);
+  return found == std::end(kSuitNames) ? "" : suit_films[found - kSuitNames];
+}
+fs::path SuitPictureOf(std::string_view suit) {
+  const auto found = std::ranges::find(kSuitNames, suit, &SuitNames::suit);
+  return found == std::end(kSuitNames) ? fs::path{} : suit_pictures[found - kSuitNames];
 }
 const std::vector<AddedSuitMod>& SuitMods() { return suit_mods; }
 bool HasUltimateSuit() { return ultimate_suit; }

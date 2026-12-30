@@ -283,6 +283,13 @@ inline constexpr std::array kSuitScreen = {
 		end
 	end
 )lua"},
+    Edit{R"lua(	local imageName = SUIT_STATIC_IMAGE_PREFIX .. entityName
+)lua",
+         R"lua(	local imageName = SUIT_STATIC_IMAGE_PREFIX .. entityName
+	if stringTable.lookup("pcvideo:suit picture " .. PC_MenuKey(mod and mod.look or suitKeyName, PC_MARK1)) == "1" then
+		imageName = SUIT_STATIC_IMAGE_PREFIX .. "hulksuit"
+	end
+)lua"},
     Edit{"					_G.director.self.ProfileMgr.self:GetCurrentSuitRegTree():setValue( suitKeyName )\n",
          R"lua(					if suitKeyName == "mongersuit" or suitKeyName == "titaniumsuit" then
 						stringTable.lookup("pcvideo:suit set " .. suitKeyName)

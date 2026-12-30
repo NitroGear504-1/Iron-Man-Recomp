@@ -137,9 +137,19 @@ Put your game into `game` and start `IronMan.exe`. A path in `disc_path.txt` wit
 
 The Ultimate suit is only on the PlayStation 3 version. If you own that version, copy `IronMan_Ultimate.pkg` from `PS3_GAME/USRDIR` of your own disc into the [`ps3-files`](ps3-files/README.txt) folder. The game converts it at the next start and adds the suit to the suit selection menu. Without the file the suit is not listed. This project does not include any part of it.
 
-### Optional: films for Iron Monger, Titanium Man and the Mark I
+### Optional: films and pictures of your own for the suits
 
-In the suit selection menu Iron Monger shows the film of the Hulkbuster, and Titanium Man and the Mark I that of the Classic Mark I. To show your own, put `EvolutionSuit_Monger.sfd`, `EvolutionSuit_Titanium.sfd` or `EvolutionSuit_Escape.sfd` in the folder with the game files. The game looks for them at the start.
+In the suit selection menu Iron Monger shows the film and the picture of the Hulkbuster, and Titanium Man and the Mark I show those of the Classic Mark I. To show your own, put them in the folder with the game files. The game looks for them at the start.
+
+| Suit | Film | Picture |
+| --- | --- | --- |
+| Iron Monger | `EvolutionSuit_Monger.sfd` | `EvolutionSuit_Monger.png` |
+| Titanium Man | `EvolutionSuit_Titanium.sfd` | `EvolutionSuit_Titanium.png` |
+| Mark I | `EvolutionSuit_Escape.sfd` | `EvolutionSuit_Escape.png` |
+
+The other suits can have a picture too: `Default` (Mark III), `Flight` (Mark II), `Classic`, `TinCans` (Classic Mark I), `Extremis`, `Hulkbuster`, `SilverCenturion` and `Ultimate`. Names that start with `Evolution_Suit_`, like those of the game, also work.
+
+A picture is a PNG with a transparent background. It is shown in a space of 269 by 456 pixels, and any other size is made to fit.
 
 ### Optional: suits of your own
 
