@@ -137,9 +137,9 @@ Put your game into `game` and start `IronMan.exe`. A path in `disc_path.txt` wit
 
 The Ultimate suit is only on the PlayStation 3 version. If you own that version, copy `IronMan_Ultimate.pkg` from `PS3_GAME/USRDIR` of your own disc into the [`ps3-files`](ps3-files/README.txt) folder. The game converts it at the next start and adds the suit to the suit selection menu. Without the file the suit is not listed. This project does not include any part of it.
 
-### Optional: films for Iron Monger and Titanium Man
+### Optional: films for Iron Monger, Titanium Man and the Mark I
 
-In the suit selection menu Iron Monger shows the film of the Hulkbuster, and Titanium Man that of the Classic Mark I. To show your own, put `EvolutionSuit_Monger.sfd` or `EvolutionSuit_Titanium.sfd` in the folder with the game files. The game looks for them at the start.
+In the suit selection menu Iron Monger shows the film of the Hulkbuster, and Titanium Man and the Mark I that of the Classic Mark I. To show your own, put `EvolutionSuit_Monger.sfd`, `EvolutionSuit_Titanium.sfd` or `EvolutionSuit_Escape.sfd` in the folder with the game files. The game looks for them at the start.
 
 ### Optional: suits of your own
 

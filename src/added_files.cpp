@@ -11,6 +11,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -41,19 +42,29 @@ struct BossSuit {
   Boss boss;
   const char *name, *level, *suit, *stamp;
   const char* model;  // The suit it is fitted to, IronMan_<model>.pkg.
-  // The second name is written like those of the title.
-  const char* films[2];
 };
 constexpr BossSuit kBosses[] = {
     {Boss::kIronMonger, "Iron Monger", "DVD_IronMonger.pkg", "IronMan_Monger.pkg",
-     "IronMan_Monger.txt", "HulkBuster", {"EvolutionSuit_Monger.sfd", "Evolution_Suit_Monger.sfd"}},
+     "IronMan_Monger.txt", "HulkBuster"},
     {Boss::kTitaniumMan, "Titanium Man", "DVD_StarkIndustriesBattle.pkg", "IronMan_Titanium.pkg",
-     "IronMan_Titanium.txt", "TinCan", {"EvolutionSuit_Titanium.sfd", "Evolution_Suit_Titanium.sfd"}},
+     "IronMan_Titanium.txt", "TinCan"},
 };
+
+// Suits that show the film of another suit in the menu, unless the player has one
+// for them. The second name is written like those of the title.
+struct SuitFilm {
+  std::string_view suit;  // Its name in the scripts.
+  const char* names[2];
+};
+constexpr SuitFilm kSuitFilms[] = {
+    {"mongersuit", {"EvolutionSuit_Monger.sfd", "Evolution_Suit_Monger.sfd"}},
+    {"titaniumsuit", {"EvolutionSuit_Titanium.sfd", "Evolution_Suit_Titanium.sfd"}},
+    {"escapesuit", {"EvolutionSuit_Escape.sfd", "Evolution_Suit_Escape.sfd"}},
+};
+std::atomic<const char*> suit_films[std::size(kSuitFilms)]{};
 
 std::atomic<bool> ultimate_suit{false}, ultimate_film{false};
 std::atomic<bool> boss_suits[2]{};
-std::atomic<const char*> boss_films[2]{};
 std::vector<AddedSuitMod> suit_mods;
 
 fs::path Folder(const char* variable) {
@@ -218,13 +229,13 @@ void AddFiles(rex::filesystem::IFileSystem& files) {
                  added = Folder("IRONMAN_ADDED_FILES");
   if (game.empty() || added.empty()) return;
   AddSuitMods(files, game, added);
-  for (size_t i = 0; i < 2; ++i) {
-    boss_films[i] = nullptr;
-    for (const char* film : kBosses[i].films)
-      if (!boss_films[i] && IsFile(game / film)) boss_films[i] = film;
-    const char* film = boss_films[i];
-    REXLOG_INFO("IronMan: film of {} in the menu: {}", kBosses[i].name,
-                film ? film : "that of another suit");
+  for (size_t i = 0; i < std::size(kSuitFilms); ++i) {
+    const char* found = nullptr;
+    for (const char* name : kSuitFilms[i].names)
+      if (!found && IsFile(game / name)) found = name;
+    suit_films[i] = found;
+    REXLOG_INFO("IronMan: film of {} in the menu: {}", kSuitFilms[i].suit,
+                found ? found : "that of another suit");
   }
   bool ultimate = false, bosses[2]{};
   if (ps3.empty() || !IsFile(ps3 / kSuit)) {
@@ -265,9 +276,10 @@ void AddFiles(rex::filesystem::IFileSystem& files) {
 }
 
 bool HasBossSuit(int boss) { return boss >= 0 && boss < 2 && boss_suits[boss]; }
-std::string BossFilm(int boss) {
-  const char* film = boss >= 0 && boss < 2 ? boss_films[boss].load() : nullptr;
-  return film ? film : "";
+std::string SuitFilmOf(std::string_view suit) {
+  for (size_t i = 0; i < std::size(kSuitFilms); ++i)
+    if (const char* film = suit_films[i]; film && kSuitFilms[i].suit == suit) return film;
+  return "";
 }
 const std::vector<AddedSuitMod>& SuitMods() { return suit_mods; }
 bool HasUltimateSuit() { return ultimate_suit; }

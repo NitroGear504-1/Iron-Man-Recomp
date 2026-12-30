@@ -276,7 +276,7 @@ inline constexpr std::array kSuitScreen = {
 		else
 			movieName = _G.PC_suitRegTree:getChildAsString("defaultsuit/MovieName")
 		end
-	elseif not mod and PC_BOSSES[suitKeyName] then
+	elseif not mod then
 		local film = stringTable.lookup("pcvideo:suit film " .. suitKeyName)
 		if film ~= "" then
 			movieName = film

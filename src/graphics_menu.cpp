@@ -307,7 +307,7 @@ std::string AnswerSuit(GameSettings& settings, std::string_view request) {
     const std::string suit(settings.suit.Get());
     return made(suit) ? suit : "none";
   }
-  if (verb == "film") return BossFilm(name == "mongersuit" ? 0 : name == "titaniumsuit" ? 1 : -1);
+  if (verb == "film") return SuitFilmOf(name);
   if (verb == "worn") {
     if (name.empty()) return titanium_worn ? "titaniumsuit" : "none";
     titanium_worn = name == "titaniumsuit";
