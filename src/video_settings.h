@@ -46,6 +46,9 @@ class GameSettings final : public rex::SettingOwner {
               rex::Allowed("standard", "high", "ultra"));
   REX_SETTING(std::string, video_sharpening, "off", "Sharpens the scene, after anti-aliasing",
               rex::Allowed("off", "low", "medium", "high"));
+  REX_SETTING(std::string, video_enhanced_lighting, "off",
+              "Repulsors, the unibeam, thrusters, eyes and other things that glow light up what is around them",
+              rex::Allowed("off", "on"));
   REX_SETTING(std::string, video_ray_tracing, "off",
               "occlusion darkens corners and gaps with rays. Needs a graphics card that has them",
               rex::Allowed("off", "occlusion"));

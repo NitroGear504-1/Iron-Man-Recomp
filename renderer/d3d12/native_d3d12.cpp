@@ -139,6 +139,7 @@ struct VideoOptions {
   // 1 for the occlusion, 2 for the shadows of the sun, 4 for those of the level, 8 for
   // reflections and 16 for the light between surfaces.
   std::atomic<uint32_t> rays{0};
+  std::atomic<bool> lamps{false};
   std::atomic<bool> sun_known{false};
   std::array<std::atomic<float>, 3> sun{}, eye{};
   std::atomic<bool> eye_known{false}, water_known{false};
@@ -506,6 +507,8 @@ struct Draw {
   ID3D12PipelineState *shine = nullptr;
   bool can_shine = false;
   bool lit = false;  // See NativeIronManDraw.
+  bool in_world = false;  // The same, whether or not that is of use to anything but lamps.h.
+  std::vector<NativeGlow> glows;
   std::array<uint32_t, 5> light_constants{};
   // Draws what moves as water has it.
   ID3D12PipelineState *mirror = nullptr;
@@ -565,6 +568,7 @@ struct Frame {
 };
 #include "antialiasing.h"
 #include "ray_tracing.h"
+#include "lamps.h"
 #include "upscaler.h"
 // Descriptor counts already have hard D3D12 heap bounds. Reuse a bounded flat
 // table on the recording worker instead of allocating hash-map nodes per draw.
@@ -1331,6 +1335,9 @@ struct Renderer {
   float applied_sharpening = 0;
   uint32_t applied_rays = 0;
   RayTracing ray_tracing;
+  Lamps lamps;
+  bool applied_lamps = false;
+  Clock::time_point lamps_time{};
   // The last frame that had a finished scene. The one after it most likely has one too.
   uint64_t composite_frame = 0;
   std::array<float, 2> scene_jitter{};
@@ -1383,6 +1390,7 @@ struct Renderer {
     std::vector<Mirrored> mirrored;
     RayTracing::Mirror mirror;
     std::array<float, 3> exposure{1, 1, 1};
+    std::array<double, 3> eye{};  // For the lights of lamps.h.
     RayTracing::View view;
     RayTracing::Plan rays;
     const Draw *reference = nullptr;
@@ -1957,6 +1965,7 @@ struct Renderer {
     upscaler.Start(device.Get());
     video_options.upscaling_possible.store(upscaler.Possible(), std::memory_order_relaxed);
     ray_tracing.Start(device.Get(), frequency, output, rs);
+    lamps.Start(device.Get(), output);
     video_options.rays_possible.store(ray_tracing.Possible(), std::memory_order_relaxed);
     DXGI_ADAPTER_DESC1 memory{};
     if (SUCCEEDED(adapter->GetDesc1(&memory)) &&
@@ -4128,6 +4137,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
     d.moves = in.moves;
     d.can_shine = in.shine != ShineKind::kNone;
     d.lit = in.lit;
+    d.in_world = in.world;
+    d.glows.clear();
+    if (lamps.On() && composite_frame != frame && !screen_space)
+      d.glows = in.glows;
     d.light_constants = in.light_constants;
     const auto sides = in.registers->Get<xenos::reg::PA_SU_SC_MODE_CNTL>();
     d.ground = in.ground && sides.cull_back != sides.cull_front;
@@ -4145,7 +4158,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
         upscaled_target = Color(d.colors[0]->base, d.colors[0]->guest_format, Width,
                                 in.registers->Get<xenos::reg::RB_SURFACE_INFO>().msaa_samples);
     }
-    const bool moves = antialiasing.Moves(), rays = ray_tracing.On();
+    const bool moves = antialiasing.Moves(), rays = ray_tracing.On() || lamps.On();
     if ((!moves && !rays) || composite_frame == frame ||
         native_pitch != Width || !d.depth_target || in.rectangle || screen_space)
       return;
@@ -4195,9 +4208,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
     d.mesh = Mix(Mix(in.vs_key, in.index_key), in.indices.size());
     for (const auto &stream : in.streams)
       d.mesh = Mix(d.mesh, (uint64_t(stream.address) << 32) | stream.size);
-    if (rays)
+    if (ray_tracing.On())
       NameShape(in, d);
-    d.stream = StreamOf(in);
+    if (moves || ray_tracing.On())
+      d.stream = StreamOf(in);
   }
   // How many of the samples the display adapter can do, with the memory that it has left.
   uint32_t PossibleSamples(uint32_t wanted) {
@@ -4284,18 +4298,25 @@ void main(uint3 thread : SV_DispatchThreadID) {
     const bool same = smoothing == applied_smoothing && wanted == applied_samples &&
                       upscale == applied_upscaling;
     const uint32_t rays = video_options.rays.load(std::memory_order_relaxed);
-    if (same && sharpening == applied_sharpening && rays == applied_rays)
+    const bool wants_lamps = video_options.lamps.load(std::memory_order_relaxed);
+    if (same && sharpening == applied_sharpening && rays == applied_rays &&
+        wants_lamps == applied_lamps)
       return;
     DrainRecording();
     if (renderer_failed.load(std::memory_order_acquire))
       return;
     applied_sharpening = sharpening;
-    const bool other_rays = rays != applied_rays;
+    const bool other_rays = rays != applied_rays, other_lamps = wants_lamps != applied_lamps;
     applied_rays = rays;
+    applied_lamps = wants_lamps;
     if (same) {
       if (other_rays) {
         Wait(next_fence - 1);
         ray_tracing.Set(rays & 1, rays & 2, rays & 8, rays & 16, samples);
+      }
+      if (other_lamps) {
+        Wait(next_fence - 1);
+        lamps.Set(wants_lamps, ray_tracing.Possible(), samples);
       }
       ApplySharpening();
       return;
@@ -4333,6 +4354,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                << ",\"samples\":" << samples << "}\n";
     ApplySharpening();
     ray_tracing.Set(rays & 1, rays & 2, rays & 8, rays & 16, samples);
+    lamps.Set(wants_lamps, ray_tracing.Possible(), samples);
   }
   void Add(const NativeIronManDraw &in) {
     repeat_possible = false;
@@ -6015,6 +6037,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     finishing.LoseFrame();
     upscaler.LoseFrame();
     ray_tracing.LoseFrame(render_frame);
+    lamps.Forget();
     scene_history.Forget();
     f.untile_source.Reset();
     f.untile_scratch.Reset();
@@ -6174,6 +6197,51 @@ void main(uint3 thread : SV_DispatchThreadID) {
         video_options.sun_known.store(true, std::memory_order_release);
         return;
       }
+  }
+  // Finds what glows in the scene, and where in the world that is.
+  template <class PlaceOf>
+  void PlanLamps(ScenePlan &plan, const DrawList &draws, const std::vector<Command> &commands,
+                 const PlaceOf &place_of, const std::array<double, 3> &eye) {
+    std::vector<Lamps::Glow> glows;
+    for (size_t i = 0; i < plan.end; ++i) {
+      if (commands[i].draw == SIZE_MAX || draws[commands[i].draw].glows.empty())
+        continue;
+      const auto &d = draws[commands[i].draw];
+      if (d.constants[1].size() < (d.in_world ? 128 : 64))
+        continue;
+      const auto place = place_of(d);
+      if (!place)
+        continue;
+      const auto put = [&](const std::array<float, 3> &from) {
+        std::array<double, 3> to{};
+        for (size_t k = 0; k < 3; ++k)
+          to[k] = from[0] * (*place)[k] + from[1] * (*place)[4 + k] + from[2] * (*place)[8 + k] +
+                  (*place)[12 + k];
+        return to;
+      };
+      // An effect can be drawn at another size than its vertices have.
+      const double larger = std::cbrt(std::abs(
+          (*place)[0] * ((*place)[5] * (*place)[10] - (*place)[6] * (*place)[9]) -
+          (*place)[1] * ((*place)[4] * (*place)[10] - (*place)[6] * (*place)[8]) +
+          (*place)[2] * ((*place)[4] * (*place)[9] - (*place)[5] * (*place)[8])));
+      for (const auto &glow : d.glows) {
+        Lamps::Glow found;
+        found.from = put(glow.from);
+        found.to = put(glow.to);
+        found.color = glow.color;
+        found.kind = glow.kind;
+        found.power = float(glow.power * larger * larger);
+        const double away = std::hypot(found.from[0] - eye[0], found.from[1] - eye[1],
+                                       found.from[2] - eye[2]);
+        if (std::isfinite(away) && away < 250 && std::isfinite(found.power) &&
+            (glow.kind != GlowKind::kPiece || found.power > 5e-4f) && glows.size() < 512)
+          glows.push_back(found);
+      }
+    }
+    const auto now = Clock::now();
+    lamps.Follow(glows, eye, std::chrono::duration<double>(now - lamps_time).count());
+    lamps_time = now;
+    plan.eye = eye;
   }
   // Finds what rays can hit, and where all of it is from the camera.
   void PlanRays(ScenePlan &plan, const DrawList &draws, const std::vector<Command> &commands) {
@@ -6374,7 +6442,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       }
       plan.view.cutouts = !plan.cutouts.empty();
     }
-    if (ray_tracing.Shine() || ray_tracing.Light()) {
+    if (ray_tracing.Shine() || ray_tracing.Light() || lamps.On()) {
       // All of this is the same for all of the picture, but for the strength of the sun, which
       // things out of it can have as 0.
       float strongest = -1;
@@ -6554,6 +6622,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
       }
       plan.mirror.drawn = !plan.mirrored.empty();
     }
+    if (lamps.On())
+      PlanLamps(plan, draws, commands, place_of, {eye[0], eye[1], eye[2]});
+    if (!ray_tracing.On())
+      return;
     plan.models.reserve(found.size());
     for (const size_t index : found) {
       const auto &d = draws[index];
@@ -6606,7 +6678,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
   // Finds the end of the scene in a frame, and for TAA what moved in it.
   ScenePlan PlanScene(const DrawList &draws, const std::vector<Command> &commands) {
     ScenePlan plan;
-    const bool rays = ray_tracing.On();
+    const bool rays = ray_tracing.On() || lamps.On();
     if (antialiasing.Mode() == SmoothingMode::kNone && !antialiasing.Sharpens() && !rays)
       return plan;
     for (size_t i = commands.size(); i-- > 0 && plan.composite == SIZE_MAX;)
@@ -7207,6 +7279,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
                        ray_tracing.Prepare(scene.models, slot, frame, f, RenderWidth(),
                                            RenderHeight(), scene.rays);
     const bool trace_sun = trace && scene.sun_at < commands.size();
+    const bool light_lamps = lamps.Any() && scene.reference && scene.view.lit &&
+                             scene.exposure[0] > 0 && scene.rays_at < commands.size();
+    if (light_lamps)
+      cbsize += Align(sizeof(Lamps::Constants), 256);
     // Where the light of the level has the sun in one of its textures, it is lit from
     // now on. The shadows are all in the mask, which takes that light times.
     if (trace_sun)
@@ -8399,6 +8475,28 @@ void main(uint3 thread : SV_DispatchThreadID) {
       ray_tracing.EndTime(list.Get(), scene.rays, 2);
       restore_bindings();
     };
+    const auto record_lamps = [&] {
+      const auto &reference = *scene.reference;
+      if (trace)
+        build_rays();
+      Lamps::Constants constants{};
+      std::ranges::copy(scene.view.to_place, constants.to_place);
+      constants.full_size[0] = RenderWidth();
+      constants.full_size[1] = RenderHeight();
+      std::ranges::copy(scene.exposure, constants.exposure);
+      std::ranges::copy(scene.view.ground, constants.ground);
+      std::ranges::copy(scene.view.sky, constants.sky);
+      std::ranges::copy(scene.view.sunlight, constants.sunlight);
+      lamps.Fill(constants, scene.eye);
+      std::memcpy(f.mapped + cb, &constants, sizeof(constants));
+      const auto at = f.constants->GetGPUVirtualAddress() + cb;
+      cb += Align(sizeof(constants), 256);
+      lamps.Record(list.Get(), f, view_index, at, trace ? scene.rays.scene : 0,
+                   reference.depth_target->image.Get(), reference.depth_target->samples,
+                   SingleSample(*reference.colors[0]),
+                   reference.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart());
+      restore_bindings();
+    };
     const auto record_occlusion = [&] {
       const auto &reference = *scene.reference;
       ray_tracing.StartTime(list.Get(), scene.rays, 1);
@@ -8416,11 +8514,16 @@ void main(uint3 thread : SV_DispatchThreadID) {
       scene_size = job.scene_size;
       if (trace_sun && command_index == scene.sun_at)
         record_sun();
+      if (light_lamps && command_index == scene.rays_at)
+        lamps.KeepPicture(list.Get(), f, SingleSample(*scene.reference->colors[0]), RenderWidth(),
+                          RenderHeight(), trace && (ray_tracing.Light() || ray_tracing.Occlusion()));
       if (trace && command_index == scene.rays_at && ray_tracing.Light() && scene.view.lit &&
           scene.exposure[0] > 0)
         record_light();
       if (trace && command_index == scene.rays_at && ray_tracing.Occlusion())
         record_occlusion();
+      if (light_lamps && command_index == scene.rays_at)
+        record_lamps();
       if (trace && command_index == scene.shine_at &&
           (ray_tracing.Shine() || (ray_tracing.Light() && !light_done)))
         record_shine();
@@ -10038,6 +10141,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     upscaled_target.reset();
     job.upscaled.reset();
     ray_tracing.Release();
+    lamps.Release();
     memory_adapter.Reset();
     resolve_color_pipeline.Reset();
     presentation_pipeline.Reset();
@@ -10190,6 +10294,7 @@ extern "C" void IronManSetVideoOptions(const IronManVideoOptions *options) {
   video_options.samples.store(options->samples, std::memory_order_relaxed);
   video_options.upscaling.store(options->upscaling, std::memory_order_relaxed);
   video_options.sharpening.store(options->sharpening, std::memory_order_relaxed);
+  video_options.lamps.store(options->lamps, std::memory_order_relaxed);
   video_options.rays.store(uint32_t(options->rays) | uint32_t(options->ray_shadows) << 1 |
                                uint32_t(options->ray_level_shadows) << 2 |
                                uint32_t(options->ray_reflections) << 3 |

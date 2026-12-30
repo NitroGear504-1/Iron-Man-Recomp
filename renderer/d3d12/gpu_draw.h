@@ -60,6 +60,14 @@ struct NativeTexture {
   const uint8_t *data = nullptr;
   uint32_t size = 0;
 };
+// Something that gives off light, see glow.h: a point, or a line as a beam is, before the
+// matrices of the draw. `power` is its size times how bright it is. Eyes and a chest look to `to`.
+enum class GlowKind : uint8_t { kPiece, kEyes, kChest };
+struct NativeGlow {
+  std::array<float, 3> from{}, to{}, color{};
+  float power = 0;
+  GlowKind kind = GlowKind::kPiece;
+};
 struct NativeIronManDraw {
   uint64_t vs_key = 0, ps_key = 0, vs_hash = 0;
   const std::vector<uint8_t> *vs = nullptr;
@@ -105,6 +113,7 @@ struct NativeIronManDraw {
   // and localSunIntensity are, for a shader that has all of these.
   bool lit = false;
   std::array<uint32_t, 5> light_constants{};
+  std::vector<NativeGlow> glows;
   // Makes the shadows of what moves, for all materials.
   bool shadow_mask = false;
   // Puts the finished scene on the screen. Only the HUD comes after it.

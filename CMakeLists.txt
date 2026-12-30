@@ -38,7 +38,7 @@ set(RAY_SHADERS "${CMAKE_BINARY_DIR}/ray_tracing_built.h")
 add_custom_command(OUTPUT "${RAY_SHADERS}"
   COMMAND "${CMAKE_COMMAND}" "-DDXC=${IRONMAN_DXC}" "-DSOURCE=${WORKSPACE}/renderer/d3d12/ray_tracing.hlsl"
     "-DOUTPUT=${RAY_SHADERS}" -P "${WORKSPACE}/scripts/Compile-RayTracing.cmake"
-  DEPENDS renderer/d3d12/ray_tracing.hlsl renderer/d3d12/ray_shine.hlsl renderer/d3d12/ray_light.hlsl renderer/d3d12/ray_places.hlsli renderer/d3d12/ray_memory.hlsli renderer/d3d12/ray_tracing_common.hlsli scripts/Compile-RayTracing.cmake
+  DEPENDS renderer/d3d12/ray_tracing.hlsl renderer/d3d12/ray_shine.hlsl renderer/d3d12/ray_light.hlsl renderer/d3d12/lamps.hlsl renderer/d3d12/ray_places.hlsli renderer/d3d12/ray_memory.hlsli renderer/d3d12/ray_tracing_common.hlsli scripts/Compile-RayTracing.cmake
   VERBATIM)
 target_sources(ironman_native_backend PRIVATE "${RAY_SHADERS}")
 # AMD FSR 3, from its source.

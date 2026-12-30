@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Edits to the title's own menu scripts for the settings of the PC, in the front end and in the
-// pause menu: Resolution, Aspect Ratio, Frame Rate, V-Sync and Field of View in Settings >
-// Video, and Settings > Graphics with Draw Distance, Upscaling, Upscaling Quality,
-// Anti-Aliasing, Sharpening, Anisotropic Filtering and Shadow Resolution. Settings > Ray Tracing has Ambient Occlusion, Sun Shadows,
-// Reflections and Global Illumination, and is only there where the graphics card can do it.
+// pause menu: Resolution, Aspect Ratio, Frame Rate, V-Sync, Field of View and Sharpening in
+// Settings > Video, and Settings > Graphics with Draw Distance, Upscaling, Upscaling Quality,
+// Anti-Aliasing, Anisotropic Filtering, Shadow Resolution and Enhanced Lighting. Settings > Ray
+// Tracing has Ambient Occlusion, Sun Shadows, Reflections and Global Illumination, and is only
+// there where the graphics card can do it.
 // The title's menu flow has a fixed set of pages, so Graphics and Cheats are the Video page
 // with other rows: _G.PC_page tells which one was chosen. The lists that lead to them are in
 // cheat_script.h.
@@ -22,7 +23,7 @@ inline constexpr std::string_view kRequest = "pcvideo:";
 
 // Display strings the title does not have. The scripts name them by id, like
 // every other string of the title.
-inline constexpr std::array<Label, 20> kLabels = {{
+inline constexpr std::array<Label, 21> kLabels = {{
     {"sPC_GRAPHICS", "GRAPHICS"},
     {"sPC_VIDEO_RESOLUTION", "RESOLUTION"},
     {"sPC_VIDEO_ASPECT", "ASPECT RATIO"},
@@ -41,6 +42,7 @@ inline constexpr std::array<Label, 20> kLabels = {{
     {"sPC_VIDEO_ANTIALIASING", "ANTI-ALIASING"},
     {"sPC_VIDEO_ANISOTROPY", "ANISOTROPIC FILTERING"},
     {"sPC_VIDEO_SHADOWS", "SHADOW RESOLUTION"},
+    {"sPC_VIDEO_LIGHTING", "ENHANCED LIGHTING"},
     {"sPC_CONTROLS_ICONS", "BUTTON ICONS"},
     {"sPC_VIDEO_RESTART", "The new settings will be used the next time you start the game."},
 }};
@@ -231,15 +233,16 @@ inline constexpr std::array kFrontEndVideo = {
 					{"sPC_VIDEO_UPSCALING", "PC/Upscaling"},
 					{"sPC_VIDEO_UPSCALING_QUALITY", "PC/UpscalingQuality"},
 					{"sPC_VIDEO_ANTIALIASING", "PC/Antialiasing"},
-					{"sPC_VIDEO_SHARPENING", "PC/Sharpening"},
 					{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
 					{"sPC_VIDEO_SHADOWS", "PC/Shadows"},
+					{"sPC_VIDEO_LIGHTING", "PC/Lighting"},
 				} or {
 					{"sPC_VIDEO_RESOLUTION", "PC/Resolution"},
 					{"sPC_VIDEO_ASPECT", "PC/Aspect"},
 					{"sPC_VIDEO_FRAMERATE", "PC/FrameRate"},
 					{"sPC_VIDEO_VSYNC", "PC/VSync"},
 					{"sPC_VIDEO_FOV", "PC/FieldOfView"},
+					{"sPC_VIDEO_SHARPENING", "PC/Sharpening"},
 					{"sUI_SETTINGS_VideoMenu_ButtonName1", "Video/Brightness"},
 				})
 )lua"},
@@ -333,6 +336,7 @@ inline constexpr std::array kPauseVideo = {
 			{"sPC_VIDEO_FRAMERATE", "PC/FrameRate"},
 			{"sPC_VIDEO_VSYNC", "PC/VSync"},
 			{"sPC_VIDEO_FOV", "PC/FieldOfView"},
+			{"sPC_VIDEO_SHARPENING", "PC/Sharpening"},
 			{"sUI_SETTINGS_VideoMenu_ButtonName1", "Video/Brightness"},
 		}
 		if _G.PC_page == "Graphics" then
@@ -342,9 +346,9 @@ inline constexpr std::array kPauseVideo = {
 				{"sPC_VIDEO_UPSCALING", "PC/Upscaling"},
 				{"sPC_VIDEO_UPSCALING_QUALITY", "PC/UpscalingQuality"},
 				{"sPC_VIDEO_ANTIALIASING", "PC/Antialiasing"},
-				{"sPC_VIDEO_SHARPENING", "PC/Sharpening"},
 				{"sPC_VIDEO_ANISOTROPY", "PC/Anisotropy"},
 				{"sPC_VIDEO_SHADOWS", "PC/Shadows"},
+				{"sPC_VIDEO_LIGHTING", "PC/Lighting"},
 			}
 		elseif _G.PC_page == "RayTracing" then
 			self.settingsMenu.properties.MenuName = "sPC_RAY_TRACING"
@@ -580,7 +584,7 @@ function IGCSettingsMenu:OnEntityPropertyChanged(event)
 	local brightnessChild = self.__entity:findChild("igsettings_brightness")
 	if self.menuChild:findChild("menuItem" .. num).self.settingKeyName == "Video/Brightness" then
 		brightnessChild.properties.Position = vector2.new(500,299)
-		self:PC_RaiseRows(1)
+		self:PC_RaiseRows(self.numMenuItems - 5)
 	else
 		brightnessChild.properties.Position = vector2.new(500,-1000)
 		self:PC_RaiseRows(0)

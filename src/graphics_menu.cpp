@@ -320,7 +320,7 @@ std::string Answer(std::string_view request) {
              shape = row == "Aspect", smoothing = row == "Antialiasing",
              vsync = row == "VSync", view = row == "FieldOfView", sharpening = row == "Sharpening",
              rays = row == "RayTracing", ray_shadows = row == "RayShadows",
-             reflections = row == "RayReflections", ray_light = row == "RayLight",
+             reflections = row == "RayReflections", ray_light = row == "RayLight", lighting = row == "Lighting",
              upscaler = row == "Upscaling", upscaling = row == "UpscalingQuality";
   if (verb == "cheat") {
     const bool on = settings && ((health && settings->cheat_health.Get()) ||
@@ -330,7 +330,7 @@ std::string Answer(std::string_view request) {
   }
   const bool when_set = resolution || shadows || shape || smoothing || upscaler || upscaling;
   if (!settings || (!when_set && !distance && !health && !energy && !reload && !icons && !rate &&
-                    !vsync && !view && !sharpening && !rays && !ray_shadows && !reflections && !ray_light &&
+                    !vsync && !view && !sharpening && !rays && !ray_shadows && !reflections && !ray_light && !lighting &&
                     row != "Anisotropy"))
     return "0";
   // The display is known by the time that a menu asks.
@@ -353,7 +353,7 @@ std::string Answer(std::string_view request) {
                                           : sharpening ? std::span<const Choice>(kSharpenings)
                                           : rays  ? std::span<const Choice>(kRayTracings)
                                           : ray_shadows ? std::span<const Choice>(kSunShadows)
-                                          : reflections || ray_light ? std::span<const Choice>(kReflections)
+                                          : reflections || ray_light || lighting ? std::span<const Choice>(kReflections)
                                               : std::span<const Choice>(kAnisotropy);
   rex::SettingBase& setting =
       resolution ? static_cast<rex::SettingBase&>(settings->video_resolution)
@@ -373,6 +373,7 @@ std::string Answer(std::string_view request) {
       : sharpening ? static_cast<rex::SettingBase&>(settings->video_sharpening)
       : ray_shadows ? static_cast<rex::SettingBase&>(settings->video_sun_shadows)
       : reflections ? static_cast<rex::SettingBase&>(settings->video_reflections)
+      : lighting  ? static_cast<rex::SettingBase&>(settings->video_enhanced_lighting)
       : ray_light ? static_cast<rex::SettingBase&>(settings->video_global_illumination)
       : rays      ? static_cast<rex::SettingBase&>(settings->video_ray_tracing)
                  : static_cast<rex::SettingBase&>(settings->video_anisotropy);
@@ -417,6 +418,7 @@ std::string Answer(std::string_view request) {
           : sharpening ? settings->video_sharpening.Set(rex::SettingLayer::kRuntime, text)
           : ray_shadows ? settings->video_sun_shadows.Set(rex::SettingLayer::kRuntime, text)
           : reflections ? settings->video_reflections.Set(rex::SettingLayer::kRuntime, text)
+          : lighting  ? settings->video_enhanced_lighting.Set(rex::SettingLayer::kRuntime, text)
           : ray_light ? settings->video_global_illumination.Set(rex::SettingLayer::kRuntime, text)
           : rays      ? settings->video_ray_tracing.Set(rex::SettingLayer::kRuntime, text)
                      : settings->video_anisotropy.Set(rex::SettingLayer::kRuntime,
