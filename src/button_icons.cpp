@@ -9,10 +9,12 @@
 
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <string_view>
 
 #include "generated/default/IronMan_funcs.h"
+#include <rex/logging/log_category.h>
 #include <rex/ppc/hook.h>
 
 namespace ironman {
@@ -66,6 +68,54 @@ std::array<Loaded, kIcons.size()> loaded;
 uint8_t* memory = nullptr;
 bool playstation_icons = false;
 
+// The picture of the PlayStation 3 controller shows the shoulder buttons from behind, with
+// R1 and R2 on the left. They are part of the picture, and the lines to the labels go over
+// them, so only the letters on them change places. The numbers are blocks of 4x4 pixels.
+struct Picture {
+  std::string_view page, name;
+  uint64_t hash;                    // Of the texels on the disc.
+  uint32_t left, width;             // The letters on the left.
+  uint32_t from_right, to_right;    // Those on the right, and where the left ones go.
+  uint32_t top[2], height;          // The rows of L2 and R2, and of L1 and R1.
+  uint32_t texture = 0;             // In guest memory, or 0.
+  bool turned = false;
+};
+constexpr uint32_t kPictureBlocks = 128, kPictureBytes = 512 * 512;  // DXT3 or DXT5.
+
+std::array pictures = {
+    Picture{"Settings_calloutController", "FrontEnd_Settings_controllerPS3", 0x4bc897ab3af9f38d,
+            16, 9, 86, 87, {72, 85}, 8},
+    Picture{"IGCSettingsControllerMenu", "UI_InGame_Pause_controllerPS3", 0x1727184a787ad47f,
+            14, 8, 77, 77, {64, 76}, 6},
+};
+
+// Where the Xbox 360 keeps a block of 16 bytes of such a texture.
+constexpr uint32_t BlockOffset(uint32_t x, uint32_t y) {
+  const uint32_t macro = ((x >> 5) + (y >> 5) * (kPictureBlocks >> 5)) << 11;
+  const uint32_t micro = ((x & 7) + ((y & 6) << 2)) << 4;
+  const uint32_t offset =
+      macro + ((micro & ~15u) << 1) + (micro & 15) + ((y & 8) << 7) + ((y & 1) << 4);
+  return ((offset & ~511u) << 3) + ((offset & 448) << 2) + (offset & 63) + ((y & 16) << 7) +
+         (((((y & 8) >> 2) + (x >> 3)) & 3) << 6);
+}
+
+void SwapLetters(uint8_t* texels, const Picture& picture) {
+  using Block = std::array<uint8_t, 16>;
+  std::array<Block, 2 * 16> row;
+  for (const uint32_t top : picture.top) {
+    for (uint32_t y = top; y < top + picture.height; ++y) {
+      for (uint32_t x = 0; x < picture.width; ++x) {
+        std::memcpy(&row[x], texels + BlockOffset(picture.left + x, y), 16);
+        std::memcpy(&row[16 + x], texels + BlockOffset(picture.from_right + x, y), 16);
+      }
+      for (uint32_t x = 0; x < picture.width; ++x) {
+        std::memcpy(texels + BlockOffset(picture.left + x, y), &row[16 + x], 16);
+        std::memcpy(texels + BlockOffset(picture.to_right + x, y), &row[x], 16);
+      }
+    }
+  }
+}
+
 uint32_t Load(uint8_t* base, uint32_t address) { return REX_LOAD_U32(address); }
 void Store(uint8_t* base, uint32_t address, uint32_t value) { REX_STORE_U32(address, value); }
 
@@ -84,6 +134,14 @@ void Show(const Loaded& icon) {
 void Created(uint8_t* base, uint32_t texture, uint32_t name_address) {
   if (!name_address) return;
   const std::string_view name(reinterpret_cast<const char*>(REX_RAW_ADDR(name_address)));
+  for (Picture& picture : pictures) {
+    if (name != picture.name) continue;
+    std::lock_guard lock(mutex);
+    memory = base;
+    picture.texture = texture;
+    picture.turned = false;
+    return;
+  }
   if (!name.starts_with("controllerButtons") && !name.starts_with("HUD_contextualAction_button"))
     return;
   std::lock_guard lock(mutex);
@@ -112,6 +170,8 @@ void Changed(uint32_t texture) {
 
 void Deleted(uint32_t texture) {
   std::lock_guard lock(mutex);
+  for (Picture& picture : pictures)
+    if (picture.texture == texture) picture.texture = 0;
   for (Loaded& icon : loaded) {
     if (icon.xbox == texture) icon.xbox = 0;
     if (icon.playstation == texture) {
@@ -142,6 +202,28 @@ void ShowPlayStationIcons(bool show) {
   if (playstation_icons == show) return;
   playstation_icons = show;
   for (const Loaded& icon : loaded) Show(icon);
+}
+
+bool TurnControllerPicture(std::string_view page) {
+  std::lock_guard lock(mutex);
+  for (Picture& picture : pictures) {
+    if (picture.page != page || !picture.texture) continue;
+    if (picture.turned) return true;
+    // A texture has its texels in the object at 72, which has their address at 36.
+    const uint32_t surface = Load(memory, picture.texture + 72);
+    const uint32_t address = surface ? Load(memory, surface + 36) : 0;
+    if (address < 0xA0000000) return false;
+    uint8_t* base = memory;
+    uint8_t* texels = reinterpret_cast<uint8_t*>(REX_RAW_ADDR(address));
+    uint64_t hash = 0xcbf29ce484222325;
+    for (uint32_t i = 0; i < kPictureBytes; ++i) hash = (hash ^ texels[i]) * 0x100000001b3;
+    picture.turned = hash == picture.hash;
+    if (picture.turned) SwapLetters(texels, picture);
+    REXLOG_INFO("IronMan: controller picture {} {}", picture.name,
+                picture.turned ? "turned" : "is not the known one");
+    return picture.turned;
+  }
+  return false;
 }
 
 }  // namespace ironman

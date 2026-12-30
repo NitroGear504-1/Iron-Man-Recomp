@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The passes of ray_tracing.h without rays, for the compiler of the other shaders. Those with
+// rays are in ray_tracing.hlsl. kRayCommon is the same as ray_tracing_common.hlsli.
+#pragma once
+
+namespace ironman::d3d12 {
+
+// The places of a model's vertices, from where its vertex shader puts them on the screen. Only
+// x, y and w have them exactly: far from the middle of a level, depth is mostly rounding.
+inline constexpr char kModelPlacesCS[] = R"hlsl(
+cbuffer ModelSettings : register(b0) {
+  row_major float4x4 to_model;
+  uint first;    // Vertex of the model in both buffers.
+  uint count;
+  uint2 unused;
+};
+ByteAddressBuffer on_screen : register(t0);
+RWByteAddressBuffer places : register(u0);
+[numthreads(64, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= count)
+    return;
+  uint index = first + id.x;
+  float4 seen = asfloat(on_screen.Load4(index * 16));
+  float4 place = mul(float4(seen.xy, 1, seen.w), to_model);
+  places.Store3(index * 12, asuint(place.xyz));
+}
+)hlsl";
+
+inline constexpr char kRayCommon[] = R"hlsl(
+cbuffer RaySettings : register(b0) {
+  row_major float4x4 to_place;
+  row_major float4x4 to_pixel;
+  uint2 full_size;
+  uint2 half_size;
+  float reach;
+  float fade_start;
+  float fade_end;
+  float strength;
+  uint rays;
+  float turned;
+  int shift;
+  uint apart;
+  float3 sun;
+  float softness;
+  float4 cutouts_from;
+  float4 cutouts_far;
+};
+#ifdef MANY_SAMPLES
+Texture2DMS<float> depth : register(t1);
+float DepthAt(int2 pixel) {
+  return depth.Load(clamp(pixel, int2(0, 0), int2(full_size) - 1), 0);
+}
+#else
+Texture2D<float> depth : register(t1);
+float DepthAt(int2 pixel) {
+  return depth.Load(int3(clamp(pixel, int2(0, 0), int2(full_size) - 1), 0));
+}
+#endif
+Texture2D<float2> open : register(t2);
+)hlsl";
+
+// Depth goes evenly over a flat surface on the screen, however steep it is, and distance does
+// not. So this tells from the depths which of the pixels nearby are on the same surface.
+inline constexpr char kRaySurface[] = R"hlsl(
+float SlopeOf(float middle, float behind, float ahead) {
+  float back = middle - behind, forward = ahead - middle;
+  return abs(back) < abs(forward) ? back : forward;
+}
+// How much the depth changes for each pixel, to the side and down.
+float2 SlopesOf(int2 pixel, float middle, int apart) {
+  int2 side = int2(apart, 0), down = int2(0, apart);
+  return float2(SlopeOf(middle, DepthAt(pixel - side), DepthAt(pixel + side)),
+                SlopeOf(middle, DepthAt(pixel - down), DepthAt(pixel + down))) / float(apart);
+}
+float SameSurface(float expected, float found, float middle) {
+  return saturate(1 - abs(found - expected) / (0.03 * middle));
+}
+)hlsl";
+
+// The mean of the sixteen pixels that shared the directions, where they are on one surface.
+inline constexpr char kRaySmoothCS[] = R"hlsl(
+RWTexture2D<float2> result : register(u0);
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+  if (any(id.xy >= half_size))
+    return;
+  int2 pixel = int2(id.xy);
+  float2 middle = open.Load(int3(pixel, 0));
+  int far_off = int(apart);
+  float z = DepthAt(pixel * far_off);
+  if (z <= 0) {
+    result[id.xy] = middle;
+    return;
+  }
+  float2 slopes = SlopesOf(pixel * far_off, z, far_off) * float(apart);
+  float sum = middle.x * 0.001, weights = 0.001;
+  for (int y = 0; y < 4; ++y)
+    for (int x = 0; x < 4; ++x) {
+      int2 away = int2(x, y) + shift;
+      int2 other = clamp(pixel + away, int2(0, 0), int2(half_size) - 1);
+      float weight = SameSurface(z + dot(slopes, float2(other - pixel)),
+                                 DepthAt(other * far_off), z);
+      sum += open.Load(int3(other, 0)).x * weight;
+      weights += weight;
+    }
+  result[id.xy] = float2(sum / weights, middle.y);
+}
+)hlsl";
+
+// Puts the shadows of the sun where the title has its own: in the alpha of the picture that
+// all of its materials read, and take the light of the sun times.
+inline constexpr char kSunApplyPS[] = R"hlsl(
+float4 main(float4 position : SV_Position) : SV_Target {
+  return float4(0, 0, 0, open.Load(int3(int2(position.xy), 0)).x);
+}
+)hlsl";
+
+// Darkens the scene. The title keeps the square roots of its colors, so this does too.
+inline constexpr char kRayApplyPS[] = R"hlsl(
+float4 main(float4 position : SV_Position) : SV_Target {
+  int2 pixel = int2(position.xy);
+  float z = DepthAt(pixel);
+  if (z <= 0)
+    discard;
+  float4 place = mul(float4(position.xy, z, 1), to_place);
+  float away = length(place.xyz / place.w);
+  if (away >= fade_end)
+    discard;
+  float2 slopes = SlopesOf(pixel, z, 1);
+  float2 at = (position.xy - 0.5) * 0.5;
+  int2 corner = int2(floor(at));
+  float2 part = at - floor(at);
+  float sum = 0, weights = 0;
+  for (int y = 0; y < 2; ++y)
+    for (int x = 0; x < 2; ++x) {
+      int2 other = clamp(corner + int2(x, y), int2(0, 0), int2(half_size) - 1);
+      float value = open.Load(int3(other, 0)).x;
+      float weight = (x ? part.x : 1 - part.x) * (y ? part.y : 1 - part.y) + 0.01;
+      weight *= 0.0001 + SameSurface(z + dot(slopes, float2(other * 2 - pixel)),
+                                     DepthAt(other * 2), z);
+      sum += value * weight;
+      weights += weight;
+    }
+  float light = lerp(sum / weights, 1, saturate((away - fade_start) / (fade_end - fade_start)));
+  light = sqrt(saturate(light));
+  return float4(light, light, light, 1);
+}
+)hlsl";
+
+// For reflections: which way something shiny reflects, how strong, and what its own shader has
+// made of that. The title computes the way too, but then only takes the color of the sky or of
+// the ground for it. This does the same once more. The vertices come from the title's own
+// shader, with normal, tangent and place of the model. One of the three below comes after this.
+inline constexpr char kShineCommon[] = R"hlsl(
+cbuffer ShineObject : register(b1) {
+  float4 to_world[3];  // The axes of the model in the world.
+  float4 eye;          // In the space of the model. w is how much can be seen of it.
+  float4 ground;       // Light from below,
+  float4 sky;          // and from above.
+  float4 fresnel;      // Its power, least and most. w is how much of its color a metal gives.
+  float4 look;         // How sharp its highlights are, and the color that it is times.
+  float4 waves[6];     // Of water: c70 and c73 to c76, and the time.
+};
+Texture2DArray<float4> first : register(t1);
+Texture2DArray<float4> second : register(t2);
+Texture2DArray<float4> third : register(t3);
+SamplerState detailed : register(s0);
+SamplerState smooth_one : register(s1);
+struct Out {
+  float4 aim : SV_Target0;   // The way, and how strong it is.
+  float4 own : SV_Target1;   // What the title has added.
+  // The color that the reflection is times, and how blurred it is. 1 is for water, which is
+  // not blurred, and not among what rays hit.
+  float4 tint : SV_Target2;
+};
+float3 Bent(float3 normal, float3 tangent, float2 bump) {
+  float3 n = normalize(normal), t = normalize(tangent);
+  float3 b = normalize(cross(n, t));
+  bump = bump * 2 - 1;
+  return normalize(t * bump.x + b * bump.y + n * sqrt(abs(1 - dot(bump, bump))));
+}
+Out Finish(float3 way, float strength, float3 tint, float3 own_light, float blur) {
+  float most = max(max(tint.r, tint.g), max(tint.b, 1e-4));
+  strength *= most;
+  tint /= most;
+  if (strength < 0.008)
+    discard;
+  Out result;
+  result.aim = float4(way.x * to_world[0].xyz + way.y * to_world[1].xyz + way.z * to_world[2].xyz,
+                      strength);
+  result.own = float4(own_light * tint * strength, 1);
+  result.tint = float4(tint, blur);
+  return result;
+}
+)hlsl";
+
+// The suits, which look their reflection up in a gray picture that turns with them.
+inline constexpr char kShineSuitPS[] = R"hlsl(
+Out main(float4 uv : TEXCOORD0, float4 normal : TEXCOORD1, float4 tangent : TEXCOORD2,
+         float4 place : TEXCOORD3) {
+  float3 seen = normalize(place.xyz - eye.xyz);
+  float3 bent = Bent(normal.xyz, tangent.xyz, first.Sample(detailed, float3(uv.xy, 0)).xy);
+  float mask = abs(second.Sample(detailed, float3(uv.xy, 0)).y);
+  float facing = dot(seen, bent);
+  float3 way = normalize(seen - 2 * facing * bent);
+  float2 at = float2(0.5 - atan2(way.x, way.z) * 0.15915507,
+                     0.5 - asin(clamp(way.y, -1, 1)) * 0.31831014);
+  float gray = abs(third.SampleLevel(smooth_one, float3(at, 0), 0).y);
+  float3 light = lerp(ground.rgb, sky.rgb, saturate(way.y * 20 + 0.5));
+  float flat_part = 1 - abs(facing);
+  float strength = 2 * flat_part * flat_part * flat_part + 0.9975;
+  strength *= mask * mask * mask * mask * mask * saturate(1 - place.w) * saturate(eye.w);
+  return Finish(way, strength, float3(1, 1, 1), light * (gray * gray * gray), 0);
+}
+)hlsl";
+
+// Metal and other materials of the level and of vehicles. Their gloss is in the alpha of the
+// base texture.
+inline constexpr char kShineMetalPS[] = R"hlsl(
+Out main(float4 uv : TEXCOORD0, float4 unused : TEXCOORD1, float4 normal : TEXCOORD2,
+         float4 tangent : TEXCOORD3, float4 place : TEXCOORD4) {
+  float3 seen = normalize(place.xyz - eye.xyz);
+  float3 bent = Bent(normal.xyz, tangent.xyz, first.Sample(detailed, float3(uv.xy, 0)).xy);
+  float4 base = abs(second.Sample(detailed, float3(uv.xy, 0)));
+  float facing = dot(seen, bent);
+  float3 way = normalize(seen - 2 * facing * bent);
+  float gloss = base.a * base.a;
+  float strength = (fresnel.z - fresnel.y) *
+                       pow(max(1 - saturate(-facing), 1e-4), max(fresnel.x, 0.01)) + fresnel.y;
+  strength *= gloss * gloss * saturate(1 - place.w);
+  float3 light = lerp(ground.rgb, sky.rgb, saturate(way.y * 0.5 * look.x + 0.5));
+  float3 tint = lerp(float3(1, 1, 1), base.rgb * base.rgb, saturate(fresnel.w)) * look.yzw;
+  return Finish(way, strength, max(tint, 0), light,
+                min(sqrt(2 / (max(look.x, 0) + 2)), 0.95));
+}
+)hlsl";
+
+// Water. Its waves are the sum of four that move on their own.
+inline constexpr char kShineWaterPS[] = R"hlsl(
+float2 Wave(float2 uv, uint i, bool upper) {
+  float4 wave = waves[i];
+  float4 found = first.Sample(detailed, float3(uv * wave.w * waves[0].x +
+                                               waves[5].x * 0.0002 * wave.xy * waves[0].y, 0));
+  return ((upper ? found.zw : found.xy) - 0.5) * wave.z;
+}
+Out main(float4 uv : TEXCOORD0, float4 open : TEXCOORD1, float4 normal : TEXCOORD2,
+         float4 tangent : TEXCOORD3, float4 place : TEXCOORD4) {
+  float3 seen = normalize(place.xyz - eye.xyz);
+  float2 slope = Wave(uv.xy, 1, false) + Wave(uv.xy, 2, true) + Wave(uv.xy, 3, true) +
+                 Wave(uv.xy, 4, true);
+  slope *= 0.5 * waves[0].z;
+  float3 bent = normalize(float3(slope.x, 1, slope.y));
+  float facing = dot(seen, bent);
+  float up = abs(normalize(seen - 2 * facing * bent).y);
+  float strength = saturate((fresnel.z - fresnel.y) *
+                                pow(max(1 - saturate(-facing), 1e-4), max(fresnel.x, 0.01)) +
+                            fresnel.y);
+  float clear = saturate(1 - place.w);
+  float3 light = lerp(ground.rgb, sky.rgb, saturate(up * 0.5 * look.x + 0.5)) * open.x;
+  // From above, water shows next to nothing of what is over it, and these waves would scatter
+  // that. So there it reflects more than the title has it, with waves that are less steep.
+  float above = saturate(-seen.y);
+  slope *= lerp(1, 0.04, smoothstep(0.25, 0.7, above));
+  bent = normalize(float3(slope.x, 1, slope.y));
+  float3 way = seen - 2 * dot(seen, bent) * bent;
+  way.y = max(abs(way.y), 0.01);
+  way = normalize(way.x * to_world[0].xyz + way.y * to_world[1].xyz + way.z * to_world[2].xyz);
+  float wanted = max(max(strength, 0.4 * smoothstep(0.1, 0.5, above)), 0.02);
+  Out result;
+  // The length of the way tells how much of that the title has.
+  result.aim = float4(way * (1 + strength / wanted), wanted * clear);
+  result.own = float4(light * strength * clear, 1);
+  result.tint = float4(1, 1, 1, 1);
+  return result;
+}
+)hlsl";
+
+// Draws a flat picture of something far away, from where the sun is. See NativeIronManDraw.
+inline constexpr char kImpostorPS[] = R"hlsl(
+Texture2DArray<float4> outline : register(t1);
+SamplerState smooth_one : register(s1);
+void main(float4 uv : TEXCOORD0) {
+  clip(outline.Sample(smooth_one, float3(uv.xy, 0)).w - 0.5);
+}
+)hlsl";
+
+// Puts the reflections that rays have found in place of those that the title has made. t5 is
+// what the rays have found, and how far that can be used.
+inline constexpr char kShineApplyPS[] = R"hlsl(
+cbuffer ShineSettings : register(b0) {
+  row_major float4x4 to_place;
+  row_major float4x4 to_pixel;
+  uint2 full_size;
+  uint2 learn_size;
+  float3 eye;
+  uint frame;
+  float3 exposure;
+  uint epoch;
+  float less;
+  float water_at;
+  uint mirrored;
+  uint unused;
+};
+Texture2D<float4> picture : register(t2);
+Texture2D<float4> aim : register(t3);
+Texture2D<float4> own : register(t4);
+Texture2D<float4> found : register(t5);
+Texture2D<float4> tint : register(t6);
+float4 main(float4 position : SV_Position) : SV_Target {
+  int3 pixel = int3(int2(position.xy), 0);
+  float4 light = found.Load(pixel);
+  if (light.w <= 0)
+    discard;
+  float3 scale = max(exposure, 0.001);
+  float3 color = picture.Load(pixel).rgb / scale;
+  color = color * color +
+          (light.rgb * tint.Load(pixel).rgb * aim.Load(pixel).w - own.Load(pixel).rgb) * light.w;
+  return float4(saturate(sqrt(max(color, 0)) * scale), 1);
+}
+)hlsl";
+
+// Global illumination, after ray_light.hlsl: smooths it, and then changes the picture by it.
+inline constexpr char kLightCommon[] = R"hlsl(
+cbuffer LightSettings : register(b0) {
+  row_major float4x4 to_place;
+  uint2 full_size;
+  uint2 half_size;
+  float3 eye;
+  uint epoch;
+  float3 exposure;
+  int shift;
+  float3 ground;
+  float reach;
+  float3 sky;
+  float from;
+  float3 sun;
+  float fade_end;
+  float3 sunlight;
+  uint apart;
+  uint4 unused;
+};
+#ifdef MANY_SAMPLES
+Texture2DMS<float> depth : register(t1);
+float DepthAt(int2 pixel) {
+  return depth.Load(clamp(pixel, int2(0, 0), int2(full_size) - 1), 0);
+}
+#else
+Texture2D<float> depth : register(t1);
+float DepthAt(int2 pixel) {
+  return depth.Load(int3(clamp(pixel, int2(0, 0), int2(full_size) - 1), 0));
+}
+#endif
+Texture2D<float4> picture : register(t2);
+Texture2D<float4> change : register(t3);    // The light that is more or less, see ray_light.hlsl.
+Texture2D<float2> sun_open : register(t4);  // Whether the sun shines on a pixel, with unused.x.
+)hlsl";
+inline constexpr char kLightSmoothCS[] = R"hlsl(
+RWTexture2D<float4> result : register(u0);
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+  if (any(id.xy >= half_size))
+    return;
+  int2 pixel = int2(id.xy);
+  float4 middle = change.Load(int3(pixel, 0));
+  float z = DepthAt(pixel * 2);
+  if (z <= 0 || middle.a <= 0) {
+    result[id.xy] = middle;
+    return;
+  }
+  float2 slopes = SlopesOf(pixel * 2, z, 2) * 2;
+  float4 sum = float4(middle.rgb, 1) * 0.001;
+  for (int y = 0; y < 4; ++y)
+    for (int x = 0; x < 4; ++x) {
+      int2 other = clamp(pixel + (int2(x, y) + shift) * int(apart), int2(0, 0),
+                         int2(half_size) - 1);
+      float4 value = change.Load(int3(other, 0));
+      float weight = value.a > 0 ? SameSurface(z + dot(slopes, float2(other - pixel)),
+                                               DepthAt(other * 2), z) : 0;
+      sum += float4(value.rgb, 1) * weight;
+    }
+  result[id.xy] = float4(sum.rgb / sum.w, middle.a);
+}
+)hlsl";
+inline constexpr char kLightApplyPS[] = R"hlsl(
+float4 main(float4 position : SV_Position) : SV_Target {
+  int2 pixel = int2(position.xy);
+  float z = DepthAt(pixel);
+  if (z <= 0)
+    discard;
+  float2 slopes = SlopesOf(pixel, z, 1);
+  float2 at = (position.xy - 0.5) * 0.5;
+  int2 corner = int2(floor(at));
+  float2 part = at - floor(at);
+  float4 sum = float4(0, 0, 0, 0);
+  float best = 0, surface = 0;
+  for (int y = 0; y < 2; ++y)
+    for (int x = 0; x < 2; ++x) {
+      int2 other = clamp(corner + int2(x, y), int2(0, 0), int2(half_size) - 1);
+      float4 value = change.Load(int3(other, 0));
+      float weight = (x ? part.x : 1 - part.x) * (y ? part.y : 1 - part.y) + 0.01;
+      weight *= 0.0001 + SameSurface(z + dot(slopes, float2(other * 2 - pixel)),
+                                     DepthAt(other * 2), z);
+      if (value.a <= 0)
+        continue;
+      sum += float4(value.rgb, 1) * weight;
+      if (weight > best) {
+        best = weight;
+        surface = value.a;
+      }
+    }
+  if (sum.w <= 0)
+    discard;
+  // How much light the title has on it tells what color it is, and that how much of the change
+  // comes from it.
+  float open = unused.x ? sun_open.Load(int3(pixel, 0)).x : 0.6;
+  float3 lit = lerp(ground, sky, saturate((frac(surface) - 0.02) / 0.96)) +
+               sunlight * (floor(surface) / 31 * open);
+  float3 scale = max(exposure, 0.001);
+  float3 color = picture.Load(int3(pixel, 0)).rgb / scale;
+  color *= color;
+  float3 own = min(color / max(lit, 0.02), 0.85);
+  float3 changed = clamp(color + own * sum.rgb / sum.w, color * 0.15, color * 4 + 0.02);
+  return float4(saturate(sqrt(changed) * scale), 1);
+}
+)hlsl";
+
+}  // namespace ironman::d3d12

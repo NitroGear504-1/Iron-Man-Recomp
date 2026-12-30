@@ -66,13 +66,12 @@ local function PC04_keys(self, slots, action, hit)
       local key = "PC/Key" .. k
       local item = self["menuItem" .. i .. "Child"]
       if i > 5 then
-        self.pcNames[i] = stringTable.lookup(label)
-        item.properties.ButtonName = self.pcNames[i]
+        self["pcName" .. i] = stringTable.lookup(label)
+        item.properties.ButtonName = self["pcName" .. i]
       else
         self.__entity.properties["ButtonName" .. i] = label
         item.properties.ButtonName = self.__entity.properties["ButtonName" .. i]
       end
-      if slots == 4 and self.pcList then self.pcList[i] = {label, key} end
       item:SetSettingsWidget(key)
       local toggle = item.self.inputEntity
       if toggle and toggle.self.toggleTextChild then
@@ -160,6 +159,8 @@ local function PC07_pause(self, i, item)
 end
 
 local function PC04_poll(self, kind, pad)
+  -- Extra front-end rows share the parent's input tick.
+  if kind == "rows" and self.pcPart then return "handled",nil end
   local slots = 0
   local keyPage = false
   local choice = self.currentMenuItem or self.currentSelection or 1
@@ -170,18 +171,17 @@ local function PC04_poll(self, kind, pad)
       kind = "archive"
     elseif self.screenType == screens.MainMenu then
       kind = "main"
-    elseif self.pcSeventhLabel == "sPC_CHEATS" or self.pcKeyboardList or
-           self.__entity.properties.ButtonName5 == stringTable.lookup("sPC_KEYBOARD") then
+      -- The profile or callout may still be loading when the main menu appears.
+      if self.PC_StartupBrightness and self.allowInput ~= false then self:PC_StartupBrightness() end
+    elseif self.pcSettingsList or (screens.SettingsMenu and self.screenType == screens.SettingsMenu) then
       kind = "settings"
     end
   elseif kind == "rows" or kind == "pauseRows" then
     local one = self.menuItem1Child
     local setting = one and one.self.settingKeyName
-    if kind == "pauseRows" and self.pcNames and
-       self.pcNames[6] == stringTable.lookup("sPC_CHEATS") and self.menuItem6Child.self.active and
-       self.screenType ~= self.pauseParent.self.SCREENS.PauseSettingsVideo then
+    if kind == "pauseRows" and self.screenType and self.screenType == self.pauseParent.self.SCREENS.PauseSettings then
       kind = "pauseList"
-    elseif _G.PC_keyboard and (self.pcKeyPage or
+    elseif _G.PC_page == "Keyboard" and (self.pcKeyPage or
            (setting and string.sub(setting,1,6) == "PC/Key")) then
       slots = kind == "rows" and 4 or 7
       kind = "keys" .. slots
@@ -221,9 +221,9 @@ local function PC04_poll(self, kind, pad)
       local xmin, xmax = 210, 1050
       local cy, step, left = 314, 48, 686
       if paused then xmin,xmax,cy,left = 153,1150,236,789 end
-      if x >= xmin and x <= xmax and y >= cy - 24 then
+      if x >= xmin and x <= xmax and y >= cy - 24 and y < cy - 24 + step * (keyPage and slots or 7) then
         local n = math.floor((y - cy + 24) / step) + 1
-        if kind == "pauseRows" and type(self.pcRaised) == "number" then n = n + self.pcRaised end
+        if (kind == "pauseRows" or kind == "pauseList") and type(self.pcRaised) == "number" then n = n + self.pcRaised end
         local item = self["menuItem" .. n .. "Child"]
         if n <= (keyPage and slots or (self.numMenuItems or 0)) and item and
            (keyPage or item.self.active ~= false) then
@@ -249,19 +249,19 @@ local function PC04_poll(self, kind, pad)
       local x0 = kind == "main" and 127 or 500
       if x >= x0 and x <= x0+333 then
         local n = choice + math.floor((y - 304 + 19) / 38)
-        local count = self.pcExit and 7 or math.min(6,self.buttonGroup.numChildren or 6)
+        local count = self.pcRowCount or math.min(6,self.buttonGroup.numChildren or 6)
         if n >= 1 and n <= count then
           local tab = self.buttonGroup:findChild("menutab" .. n)
-          if tab and tab.self.active ~= false and not (self.pcRaised and choice == 7 and n == 1) then
+          if tab and tab.self.active ~= false and n > choice - 6 then
             if hover then
               PC06_mark(self, tab)
               stringTable.lookup("pcvideo:note KBM09 focus " .. kind .. " " .. n)
               return "handled",nil
             end
-            if self.pcExit and self.PC_PlaceRows and choice ~= n then
+            if self.pcRowCount and self.PC_PlaceRows and choice ~= n then
               -- Use the same group positions as the stock 38px animation.
-              self:PC_PlaceRows(n == 7, 207 - 38 * (math.min(n,6) - 1))
-              self:PC_ShowFirstRow(n ~= 7)
+              self:PC_PlaceRows(math.max(0,n-6), 207 - 38 * (math.min(n,6) - 1))
+              self:PC_ShowRows(n)
               self.currentMenuItem, self.nextMenuItem = n,n
             end
             action,hit = "accept",n
@@ -310,6 +310,14 @@ local function PC04_poll(self, kind, pad)
     local row = self["menuItem" .. hit .. "Child"].self
     if row.pcSetting and row.numOptions > 1 and (action == "left" or action == "right") then
       local toggle = row.inputEntity
+      if row.pcSlider then
+        toggle.self:UpdateSetting(action == "left" and -1 or 1)
+        return "handled",nil
+      end
+      if row == _G.PC_smoothingRow and _G.PC_upscalerRow and
+         _G.PC_upscalerRow.inputEntity.self:GetSetting() > 0 then
+        return "handled",nil
+      end
       local value = (toggle.self:GetSetting() + (action == "left" and -1 or 1) + row.numOptions) % row.numOptions
       toggle.properties.SettingValue = value
       toggle.self.toggleTextChild.properties.String = toggle.self.togglers[value]
@@ -436,7 +444,6 @@ inline int AttachMenuInput(std::string_view start,std::string& source) {
       if(kind=="front" || kind=="pause") replacement="pc06Pad("+replacement+")";
       if(kind=="pause" && (action=="up" || action=="down"))
         replacement="(pc04Hit and 0 or "+replacement+")";
-      if(kind=="front" && action=="accept") replacement="pc04Accept("+replacement+")";
       body.replace(at,expr.size(),replacement);
       at+=replacement.size();
     }
@@ -489,18 +496,6 @@ inline int AttachMenuInput(std::string_view start,std::string& source) {
     if(kind=="front" || kind=="pause") {
       prefix+=R"lua(  local function pc06Pad(value)
     if value == 1 then PC06_unmark(self) end
-    return value
-  end
-)lua";
-    }
-    if(kind=="front") {
-      // The title dispatches storage at 5 and the PC page at 6. Translate
-      // the selection only on accept. Navigation keeps the visible indices.
-      prefix+=R"lua(  local pc04Row = pc04Hit or self.currentMenuItem
-  local function pc04Accept(value)
-    if value == 1 and self.pcSeventhLabel == "sPC_CHEATS" then
-      if pc04Row == 5 then pc04Hit = 6 elseif pc04Row == 6 then pc04Hit = 5 end
-    end
     return value
   end
 )lua";

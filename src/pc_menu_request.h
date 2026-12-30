@@ -235,10 +235,13 @@ class MenuInput final : public rex::ui::IUIEventListener {
     if(screen=="pauseList" || screen=="pauseRows" || screen=="keys7")
       return x>=153 && x<=1150 && y>=212 && y<548 ? 1+(y-212)/48 : 0;
     if(screen=="rows" || screen=="keys4")
-      return x>=210 && x<=1050 && y>=290 && y<482 ? 1+(y-290)/48 : 0;
+      return x>=210 && x<=1050 && y>=290 && y<(screen=="rows"?626:482) ? 1+(y-290)/48 : 0;
     if(screen=="main" || screen=="settings" || screen=="front" || screen=="native") {
       const int left=(screen=="settings" || screen=="front")?500:127;
-      if(x>=left && x<=left+333 && y>=57 && y<551) return 1+(y-57)/38;
+      // The selected tab stays at y=304. Settings can have eight tabs.
+      const int radius=screen=="settings"?7:6;
+      const int first=304-19-38*radius;
+      if(x>=left && x<=left+333 && y>=first && y<304+19+38*radius) return 1+(y-first)/38;
     }
     return 0;
   }

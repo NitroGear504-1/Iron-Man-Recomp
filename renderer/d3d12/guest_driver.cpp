@@ -6,6 +6,7 @@
 #include <rex/xenos/register.h>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <bit>
 #include <chrono>
@@ -29,6 +30,7 @@
 #include "ironman_graphics_driver.h"
 #include "xenos/physical_memory.h"
 #include "xenos/shader/shader.h"
+#include "glow.h"
 #include "gpu_draw.h"
 #include "index_range.h"
 #include "repeated_draw.h"
@@ -37,6 +39,30 @@
 
 namespace rex::gpu::null {
 namespace {
+// One of Settings > Ray Tracing.
+std::atomic<bool> rays_on{false};
+std::atomic<bool> glows_on{false};  // Settings > Graphics > Enhanced Lighting.
+// Of the constants that bend an object: terrainMorph in c63, instanceParams in c91,
+// terrainScale in c95 and the bones from c110. 0 if its shader has none of them.
+template <class Bitmap> uint64_t ShapeKey(const Bitmap &used, const xenos::RegisterFile &registers) {
+  const uint64_t wanted[4] = {1ull << 63, 1ull << 27 | 1ull << 31 | ~0ull << 46, ~0ull,
+                              ~0ull >> 2};
+  const auto base = uint32_t(xenos::Register::SHADER_CONSTANT_000_X);
+  uint64_t key = 0;
+  for (uint32_t word = 0; word < 4; ++word)
+    for (uint64_t left = used[word] & wanted[word]; left;) {
+      const uint32_t first = uint32_t(std::countr_zero(left));
+      const uint32_t count = uint32_t(std::countr_one(left >> first));
+      key = (key ^ HashXXH3(std::span<const uint8_t>(
+                       reinterpret_cast<const uint8_t *>(
+                           &registers.values[base + (word * 64 + first) * 4]),
+                       size_t(count) * 16))) *
+                0x9e3779b97f4a7c15ull +
+            1;
+      left = first + count >= 64 ? 0 : left >> (first + count) << (first + count);
+    }
+  return key;
+}
 struct CaptureShader final : DXBCShader {
   using DXBCShader::DXBCShader;
   const auto &Bindings() const { return vertex_bindings_; }
@@ -547,6 +573,15 @@ protected:
     draw.vs = &tv->GetTranslatedBinary();
     draw.ps = tp ? &tp->GetTranslatedBinary() : nullptr;
     draw.color_targets_written = ps ? ps->GetWritesColorTargets() : 0;
+    // screenFx_HDR_2x2_Desat_Bloom of the title's Shaders.pkg.
+    draw.composite = ps && info.ps_hash == 0xb4912c3996b36229ull;
+    draw.world = (vs->GetConstantRegisterMap().float_bitmap[0] & 0xff) == 0xff;
+    draw.placed = (vs->GetConstantRegisterMap().float_bitmap[0] & 0xf) == 0xf;
+    draw.ground = (vs->GetConstantRegisterMap().float_bitmap[0] >> 63 & 1) &&
+                  (vs->GetConstantRegisterMap().float_bitmap[1] >> 31 & 1);
+    draw.shape_key = rays_on.load(std::memory_order_relaxed)
+                         ? ShapeKey(vs->GetConstantRegisterMap().float_bitmap, regs)
+                         : 0;
     draw.vs_key =
         info.vs_hash ^ (tv->GetModification() * 0x9e3779b97f4a7c15ull);
     draw.ps_key =
@@ -573,13 +608,16 @@ protected:
       return true;
     }
     auto &sys = draw.system;
-    // For the changes that Prepare-Runtime makes to the translator.
+    // For the changes that Prepare-Runtime makes to the translator. With upscaling a scene has
+    // another size, see SetSizes in native_d3d12.cpp. Row 3 is for the places of pixels, the
+    // others are for textures.
     const float wide = float(render_width) / 1280, high = float(render_height) / 720;
     const float factors[2][4] = {{1 / wide, 1 / high, 1, 1}, {wide, high, 1, 1}};
     std::memcpy(sys.edram_rt_clamp, factors, sizeof(factors));
     // Non-ROV shaders read row 2 as uints to match HostWide/HostHigh exactly.
     const u32 host_pixels[2] = {render_width, render_height};
     std::memcpy(sys.edram_rt_clamp[2], host_pixels, sizeof(host_pixels));
+    std::memcpy(sys.edram_rt_clamp[3], factors[0], sizeof(factors[0]));
     sys.flags = point ? 0 : DXBCShaderTranslator::kSysFlagPrimitivePolygonal;
     if (point) {
       auto limits = regs.Get<xenos::reg::PA_SU_POINT_MINMAX>();
@@ -836,6 +874,79 @@ protected:
     if (ps && ps->GetUcodeDataHash() == 11455884218694628412ull &&
         std::countr_zero(ps->GetConstantRegisterMap().float_bitmap[0]) == 42)
       draw.ps_constants[0] = draw.ps_constants[1] = 0.0f;
+    // The title has seven shaders for its shadow mask, for up to so many lights. Only they have
+    // inverseWorldViewProjMatrix, inverseProjectionConstants and shadowMapMatrix in c70 to c78,
+    // shadowMapDepthNearAndScale0 in c87 and nothing below.
+    // The record is that of the last draw, so all of these are set for each.
+    draw.shadow_mask = false;
+    draw.holes = ps && ps->DoesKillPixels();
+    draw.impostor = ps && ps->IsDepthWritten();
+    draw.moves = false;
+    draw.shine = ShineKind::kNone;
+    draw.lit = false;
+    draw.sun_slot = UINT32_MAX;
+    draw.sun_component = 0;
+    if (ps) {
+      const auto &used = ps->GetConstantRegisterMap().float_bitmap;
+      draw.shadow_mask = !used[0] && !(used[1] & 0x3f) && (used[1] >> 6 & 0x1ff) == 0x1ff &&
+                         (used[1] >> 23 & 1);
+      // What is a part of the level has lightMapSize in c92. Figures have SHCoeffsR to SHCoeffsB
+      // in c100 to c102 for that, and vehicles and other things that move can have neither: they
+      // are those with SpecularSharpness in c72 and localSunIntensity in c30. Only the shiny suits have EnvironmentMapTexture, and read it without a computed level of detail.
+      const bool all = used[0] == ~0ull && used[1] == ~0ull;
+      const auto has = [&](uint32_t c) { return c < 256 && (used[c / 64] >> (c % 64) & 1); };
+      const bool figure = !all && (used[1] >> 36 & 7) == 7;
+      draw.moves = figure || (!all && has(18) && has(30) && has(72) && !has(92));
+      if (!all && has(18) && has(25) && has(40) && has(41)) {
+        uint32_t slots = 0;
+        for (const auto &binding : ps->GetTextureBindings()) {
+          slots |= 1u << binding.fetch_constant;
+          if (figure && !binding.fetch_instr.attributes.use_computed_lod) {
+            draw.shine = ShineKind::kSuit;
+            draw.shine_slots = {1, 2, binding.fetch_constant};
+          }
+        }
+        // Metal has ColoredSpecularAmount in c75 or FresnelReflectanceParams in c79. Suits
+        // have other things there, but also something in c70. The water has all of c70 to c76.
+        if (draw.shine == ShineKind::kNone && has(72)) {
+          if ((used[1] >> 6 & 0x7f) == 0x7f && has(32) && (slots & 0x10)) {
+            draw.shine = ShineKind::kWater;
+            draw.shine_slots = {4, 4, 4};
+          } else if (!has(70) && !has(32) && (has(75) || has(79)) && (slots & 0xc) == 0xc) {
+            draw.shine = ShineKind::kMetal;
+            draw.shine_slots = {3, 2, 2};
+          }
+        }
+      }
+      const auto place_of = [&](uint32_t c) {
+        uint32_t before = 0;
+        for (uint32_t word = 0; word < c / 64; ++word)
+          before += uint32_t(std::popcount(used[word]));
+        return before + uint32_t(std::popcount(used[c / 64] & ((1ull << (c % 64)) - 1)));
+      };
+      if (draw.shine != ShineKind::kNone)
+        for (size_t i = 0; i < draw.shine_constants.size(); ++i) {
+          const uint32_t c = kShineConstants[size_t(draw.shine)][i];
+          // The suits with StealthFactor have frameTime in c32 too.
+          const bool there = has(c) && (draw.shine != ShineKind::kSuit || i < 4 || has(32));
+          draw.shine_constants[i] = there ? place_of(c) : UINT32_MAX;
+        }
+      draw.lit = !all && has(25) && has(40) && has(41) && has(23) && has(30);
+      if (draw.lit)
+        draw.light_constants = {place_of(25), place_of(40), place_of(41), place_of(23),
+                                place_of(30)};
+      // directSunAndSkyLightMap comes with lightMapSize in c92, worldSunHueSat in c23 and
+      // localSunIntensity in c30. frameDimensions in c42 is for the place in the shadow mask.
+      constexpr uint64_t kLight = 1ull << 23 | 1ull << 30 | 1ull << 42;
+      if ((used[0] & kLight) == kLight && !(used[0] & 0xffff) && (used[1] >> 28 & 1))
+        draw.sun_slot = 0;
+      // The ground has it in the alpha of terrainMegaTextureColor. It is the only one that finds
+      // its constants while it runs, so all of them count as used.
+      if (used[0] == ~0ull && used[1] == ~0ull) {
+        draw.sun_slot = 9;
+        draw.sun_component = 3;
+      }
+    }
     for (const auto &b : vs->Bindings()) {
       auto f = regs.GetVertexFetch(b.fetch_constant);
       if (f.type != xenos::FetchConstantType::kVertex || !f.size ||
@@ -986,6 +1097,25 @@ protected:
         prepared_fetches |= fetch_bit;
         draw.textures.push_back(texture);
       }
+    }
+    draw.glows.clear();
+    if (glows_on.load(std::memory_order_relaxed) && ps && !screen_space && !point && !rect) {
+      const auto &used = ps->GetConstantRegisterMap().float_bitmap;
+      // What adds to the picture gives off light, but for dust, which diffuseSkyLight in c36 lights.
+      // The shaders of effects that add have exposureAndWhiteBalanceSquared in c37, but no fogColor
+      // in c29.
+      if (draw.placed && !draw.world && particle_color.color_base == 720 && alpha_blend &&
+          !regs.Get<xenos::reg::RB_DEPTHCONTROL>().z_write_enable) {
+        const bool adds = (particle_blend.color_destblend == xenos::BlendFactor::kOne &&
+                           particle_blend.color_srcblend != xenos::BlendFactor::kZero) ||
+                          ((used[0] >> 37 & 1) && !(used[0] >> 29 & 1));
+        if (adds && !(used[0] >> 36 & 1))
+          FindGlowsOf(*vs, draw);
+        else
+          NoteEffect(*vs, draw, "does not add");
+      }
+      else if (draw.world && draw.shine == ShineKind::kSuit)
+        FindSuitLightsOf(*vs, draw, regs);
     }
     // Iron Man clears RGBA8 EDRAM through a D24S8 view with 4x MSAA.
     // 640x360 at 4 samples and 1280x720 at 1 sample have the same tile pitch.
@@ -1618,6 +1748,144 @@ protected:
   }
 
 private:
+  // Its place in a stream of the draw. The first attribute of all shaders is the position.
+  ironman::d3d12::GlowAttribute AttributeOf(const CaptureShader &vs,
+                                            const NativeIronManDraw &draw, size_t binding,
+                                            size_t index) const {
+    const auto &b = vs.Bindings()[binding];
+    const auto &a = b.attributes[index].fetch_instr.attributes;
+    const auto &stream = draw.streams[binding];
+    return {stream.data, stream.used,   b.stride_words, uint32_t(std::max(a.offset, 0)),
+            a.data_format, register_file_->GetVertexFetch(b.fetch_constant).endian, a.is_integer};
+  }
+  // Pieces of an effect have their color in the first three parts of a register, and how open
+  // they are in the last one of the same.
+  void FindGlowsOf(const CaptureShader &vs, NativeIronManDraw &draw) {
+    using Format = xenos::VertexFormat;
+    std::optional<ironman::d3d12::GlowAttribute> position, color, alpha;
+    std::array<uint32_t, 3> order{0, 1, 2};
+    uint32_t color_register = UINT32_MAX;
+    for (const bool last : {false, true})
+      for (size_t b = 0; b < std::min(vs.Bindings().size(), draw.streams.size()); ++b)
+        for (size_t i = 0; i < vs.Bindings()[b].attributes.size(); ++i) {
+          const auto &fetch = vs.Bindings()[b].attributes[i].fetch_instr;
+          const auto &result = fetch.result;
+          const uint32_t mask = result.GetUsedWriteMask();
+          const auto format = fetch.attributes.data_format;
+          if (last) {
+            if (result.storage_index == color_register && mask == 8 && !alpha)
+              alpha = AttributeOf(vs, draw, b, i);
+          } else if (!position) {
+            if (format == Format::k_32_32_32_FLOAT || format == Format::k_32_32_32_32_FLOAT)
+              position = AttributeOf(vs, draw, b, i);
+          } else if (!color && (mask & 7) == 7 &&
+                     // The formats with a point count as integers too, as the title has them.
+                     ((format == Format::k_8_8_8_8 && !fetch.attributes.is_integer) ||
+                      format == Format::k_32_32_32_FLOAT ||
+                      format == Format::k_32_32_32_32_FLOAT ||
+                      format == Format::k_16_16_16_16_FLOAT)) {
+            color = AttributeOf(vs, draw, b, i);
+            color_register = result.storage_index;
+            for (size_t k = 0; k < 3; ++k)
+              order[k] = uint32_t(result.components[k]);
+          }
+        }
+    if (!position || !color) {
+      NoteEffect(vs, draw, position ? "has no color" : "has no position");
+      return;
+    }
+    ironman::d3d12::Point texture{0.5f, 0.5f, 0.5f};
+    for (const auto &t : draw.textures)
+      if (t.binding.fetch_constant == 0 && t.data) {
+        if (mean_colors_.size() > 4096)
+          mean_colors_.clear();
+        // Effects keep their textures for as long as they are loaded.
+        uint64_t key = t.fetch_key;
+        for (const uint32_t part : {t.size / 4, t.size / 2})
+          if (part + 64 <= t.size)
+            key = key * 0x9e3779b97f4a7c15ull ^
+                  HashXXH3(std::span<const uint8_t>(t.data + part, 64));
+        auto [known, fresh] = mean_colors_.try_emplace(key);
+        if (fresh)
+          known->second = ironman::d3d12::MeanColor(t.info.format, t.info.endianness,
+                                                    t.fetch.swizzle, t.data, t.size);
+        texture = known->second;
+        break;
+      }
+    ironman::d3d12::FindGlows(*position, *color, order, alpha ? &*alpha : nullptr, draw.indices,
+                              draw.system.vertex_index_offset, texture, draw.glows);
+    if (draw.glows.empty()) {
+      NoteEffect(vs, draw, "is dark");
+      return;
+    }
+    char text[160];
+    const auto &glow = draw.glows.front();
+    std::snprintf(text, sizeof(text), "glows, power %g color %g %g %g texture %g %g %g",
+                  glow.power, glow.color[0], glow.color[1], glow.color[2], texture[0], texture[1],
+                  texture[2]);
+    NoteEffect(vs, draw, text);
+  }
+  // Says once for each kind of effect what became of it.
+  void NoteEffect(const CaptureShader &vs, const NativeIronManDraw &draw, const char *what) {
+    const uint64_t key = draw.vs_key * 31 + draw.ps_key * 7 + uint8_t(what[0]) + uint8_t(what[4]);
+    if (noted_effects_.size() >= 150 || !noted_effects_.insert(key).second)
+      return;
+    std::string formats;
+    for (const auto &b : vs.Bindings())
+      for (const auto &a : b.attributes)
+        formats += ' ' + std::to_string(uint32_t(a.fetch_instr.attributes.data_format)) + '/' +
+                   std::to_string(a.fetch_instr.result.GetUsedWriteMask()) +
+                   (a.fetch_instr.attributes.is_integer ? "i" : "");
+    REXGPU_INFO("IRONMAN_LIGHTS effect vs={:016x} ps={:016x} blend={:08x} indices={} formats{}: {}",
+                draw.vs_key, draw.ps_key,
+                register_file_->Get<xenos::reg::RB_BLENDCONTROL>().value, draw.indices.size(),
+                formats, what);
+  }
+  void FindSuitLightsOf(const CaptureShader &vs, NativeIronManDraw &draw,
+                        const xenos::RegisterFile &regs) {
+    using Format = xenos::VertexFormat;
+    if (vs.Bindings().empty() || draw.streams.empty() ||
+        !(vs.GetConstantRegisterMap().float_bitmap[1] >> 46 & 1))  // boneMatrices in c110.
+      return;
+    const auto &stream = draw.streams[0];
+    if (stream.used < 64)
+      return;
+    const uint64_t key = (uint64_t(stream.address) << 32 | stream.used) ^
+                         HashXXH3(std::span<const uint8_t>(stream.data + stream.used / 2, 32));
+    if (suit_lights_.size() > 256)
+      suit_lights_.clear();
+    auto [known, fresh] = suit_lights_.try_emplace(key);
+    if (fresh) {
+      std::optional<ironman::d3d12::GlowAttribute> position, weights, bones;
+      for (size_t i = 0; i < vs.Bindings()[0].attributes.size(); ++i) {
+        // After the position come the weights of four bones, and then their numbers.
+        auto attribute = AttributeOf(vs, draw, 0, i);
+        if (!position && attribute.Words() >= 3) {
+          position = attribute;
+        } else if (attribute.format == Format::k_8_8_8_8 && !bones) {
+          attribute.is_integer = weights.has_value();
+          (weights ? bones : weights) = attribute;
+        }
+      }
+      if (position && weights && bones)
+        known->second = ironman::d3d12::FindSuitLights(*position, *weights, *bones);
+    }
+    const auto *c = reinterpret_cast<const float *>(
+        &regs.values[uint32_t(xenos::Register::SHADER_CONSTANT_000_X) + 110 * 4]);
+    for (uint32_t i = 0; i < known->second.count; ++i) {
+      const auto &light = known->second.lights[i];
+      const float *bone = c + size_t(light.bone) * 12;
+      NativeGlow glow;
+      glow.kind = light.kind;
+      for (size_t k = 0; k < 3; ++k) {
+        const float *row = bone + k * 4;
+        glow.from[k] =
+            row[0] * light.at[0] + row[1] * light.at[1] + row[2] * light.at[2] + row[3];
+        glow.to[k] = glow.from[k] + row[2];  // Suits look along z.
+      }
+      draw.glows.push_back(glow);
+    }
+  }
   NativeTexture PrepareTexture(const DXBCShader::TextureBinding &binding) {
     NativeTexture texture{};
     texture.binding = binding;
@@ -1661,6 +1929,9 @@ private:
     return texture;
   }
   uint64_t swap_count_ = 0;
+  std::unordered_map<uint64_t, ironman::d3d12::Point> mean_colors_;
+  std::unordered_set<uint64_t> noted_effects_;
+  std::unordered_map<uint64_t, ironman::d3d12::SuitLights> suit_lights_;
   NativeIronManDraw scratch_draw_;
   // The last draw, whose results are still in scratch_draw_.
   ironman::d3d12::RepeatedDraw last_draw_;
@@ -1724,6 +1995,40 @@ void IronManGraphicsDriver::ApplyVideoSettings() {
   options.brightness =
       float(std::clamp(number("ironman.video_brightness", 100), 50, 200)) /
       100.0f;
+  const std::string smoothing = ReadSetting("ironman.video_antialiasing");
+  options.smoothing = smoothing == "fxaa" ? 1 : smoothing == "smaa" ? 2 : smoothing == "taa" ? 3 : 0;
+  options.samples = smoothing == "msaa2x"   ? 2
+                    : smoothing == "msaa4x" ? 4
+                    : smoothing == "msaa8x" ? 8
+                                            : 1;
+  // It smooths edges by itself, so it takes the place of anti-aliasing.
+  if (ReadSetting("ironman.video_upscaling") == "fsr3" && IronManCanUpscale()) {
+    const std::string quality = ReadSetting("ironman.video_upscaling_quality");
+    options.smoothing = 4;
+    options.samples = 1;
+    options.upscaling = quality == "native"        ? 1.0f
+                        : quality == "ultra"       ? 1.3f
+                        : quality == "balanced"    ? 1.7f
+                        : quality == "performance" ? 2.0f
+                        : quality == "ultra_performance" ? 3.0f
+                                                   : 1.5f;
+  }
+  const std::string sharpening = ReadSetting("ironman.video_sharpening");
+  options.sharpening = sharpening == "high"     ? 2.6f
+                       : sharpening == "medium" ? 1.7f
+                       : sharpening == "low"    ? 0.9f
+                                                : 0.0f;
+  options.rays = ReadSetting("ironman.video_ray_tracing") == "occlusion";
+  const std::string sun = ReadSetting("ironman.video_sun_shadows");
+  options.ray_level_shadows = sun == "all";
+  options.ray_shadows = sun == "moving" || options.ray_level_shadows;
+  options.ray_reflections = ReadSetting("ironman.video_reflections") == "on";
+  options.ray_light = ReadSetting("ironman.video_global_illumination") == "on";
+  rays_on.store(options.rays || options.ray_shadows || options.ray_reflections ||
+                    options.ray_light,
+                std::memory_order_relaxed);
+  options.lamps = ReadSetting("ironman.video_enhanced_lighting") == "on";
+  glows_on.store(options.lamps, std::memory_order_relaxed);
   IronManSetVideoOptions(&options);
   if (!ready_)
     return;

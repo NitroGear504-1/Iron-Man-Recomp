@@ -927,12 +927,14 @@ struct Fit {
   std::string_view model;                    // Name of its model.
   std::array<std::string_view, 2> textures;  // Names of its materials.
   std::array<double, 3> glow;                // Color of its lights, or 0 to keep it.
+  bool one_body;                             // See AttachToBody.
 };
 constexpr Fit kFits[] = {
-    {"IronMonger", {"IronMonger_SHD", ""}, {}},
+    {"IronMonger", {"IronMonger_SHD", ""}, {}, true},
     {"TitaniumManII",
      {"TitaniumManII_Base_SHD", "TitaniumManII_Attachments_SHD"},
-     {0.06, 1.0, 0.22}},
+     {0.06, 1.0, 0.22},
+     false},
 };
 constexpr double kFloor = -0.85;  // Of every suit.
 
@@ -1095,6 +1097,80 @@ struct Shape {
     return out;
   }
 };
+
+// The body of Iron Monger is one piece that goes with its lowest spine bone. Six pistons
+// lead from it to the shoulders. They hang on a higher bone, and each of their halves has
+// one of its own that points it at the other half. The suits lack these and bend their
+// spine more, which took the pistons off the back. So one end goes with the body here and
+// the other with the shoulder, and what is between them stretches.
+// Its head has no neck and sits in a hole of the body. A suit bends its neck far back to
+// fly, which took the head through the body, so the head goes with the body too.
+void AttachToBody(std::vector<Vertex>& vertices, const Skeleton& boss, const Shape& shape) {
+  const auto find = [&](const std::string& name) {
+    const auto found = boss.index.find("GAME_" + name);
+    if (found == boss.index.end()) Bad("a skeleton has no bone " + name);
+    return found->second;
+  };
+  const size_t body = find("C1_Spine1"), upper = find("C1_Spine4");
+  // The bones of the suit that parts of the upper spine bone go with too.
+  std::vector<uint8_t> suit_bones = shape.suit_bones;
+  for (size_t i = 0; i < suit_bones.size(); ++i)
+    if (i == upper || (boss.bones[i].name.find("Hydraulic") != std::string::npos &&
+                       suit_bones[i] == shape.suit_bones[upper]))
+      suit_bones[i] = shape.suit_bones[body];
+  for (const std::string name : {"C1_Neck1", "C1_Neck2", "C1_Head1"})
+    suit_bones[find(name)] = shape.suit_bones[body];
+  struct Piston {
+    size_t from, to;
+  };
+  std::map<size_t, Piston> pistons;
+  for (const std::string side : {"L1", "R1"})
+    for (const std::string kind : {"_Shoulder", "_Back", "_Chest"}) {
+      const Piston piston{find(side + kind + "HydraulicA1"), find(side + kind + "HydraulicB1")};
+      pistons[piston.from] = pistons[piston.to] = piston;
+    }
+  for (Vertex& vertex : vertices) {
+    std::map<uint8_t, int> weights;
+    for (size_t k = 0; k < 4; ++k) {
+      const int weight = vertex.weights[k];
+      if (!weight) continue;
+      const size_t bone = vertex.bones[k];
+      if (bone >= suit_bones.size()) Bad("the model has an unknown layout");
+      const auto piston = pistons.find(bone);
+      if (piston == pistons.end()) {
+        weights[suit_bones[bone]] += weight;
+        continue;
+      }
+      const auto [from, to] = piston->second;
+      double along = 0, length = 0;
+      for (size_t c = 0; c < 3; ++c) {
+        const double way = boss.bones[to].joint[c] - boss.bones[from].joint[c];
+        along += (vertex.position[c] - boss.bones[from].joint[c]) * way;
+        length += way * way;
+      }
+      if (!(length > 0)) Bad("a skeleton has an unknown shape");
+      // The joints at both ends keep their shape.
+      const double part = std::clamp((along / length - 0.1) / 0.8, 0.0, 1.0);
+      const int moved = int(std::lround(weight * part));
+      weights[suit_bones[from]] += weight - moved;
+      weights[suit_bones[to]] += moved;
+    }
+    std::vector<std::pair<int, uint8_t>> most;
+    for (const auto& [bone, weight] : weights)
+      if (weight) most.emplace_back(weight, bone);
+    std::sort(most.rbegin(), most.rend());
+    while (most.size() > 4) {
+      most[0].first += most.back().first;
+      most.pop_back();
+    }
+    vertex.weights = {};
+    vertex.bones = {};
+    for (size_t k = 0; k < most.size(); ++k) {
+      vertex.weights[k] = uint8_t(most[k].first);
+      vertex.bones[k] = most[k].second;
+    }
+  }
+}
 
 // Puts the new joints into every skeleton of the suit in a Havok file.
 void Reshape(Bytes& data, const Shape& shape) {
@@ -1522,11 +1598,12 @@ Bytes ConvertBoss(View level, Boss boss, View model_suit, std::string_view model
   double floor = INFINITY;
   for (const Vertex& vertex : vertices) floor = std::min(floor, double(vertex.position[1]));
   const Shape shape(boss_skeleton, suit_skeleton, floor);
+  if (fit.one_body) AttachToBody(vertices, boss_skeleton, shape);
   for (Vertex& vertex : vertices) {
     const Vector place = shape.Move({vertex.position[0], vertex.position[1], vertex.position[2]});
     for (size_t k = 0; k < 3; ++k) vertex.position[k] = float(place[k]);
     for (size_t k = 0; k < 4; ++k) {
-      if (!vertex.weights[k]) continue;
+      if (fit.one_body || !vertex.weights[k]) continue;  // Those have their bones already.
       if (vertex.bones[k] >= shape.suit_bones.size()) Bad("the model has an unknown layout");
       vertex.bones[k] = shape.suit_bones[vertex.bones[k]];
     }

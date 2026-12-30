@@ -16,20 +16,19 @@ inline constexpr std::array<Label, 4> kLabels = {{
     {"sUI_MAIN_MENU_MainMenu_ButtonDescription7", "Close the game and return to the desktop."},
 }};
 
-// The main menu has six rows, 38 apart, and moves all of them behind a fixed bar with one
-// animation for each step, such as "5to6". For the seventh, the rows are put 38 higher in
-// their group, which then makes the step of the sixth again. The first row would be over
-// the logo there and is hidden.
+// The title animates six positions. Shift the rows for later selections
+// and reuse the 5-to-6 and 6-to-5 animations in either direction.
 inline constexpr std::array kMainMenu = {
     Edit{"		for i = 1, self.buttonGroup.numChildren do",
-         "		self:PC_AddExit()\n		for i = 1, self.buttonGroup.numChildren do"},
+         "		self:PC_AddRows()\n		for i = 1, self.buttonGroup.numChildren do"},
     Edit{"			local stringID = self.__entity.properties[\"ButtonName\" .. i];\n",
-         "			local stringID = i == 7 and stringTable.lookup(self.pcSeventhLabel or \"sUI_GLOBALS_Empty\") or self.__entity.properties[\"ButtonName\" .. i];\n"},
+         "			local stringID = i > 6 and stringTable.lookup(self:PC_RowLabel(i)) or self.__entity.properties[\"ButtonName\" .. i];\n"},
     Edit{R"lua(		if propValue == 1 then
 			self.upArrow.properties.State = self.upArrow.properties.State
 )lua",
-         R"lua(		self:PC_ShowFirstRow(self.currentMenuItem ~= 7)
+         R"lua(		self:PC_ShowRows(self.currentMenuItem)
 		if propValue == 1 then
+			self:PC_StartupBrightness()
 			self.upArrow.properties.State = self.upArrow.properties.State
 )lua"},
     Edit{"					elseif self.currentMenuItem == BONUS_FEATURES then\n",
@@ -55,75 +54,115 @@ inline constexpr std::array kMainMenu = {
 		elseif self.popup == 4 then
 )lua"},
     Edit{"		elseif self.nextMenuItem == BONUS_FEATURES then\n",
-         "		elseif self.nextMenuItem == (self.pcExit and 7 or BONUS_FEATURES) then\n"},
+         "		elseif self.nextMenuItem == (self.pcRowCount or BONUS_FEATURES) then\n"},
     Edit{"	self.currentAnimation = self.currentMenuItem .. \"to\" .. self.nextMenuItem\n",
          R"lua(	self.currentAnimation = self.currentMenuItem .. "to" .. self.nextMenuItem
-	if self.nextMenuItem == 7 then
+	if self.pcRowCount and self.nextMenuItem > 6 and self.nextMenuItem > self.currentMenuItem then
 		self.currentAnimation = "5to6"
-		self:PC_PlaceRows(true, 55)
-		self:PC_ShowFirstRow(false)
-	elseif self.currentMenuItem == 7 then
+		self:PC_PlaceRows(self.nextMenuItem - 6, 55)
+		self:PC_ShowRows(self.nextMenuItem)
+	elseif self.pcRowCount and self.currentMenuItem > 6 then
 		self.currentAnimation = "6to5"
-	elseif self.pcRaised then
-		self:PC_PlaceRows(false, 17)
+		self:PC_PlaceRows(self.currentMenuItem - 6, 17)
+		self:PC_ShowRows(self.nextMenuItem)
+	elseif self.pcOffset and self.pcOffset > 0 then
+		self:PC_PlaceRows(0, 17)
 	end
 )lua"},
     Edit{"		self.currentMenuItem = self.nextMenuItem\n",
-         "		self.currentMenuItem = self.nextMenuItem\n		self:PC_ShowFirstRow(self.currentMenuItem ~= 7)\n"},
+         "		self.currentMenuItem = self.nextMenuItem\n		self:PC_ShowRows(self.currentMenuItem)\n"},
     Edit{"function menu:ResetMenuItem()\n",
-         R"lua(function menu:PC_AddExit(forceSettings)
-	local main = not forceSettings and self.screenType == self.menuSystemParent.self.SCREENS.MainMenu
-	local fifth = self.__entity.properties.ButtonName5
-	local settings = not main and (forceSettings or self.pcKeyboardList or fifth == "sPC_KEYBOARD" or fifth == stringTable.lookup("sPC_KEYBOARD"))
-	if main or settings then
-		_G.PC04_menuActive = true
-		stringTable.lookup("pcvideo:edit open")
-	end
-	if not forceSettings then self.pcKeyboardList = nil end
-	self.pcSeventhLabel = main and "sPC_EXIT" or (settings and "sPC_CHEATS" or nil)
-	if self.pcSeventhCreated then
-		self.pcExit = self.pcSeventhLabel ~= nil
-		local last = self.buttonGroup:findChild("menutab7")
-		if self.pcExit then
-			last.self:EnableMenuItem()
-			last.properties.Color = SidecarUI_VISIBLE
-		else
-			last.self.active = false
-			last.properties.Color = SidecarUI_INVISIBLE
-		end
+         R"lua(function menu:PC_RowLabel(i)
+	if i > (self.pcRowCount or 0) then return "sUI_GLOBALS_Empty" end
+	if not self.pcSettingsList then return "sPC_EXIT" end
+	return i == DEVICE_SELECTOR and "sPC_CHEATS" or "sPC_KEYBOARD"
+end
+
+-- The title owns Video/Brightness. Initialize the original, hidden Video
+-- widget from the profile and send its preview once, without saving or
+-- advancing the meter. The normal page setup replaces this widget on entry.
+function menu:PC_StartupBrightness()
+	local owner = self.menuSystemParent and self.menuSystemParent.self
+	if not owner or not owner.SCREENS or self.screenType ~= owner.SCREENS.MainMenu or owner.pcBrightnessDone then return end
+	local page = owner.settingsCalloutChild
+	local item = page and page.self and page.self.menuItem1Child
+	if not item or not _G.director or not _G.director.self or not _G.director.self.ProfileMgr then return end
+	if not pcall then return end
+	owner.pcBrightnessDone = true
+	local ok, value = pcall(function()
+		item:SetSettingsWidget("Video/Brightness")
+		local row = item.self
+		if not row or row.settingKeyName ~= "Video/Brightness" or not row.inputEntity or not row.inputEntity.self then return nil end
+		local current = row.inputEntity.self:GetSetting()
+		if type(current) ~= "number" then return nil end
+		row:SendEventToFlowMgr({settingKeyName = row.settingKeyName, settingValue = current, value = current})
+		return current
+	end)
+	if ok and value == nil and not owner.pcBrightnessRetried then
+		owner.pcBrightnessRetried = true
+		owner.pcBrightnessDone = false
 		return
 	end
-	if not self.pcSeventhLabel then
-		return
-	end
-	local row = _createEntity("menuTab", nil, "menutab7")
-	if row then
-		self.buttonGroup:addChild(row)
-		row.properties.Size = vector2.new(330, 38)
-		row.properties.Position = vector2.new(0, 167)
-		row.self:EnableMenuItem()
-		self.pcSeventhCreated = true
-		self.pcExit = true
+	if ok and value ~= nil then
+		stringTable.lookup("pcvideo:note StartupBrightness preview " .. tostring(value))
+	else
+		stringTable.lookup("pcvideo:note StartupBrightness skipped " .. tostring(value))
 	end
 end
 
-function menu:PC_PlaceRows(raised, groupY)
-	self.pcRaised = raised
-	for i = 1, 7 do
-		self.buttonGroup:findChild("menutab" .. i).properties.Position = vector2.new(0, 38 * i - (raised and 137 or 99))
+function menu:PC_AddRows(forceSettings)
+	local screens = self.menuSystemParent.self.SCREENS
+	local main = not forceSettings and self.screenType == screens.MainMenu
+	local settings = not main and (forceSettings or self.pcKeyboardList or (screens.SettingsMenu and self.screenType == screens.SettingsMenu))
+	if not forceSettings then self.pcKeyboardList = nil end
+	self.pcSettingsList = settings
+	self.pcRowCount = settings and DEVICE_SELECTOR or main and 7 or nil
+	if self.pcRowCount then
+		_G.PC04_menuActive = true
+		stringTable.lookup("pcvideo:edit open")
+	end
+	for i = 7, 8 do
+		local id = "menutab" .. i
+		local row = self.buttonGroup:findChild(id)
+		if i <= (self.pcRowCount or 0) then
+			if not row then
+				row = _createEntity("menuTab", nil, id)
+				if row then self.buttonGroup:addChild(row) end
+			end
+			if row then
+				row.properties.Size = vector2.new(330, 38)
+				row.properties.Position = vector2.new(0, 38 * (i - (self.pcOffset or 0)) - 99)
+				row.self:EnableMenuItem()
+				row.properties.Color = SidecarUI_VISIBLE
+			end
+		elseif row then
+			row.self.active = false
+			row.properties.Color = SidecarUI_INVISIBLE
+		end
+	end
+end
+
+function menu:PC_PlaceRows(offset, groupY)
+	self.pcOffset = offset
+	for i = 1, self.pcRowCount or 6 do
+		local row = self.buttonGroup:findChild("menutab" .. i)
+		if row then row.properties.Position = vector2.new(0, 38 * (i - offset) - 99) end
 	end
 	self.buttonGroup.properties.Position = vector2.new(165, groupY)
 end
 
-function menu:PC_ShowFirstRow(shown)
-	if self.pcExit then
-		self.buttonGroup:findChild("menutab1").properties.Color = shown and SidecarUI_VISIBLE or SidecarUI_INVISIBLE
+function menu:PC_ShowRows(choice)
+	if not self.pcRowCount or not choice then return end
+	for i = 1, 2 do
+		local row = self.buttonGroup:findChild("menutab" .. i)
+		row.properties.Color = i <= choice - 6 and SidecarUI_INVISIBLE or SidecarUI_VISIBLE
 	end
 end
 
 function menu:ResetMenuItem()
-	if self.pcRaised then
-		self:PC_PlaceRows(false, 207)
+	if self.pcOffset and self.pcOffset > 0 then
+		self:PC_PlaceRows(0, 207)
+		self:PC_ShowRows(1)
 	end
 )lua"},
 };

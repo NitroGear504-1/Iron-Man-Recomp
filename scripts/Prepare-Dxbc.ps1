@@ -38,7 +38,7 @@ $before = @'
 '@
 $after = @'
       a_.OpMul(dxbc::Dest::R(param_gen_temp, resolution_scaled_axes), dxbc::Src::R(param_gen_temp),
-               LoadSystemConstant(SystemConstants::Index::kEDRAMRTClamp, offsetof(SystemConstants, edram_rt_clamp) + 0, dxbc::Src::kXYZW));
+               LoadSystemConstant(SystemConstants::Index::kEDRAMRTClamp, offsetof(SystemConstants, edram_rt_clamp) + 48, dxbc::Src::kXYZW));
 '@
 $main = Edit-DxbcSite $main 'pixel position scale' $before $after
 
@@ -141,10 +141,21 @@ $after = @'
   // Select the dither offset at the guest pixel containing this host pixel center.
   const auto host_xy = dxbc::Dest::R(temp, 0b0011);
   a_.OpMul(host_xy, dxbc::Src::V1D(in_reg_ps_position_),
-           LoadSystemConstant(SystemConstants::Index::kEDRAMRTClamp, offsetof(SystemConstants, edram_rt_clamp) + 0, dxbc::Src::kXYZW));
+           LoadSystemConstant(SystemConstants::Index::kEDRAMRTClamp, offsetof(SystemConstants, edram_rt_clamp) + 48, dxbc::Src::kXYZW));
   a_.OpFToU(host_xy, dxbc::Src::R(temp));
 '@
 $om = Edit-DxbcSite $om 'alpha-to-coverage pixel' $before $after
+
+$before = @'
+    a_.OpMov(dxbc::Dest::OMask(), coverage_src);
+'@
+$after = @'
+    // The title knows no more than four samples. With MSAA 8x the others follow these.
+    const dxbc::Src coverage_all(dxbc::Src::R(coverage_temp).Select(coverage_temp_component));
+    a_.OpIShL(dxbc::Dest::R(temp, 0b1000), coverage_all, dxbc::Src::LU(4));
+    a_.OpOr(dxbc::Dest::OMask(), coverage_all, dxbc::Src::R(temp, dxbc::Src::kWWWW));
+'@
+$om = Edit-DxbcSite $om 'alpha-to-coverage samples' $before $after
 
 if ($fetch -match 'static_cast<f32>\(draw_resolution_scale_|Src::LU\(draw_resolution_scale_') {
     throw 'Unconverted DXBC texture scale. Review the SDK source.'

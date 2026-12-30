@@ -13,7 +13,7 @@ namespace ironman {
 // Changes with every change of the output, so that older conversions are made
 // again.
 inline constexpr int kSuitConverterVersion = 1;
-inline constexpr int kBossConverterVersion = 3;
+inline constexpr int kBossConverterVersion = 5;
 
 // `ps3` is the content of IronMan_<name>.pkg of the PlayStation 3 disc and
 // `model` that of an Xbox 360 suit package, IronMan_<model_name>.pkg, with the

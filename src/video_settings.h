@@ -26,6 +26,16 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(bool, video_vsync, false, "Wait for the display when presenting");
   REX_SETTING(std::string, video_aspect, "16:9", "Picture shape in the window",
               rex::Allowed("16:9", "stretch"));
+  REX_SETTING(std::string, video_antialiasing, "off",
+              "Smooths edges. msaa needs the most of the graphics card, and memory",
+              rex::Allowed("off", "fxaa", "smaa", "taa", "msaa2x", "msaa4x", "msaa8x"));
+  REX_SETTING(std::string, video_upscaling, "none",
+              "fsr3 renders the scene smaller and makes it large with AMD FSR 3. It takes the place of anti-aliasing",
+              rex::Allowed("none", "fsr3"));
+  REX_SETTING(std::string, video_upscaling_quality, "quality",
+              "How much smaller: native not at all, ultra 1.3, quality 1.5, balanced 1.7, performance 2 and ultra_performance 3 times",
+              rex::Allowed("native", "ultra", "quality", "balanced", "performance",
+                           "ultra_performance"));
   REX_SETTING(rex::i32, video_anisotropy, 1, "Anisotropic filtering of world textures, 1 is off",
               rex::Range{1, 16});
   REX_SETTING(std::string, video_shadows, "standard",
@@ -34,6 +44,26 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, video_draw_distance, "ultra",
               "How far away objects and ground keep their detail. standard is the title's own",
               rex::Allowed("standard", "high", "ultra"));
+  REX_SETTING(std::string, video_sharpening, "off", "Sharpens the scene, after anti-aliasing",
+              rex::Allowed("off", "low", "medium", "high"));
+  REX_SETTING(std::string, video_enhanced_lighting, "off",
+              "Repulsors, the unibeam, thrusters, eyes and other things that glow light up what is around them",
+              rex::Allowed("off", "on"));
+  REX_SETTING(std::string, video_ray_tracing, "off",
+              "occlusion darkens corners and gaps with rays. Needs a graphics card that has them",
+              rex::Allowed("off", "occlusion"));
+  REX_SETTING(std::string, video_sun_shadows, "off",
+              "Shadows of the sun with rays, of what moves or of all. Needs a graphics card that has them",
+              rex::Allowed("off", "moving", "all"));
+  REX_SETTING(std::string, video_reflections, "off",
+              "Suits reflect what is around them, with rays. Needs a graphics card that has them",
+              rex::Allowed("off", "on"));
+  REX_SETTING(std::string, video_global_illumination, "off",
+              "Surfaces give light to each other, with rays. Needs a graphics card that has them",
+              rex::Allowed("off", "on"));
+  REX_SETTING(rex::i32, video_fov_degrees, 97,
+              "Field of view in degrees from side to side at 16:9. 97 is the title's own",
+              rex::Range{80, 120});
   REX_SETTING(std::string, button_icons, "xbox", "The button icons in menus, hints and the HUD",
               rex::Allowed("xbox", "playstation"));
   REX_SETTING(bool, cheat_health, false, "Settings > Cheats: hits take no health");

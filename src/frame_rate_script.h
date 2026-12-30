@@ -37,6 +37,32 @@ inline constexpr std::array kCamera = {
     Edit{"self.desiredRotateYMagnitude, 0.1)", "self.desiredRotateYMagnitude, part)"},
 };
 
+// Settings > Video > Field of View widens every camera of the hero, by as much from side to
+// side as from top to bottom. That of cutscenes stays as it was made.
+inline constexpr std::array kFieldOfView = {
+    Edit{"= currCamRegTree:getChildAsNum( \"FOV\", 0.8 )\n",
+         "= self:PC_FieldOfView( currCamRegTree:getChildAsNum( \"FOV\", 0.8 ), which )\n"},
+    Edit{"function ScriptCamera:SetupCamera( which )\n",
+         R"lua(function ScriptCamera:PC_FieldOfView( angle, which )
+	self.pcAngle = angle
+	self.pcFixed = which == _G.cameraType_Cutscene or which == _G.cameraType_Animation or which == _G.cameraType_Debug
+	if self.pcFixed then
+		return angle
+	end
+	local wider = tonumber(stringTable.lookup("pcvideo:fov")) or 1
+	return 2 * math.atan2(math.sin(angle / 2) * wider, math.cos(angle / 2))
+end
+
+function ScriptCamera:PC_ShowFieldOfView()
+	if self.engineCamera and self.pcAngle and not self.pcFixed then
+		self.engineCamera.properties.FOV = self:PC_FieldOfView(self.pcAngle, self.currCameraType)
+	end
+end
+
+function ScriptCamera:SetupCamera( which )
+)lua"},
+};
+
 // At 30 FPS the title turned the camera at 70 % of the speed and nearly stopped it from
 // following the hero's body, and halved how fast a hit can move his limbs. That was to
 // keep the console's physics steady, which has shorter steps here.
@@ -50,9 +76,10 @@ inline constexpr std::array kPlaces = {
     Edit{"timeUtil.GetSecondsPerFrame()", "(1 / 60)", true},
 };
 
+inline constexpr auto kAllCamera = Join(kCamera, kFieldOfView);
 inline constexpr std::array<Script, 8> kScripts = {{
     {"function EntityValid( entity )", kUtilities},
-    {"local ScriptCamera = {", kCamera},
+    {"local ScriptCamera = {", kAllCamera},
     {"local WayPoint = {", kPlaces},
     {"local AIAvoidanceZone = {", kPlaces},
     {"local AmbienceEmitter = {", kPlaces},

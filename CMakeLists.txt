@@ -24,6 +24,40 @@ find_package(rexglue 0.16.1 REQUIRED CONFIG PATHS "${rexglue_DIR}" NO_DEFAULT_PA
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/runtime")
 add_library(ironman_native_backend SHARED renderer/d3d12/native_d3d12.cpp)
 target_compile_definitions(ironman_native_backend PRIVATE IRONMAN_BACKEND_BUILD)
+# The shaders with rays need dxc.exe. The one beside rc.exe in the Windows SDK can sign what it
+# builds, which Direct3D asks for. Others, as in the Vulkan SDK, often can not.
+find_program(IRONMAN_RC rc)
+if(IRONMAN_RC)
+  get_filename_component(IRONMAN_RC_FOLDER "${IRONMAN_RC}" DIRECTORY)
+  find_program(IRONMAN_DXC dxc PATHS "${IRONMAN_RC_FOLDER}" NO_DEFAULT_PATH)
+endif()
+if(NOT IRONMAN_DXC)
+  set(IRONMAN_DXC "")
+endif()
+set(RAY_SHADERS "${CMAKE_BINARY_DIR}/ray_tracing_built.h")
+add_custom_command(OUTPUT "${RAY_SHADERS}"
+  COMMAND "${CMAKE_COMMAND}" "-DDXC=${IRONMAN_DXC}" "-DSOURCE=${WORKSPACE}/renderer/d3d12/ray_tracing.hlsl"
+    "-DOUTPUT=${RAY_SHADERS}" -P "${WORKSPACE}/scripts/Compile-RayTracing.cmake"
+  DEPENDS renderer/d3d12/ray_tracing.hlsl renderer/d3d12/ray_shine.hlsl renderer/d3d12/ray_light.hlsl renderer/d3d12/lamps.hlsl renderer/d3d12/ray_places.hlsli renderer/d3d12/ray_memory.hlsli renderer/d3d12/ray_tracing_common.hlsli scripts/Compile-RayTracing.cmake
+  VERBATIM)
+target_sources(ironman_native_backend PRIVATE "${RAY_SHADERS}")
+# AMD FSR 3, from its source.
+set(FSR3 "${WORKSPACE}/renderer/d3d12/fsr3")
+set(FSR3_SHADERS "${CMAKE_BINARY_DIR}/fsr3_built.h")
+file(GLOB_RECURSE FSR3_SOURCES CONFIGURE_DEPENDS "${FSR3}/include/FidelityFX/gpu/*.h" "${FSR3}/shaders/*.hlsl")
+add_custom_command(OUTPUT "${FSR3_SHADERS}"
+  COMMAND "${CMAKE_COMMAND}" "-DDXC=${IRONMAN_DXC}" "-DSOURCE=${FSR3}" "-DOUTPUT=${FSR3_SHADERS}"
+    -P "${WORKSPACE}/scripts/Compile-Fsr3.cmake"
+  DEPENDS ${FSR3_SOURCES} scripts/Compile-Fsr3.cmake
+  VERBATIM)
+target_sources(ironman_native_backend PRIVATE "${FSR3_SHADERS}"
+  "${FSR3}/src/ffx_fsr3upscaler.cpp" "${FSR3}/src/ffx_object_management.cpp"
+  "${FSR3}/src/ffx_assert.cpp" "${FSR3}/src/ffx_message.cpp")
+target_include_directories(ironman_native_backend PRIVATE "${FSR3}/include" "${FSR3}/src")
+# ffx_util.h has std::popcount without the header for it.
+set_source_files_properties("${FSR3}/src/ffx_fsr3upscaler.cpp" "${FSR3}/src/ffx_object_management.cpp"
+  "${FSR3}/src/ffx_assert.cpp" "${FSR3}/src/ffx_message.cpp" PROPERTIES COMPILE_OPTIONS "-include;bit")
+target_include_directories(ironman_native_backend PRIVATE "${CMAKE_BINARY_DIR}")
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/renderer/d3d12/pipeline_contract.h" NATIVE_CACHE_SOURCE)
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/renderer/d3d12/pipeline_cache.h" NATIVE_CACHE_HEADER)
 file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/renderer/d3d12/guest_driver.cpp" NATIVE_CACHE_DRIVER)
@@ -70,7 +104,7 @@ rexglue_recomp_options(REXGLUE_RECOMP_OPTIONS REXGLUE_RECOMP_OPTIMIZED)
 target_compile_options(ironman_guest_objects PRIVATE ${REXGLUE_RECOMP_OPTIONS})
 target_precompile_headers(ironman_guest_objects PRIVATE "${GUEST_DIR}/${GENERATED_PREFIX}_pch.h")
 set(GUEST_OBJECTS $<TARGET_OBJECTS:ironman_guest_objects>)
-add_executable(IronMan "${WORKSPACE}/src/main.cpp" "${WORKSPACE}/src/graphics_menu.cpp" "${WORKSPACE}/src/button_icons.cpp" "${WORKSPACE}/src/auto_exposure.cpp" "${WORKSPACE}/src/shadow_maps.cpp" "${WORKSPACE}/src/draw_distance.cpp" "${WORKSPACE}/src/screen_shape.cpp" "${WORKSPACE}/src/added_files.cpp" "${WORKSPACE}/src/suit_converter.cpp" "${WORKSPACE}/src/portable.cpp" "${WORKSPACE}/src/slow_frames.cpp" "${WORKSPACE}/src/warm_files.cpp" "${WORKSPACE}/src/pose_smoothing.cpp" "${WORKSPACE}/src/native_mouse_camera.cpp" "${WORKSPACE}/src/native_camera_probe.cpp" "${WORKSPACE}/src/native_camera_control.cpp" "${WORKSPACE}/src/mouse_input_probe.cpp" "${CMAKE_BINARY_DIR}/playable_hooks.cpp" "${CMAKE_BINARY_DIR}/guest_hooks.cpp" "${CMAKE_BINARY_DIR}/profiled_update.cpp" "${CMAKE_BINARY_DIR}/profiled_scene_update.cpp" src/runtime/validation_input.cpp ${GUEST_OBJECTS})
+add_executable(IronMan "${WORKSPACE}/src/main.cpp" "${WORKSPACE}/src/graphics_menu.cpp" "${WORKSPACE}/src/button_icons.cpp" "${WORKSPACE}/src/auto_exposure.cpp" "${WORKSPACE}/src/shadow_maps.cpp" "${WORKSPACE}/src/shadow_reach.cpp" "${WORKSPACE}/src/draw_distance.cpp" "${WORKSPACE}/src/screen_shape.cpp" "${WORKSPACE}/src/added_files.cpp" "${WORKSPACE}/src/suit_converter.cpp" "${WORKSPACE}/src/portable.cpp" "${WORKSPACE}/src/slow_frames.cpp" "${WORKSPACE}/src/warm_files.cpp" "${WORKSPACE}/src/pose_smoothing.cpp" "${WORKSPACE}/src/native_mouse_camera.cpp" "${WORKSPACE}/src/native_camera_probe.cpp" "${WORKSPACE}/src/native_camera_control.cpp" "${WORKSPACE}/src/mouse_input_probe.cpp" "${CMAKE_BINARY_DIR}/playable_hooks.cpp" "${CMAKE_BINARY_DIR}/guest_hooks.cpp" "${CMAKE_BINARY_DIR}/profiled_update.cpp" "${CMAKE_BINARY_DIR}/profiled_scene_update.cpp" src/runtime/validation_input.cpp ${GUEST_OBJECTS})
 target_include_directories(IronMan PRIVATE "${GUEST_INCLUDE_ROOT}" "${GUEST_DIR}" "${WORKSPACE}" "${CMAKE_CURRENT_SOURCE_DIR}" "${SDK}/src")
 target_link_libraries(IronMan PRIVATE rex::sdk ironman_native_backend
  "${SDK}/out/win-amd64/Release/rexhid.lib")
