@@ -126,6 +126,7 @@ runtime\
   game\          your extracted game, with game\Default.xex
   user\          saves and settings
   ps3-files\     optional, for the Ultimate suit
+  Suits\         optional, for suits of your own
 ```
 
 Put your game into `game` and start `IronMan.exe`. A path in `disc_path.txt` without a drive starts at the folder of `IronMan.exe`, so it stays right when the folder moves. A full path works too. To keep the saves you made with `Play.bat`, copy the contents of `runtime\user` in the project into this `user` folder.
@@ -135,6 +136,14 @@ Put your game into `game` and start `IronMan.exe`. A path in `disc_path.txt` wit
 ### Optional: Ultimate suit
 
 The Ultimate suit is only on the PlayStation 3 version. If you own that version, copy `IronMan_Ultimate.pkg` from `PS3_GAME/USRDIR` of your own disc into the [`ps3-files`](ps3-files/README.txt) folder. The game converts it at the next start and adds the suit to the suit selection menu. Without the file the suit is not listed. This project does not include any part of it.
+
+### Optional: films for Iron Monger and Titanium Man
+
+In the suit selection menu Iron Monger shows the film of the Hulkbuster, and Titanium Man that of the Classic Mark I. To show your own, put `EvolutionSuit_Monger.sfd` or `EvolutionSuit_Titanium.sfd` in the folder with the game files. The game looks for them at the start.
+
+### Optional: suits of your own
+
+Every folder in [`Suits`](Suits/README.txt) with a changed suit package in it is one more suit in the suit selection menu, such as `Suits\GoldMarkI\IronMan_TinCanGold.pkg`. A `.txt` file next to it has the name and the description, and an `.ini` file the film for the menu, the stats and the special ability. The game reads the folder at the start and never changes your game files. It is the `Suits` folder next to `IronMan.exe`, or with `Play.bat` the one in the project. A `Suits` folder with the game files works too.
 
 ## Graphics settings
 

@@ -3,7 +3,7 @@
 
 # Puts the finished build into one folder that runs without this project. Run it
 # again after a new build: it replaces the program files and leaves game, user,
-# ps3-files, cache, logs and disc_path.txt alone.
+# ps3-files, Suits, cache, logs and disc_path.txt alone.
 # -InPlace adds what is missing to the folder of the build itself. Build-All.ps1
 # does that after every build.
 param([string]$Destination, [switch]$InPlace)
@@ -26,7 +26,7 @@ try {
     $running = Get-Process IronMan -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target }
     if ($running) { throw 'Close the game first.' }
 
-    foreach ($folder in '', 'game', 'user', 'ps3-files', 'licenses') {
+    foreach ($folder in '', 'game', 'user', 'ps3-files', 'Suits', 'licenses') {
         $null = New-Item -ItemType Directory -Force -Path (Join-Path $Destination $folder)
     }
     if (!$InPlace) {
@@ -81,6 +81,7 @@ game
     }
 
     Copy-Item -LiteralPath (Join-Path $workspace 'ps3-files/README.txt') -Destination (Join-Path $Destination 'ps3-files') -Force
+    Copy-Item -LiteralPath (Join-Path $workspace 'Suits/README.txt') -Destination (Join-Path $Destination 'Suits') -Force
     foreach ($name in 'LICENSE', 'THIRD-PARTY-NOTICES.md') {
         Copy-Item -LiteralPath (Join-Path $workspace $name) -Destination (Join-Path $Destination 'licenses') -Force
     }
@@ -99,6 +100,7 @@ disc_path.txt   where the game files are. It says game, the folder below. You ca
 game            your game files. They are never changed.
 user            your saves and settings. Copy this folder to back them up.
 ps3-files       optional, for the Ultimate suit. See the README inside.
+Suits           optional, for suits of your own. See the README inside.
 cache           made by the game. It can be deleted at any time.
 logs            made by the game: the latest run and the one before it.
 

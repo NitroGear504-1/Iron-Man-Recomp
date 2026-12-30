@@ -10,6 +10,9 @@
 //    title and in the save game they are the Hulkbuster and the Classic Mark I,
 //    whose package is replaced by one with the model of the boss. Titanium Man
 //    has the weapons and the armor of the Ultimate suit. See suit_converter.h.
+//  - The suits in the folder Suits are there too, always unlocked. Each is a
+//    changed package of a suit of the title, which it is to the title and in the
+//    save game. The host keeps which one is worn. See suit_mods.h.
 #pragma once
 
 #include <array>
@@ -86,8 +89,9 @@ function PC_mark1Tree:getChildAsString(key)
 end
 
 -- The bosses have the pictures and the film of the suit in "look", which are on
--- every disc, and the stats of the one in "stats".
+-- every disc (a film of the player comes before it), and the stats of the one in "stats".
 local PC_BOSSES = {}
+local PC_MODS = {}
 local function PC_AddBoss(key, label, name, look, stats)
 	local names = {
 		["DisplayName"] = name,
@@ -116,8 +120,83 @@ end
 PC_AddBoss("mongersuit", "sPC_SUIT_MONGER", "Iron Monger", "hulksuit", "hulksuit")
 PC_AddBoss("titaniumsuit", "sPC_SUIT_TITANIUM", "Titanium Man", "tinsuit", "ultimatesuit")
 
+-- The suits of the player, "pcmod0" and so on. Each of the parts can be from
+-- another suit, in the order of the stats in the menu.
+local PC_PARTS = { "Armor", "MainWeapon", "PowerPlant", "SpecialWeapon", "Thrusters" }
+local function PC_Registry(suit)
+	return _G.director.self.sidecarMgr.self.suitRegTree:getChild(suit)
+end
+-- The menu knows the Mark III by another name, and has nothing for the Mark I.
+local function PC_MenuKey(suit, mark1)
+	if suit == "Base" then
+		return SUIT_DEFAULT
+	end
+	return suit == PC_MARK1 and mark1 or suit
+end
+-- The parts of the Mark III have no stats of their own. The Mark II has the same.
+local function PC_PartKey(mod, part)
+	local suit = PC_MenuKey(mod.parts[part], "flightsuit")
+	return suit == SUIT_DEFAULT and "flightsuit" or suit
+end
+for i = 0, (tonumber(stringTable.lookup("pcvideo:mod count")) or 0) - 1 do
+	local function Value(what)
+		return stringTable.lookup("pcvideo:mod " .. what .. " " .. i)
+	end
+	local key = "pcmod" .. i
+	PC_AddBoss(key, "sPC_MOD_" .. i, Value("name"), PC_MenuKey(Value("picture"), "tinsuit"), "")
+	local mod = PC_BOSSES[key]
+	mod.film, mod.base, mod.look, mod.parts, mod.numbers, mod.upgraded = Value("film"), Value("base"), Value("picture"), {}, {}, true
+	for _, part in ipairs(PC_PARTS) do
+		mod.parts[part] = Value(part)
+		mod.numbers[part] = tonumber(Value(part .. "Stat"))
+		mod.upgraded = mod.upgraded and mod.parts[part] == "Base"
+	end
+	local getId = mod.getChildAsStringId
+	function mod:getChildAsStringId(key)
+		local _, _, part = string.find(key, "^Slots/(%a+)/")
+		if part then
+			return PC_Registry(PC_PartKey(mod, part)):getChildAsStringId(key)
+		end
+		return getId(mod, key)
+	end
+	PC_MODS[key] = mod
+	PC_MODS[i + 1] = key
+end
+
+-- The five stats of a suit, each from the suit that the part is from. It answers
+-- like a part of the registry.
+local function PC_Stats(mod)
+	local at = 1
+	local stats = {}
+	local function Tree()
+		return PC_Registry(PC_MenuKey(mod.parts[PC_PARTS[at]], "flightsuit")), "DisplayStats/Stat" .. at .. "/"
+	end
+	function stats:goFirstChild()
+		at = 1
+	end
+	function stats:goNextSibling()
+		at = at + 1
+	end
+	function stats:isValid()
+		return at <= table.getn(PC_PARTS)
+	end
+	function stats:getChildFromStringTable(key)
+		local tree, path = Tree()
+		return tree:getChildFromStringTable(path .. key)
+	end
+	function stats:getChild(key)
+		local number = mod.numbers[PC_PARTS[at]]
+		if number and key == "Value" then
+			return { getValueAsNum = function() return number end }
+		end
+		local tree, path = Tree()
+		return tree:getChild(path .. key)
+	end
+	return stats
+end
+
 local function PC_SplitBoss(path)
-	local _, _, key, rest = string.find(path, "^(%a+)/(.*)$")
+	local _, _, key, rest = string.find(path, "^(%w+)/(.*)$")
 	return key and PC_BOSSES[key], rest
 end
 
@@ -127,7 +206,13 @@ function _G.PC_suitRegTree:getChild(path)
 		return PC_BOSSES[path]
 	end
 	local boss, rest = PC_SplitBoss(path)
-	if boss then
+	if boss and boss.parts then
+		local _, _, part = string.find(rest, "^Slots/(%a+)/")
+		if not part then
+			return PC_Stats(boss)
+		end
+		path = PC_PartKey(boss, part) .. "/" .. rest
+	elseif boss then
 		path = boss.stats .. "/" .. rest
 	end
 	if path == PC_MARK1 then
@@ -137,6 +222,14 @@ function _G.PC_suitRegTree:getChild(path)
 		path = "flightsuit" .. string.sub(path, 11)
 	end
 	return _G.director.self.sidecarMgr.self.suitRegTree:getChild(path)
+end
+-- The suit in the name of the picture of a part.
+function _G.PC_suitRegTree:partPicture(key, part)
+	local mod = PC_MODS[key]
+	if mod then
+		return PC_Registry(PC_PartKey(mod, part)):getChildAsString("EntityName")
+	end
+	return self:getChildAsString(key .. "/EntityName")
 end
 function _G.PC_suitRegTree:getChildAsString(path)
 	local boss, rest = PC_SplitBoss(path)
@@ -174,11 +267,19 @@ inline constexpr std::array kSuitScreen = {
     Edit{R"lua(	local movieName = suitTree:getChildAsString("MovieName")
 )lua",
          R"lua(	local movieName = suitTree:getChildAsString("MovieName")
-	if suitKeyName == "ultimatesuit" then
+	local mod = PC_MODS[suitKeyName]
+	if mod and mod.film ~= "" then
+		movieName = mod.film
+	elseif (mod and mod.look or suitKeyName) == "ultimatesuit" then
 		if stringTable.lookup("pcvideo:ultimatefilm") == "1" then
 			movieName = "pc\\" .. movieName
 		else
 			movieName = _G.PC_suitRegTree:getChildAsString("defaultsuit/MovieName")
+		end
+	elseif not mod and PC_BOSSES[suitKeyName] then
+		local film = stringTable.lookup("pcvideo:suit film " .. suitKeyName)
+		if film ~= "" then
+			movieName = film
 		end
 	end
 )lua"},
@@ -186,12 +287,26 @@ inline constexpr std::array kSuitScreen = {
          R"lua(					if suitKeyName == "mongersuit" or suitKeyName == "titaniumsuit" then
 						stringTable.lookup("pcvideo:suit set " .. suitKeyName)
 						suitKeyName = suitKeyName == "mongersuit" and "hulksuit" or "tinsuit"
+					elseif PC_MODS[suitKeyName] then
+						stringTable.lookup("pcvideo:suit set " .. suitKeyName)
+						suitKeyName = PC_MenuKey(PC_MODS[suitKeyName].base)
 					else
 						stringTable.lookup("pcvideo:suit set none")
 					end
 					_G.director.self.ProfileMgr.self:GetCurrentSuitRegTree():setValue( suitKeyName )
 )lua"},
-    // There can be eleven suits now. The menu has eight buttons, but the panel is
+    // A mod with nothing but parts of the Mark III is upgraded like it.
+    Edit{R"lua(						if self.CurrentSuit == 1 then
+							self.configurable = true
+)lua",
+         R"lua(						if self.CurrentSuit == 1 or (PC_MODS[suitKeyName] and PC_MODS[suitKeyName].upgraded) then
+							self.configurable = true
+)lua"},
+    Edit{R"lua(		local moduleClass = suitTree:getChildAsString(self.suits[self.CurrentSuit] .. "/EntityName")
+)lua",
+         R"lua(		local moduleClass = suitTree:partPicture(self.suits[self.CurrentSuit], slotKeyName)
+)lua"},
+    // There can be eleven suits now, and any number with mods. The menu has eight buttons, but the panel is
     // cut off below the seventh, so the list scrolls through seven.
     Edit{R"lua(	for i = 1, self.totalNumSuits do
 		local suitKeyName = self.suits[i]
@@ -244,6 +359,9 @@ inline constexpr std::array kSuitScreen = {
 	end
 	if stringTable.lookup("pcvideo:suit has mongersuit") == "1" then
 		table.insert(self.suits, "mongersuit")
+	end
+	for _, key in ipairs(PC_MODS) do
+		table.insert(self.suits, key)
 	end
 	self.totalNumSuits = table.getn(self.suits)
 )lua"},
@@ -298,7 +416,7 @@ inline constexpr std::array kPackageLoader = {
     Edit{R"lua(	self.URL = "file:\\" ..  self.__entity.properties.PackageName .. ".pkg"
 )lua",
          R"lua(	self.URL = "file:\\" ..  self.__entity.properties.PackageName .. ".pkg"
-	if self.__entity.properties.PackageName == "IronMan_Escape" and self.__entity.properties.Action == ACTION_LOAD and _G.director.self.CurrentLevelLoadEvent.LevelName ~= "Escape" then
+	if (self.__entity.properties.PackageName == "IronMan_Escape" or self.__entity.properties.PackageName == _G.PC_mark1Mod) and self.__entity.properties.Action == ACTION_LOAD and _G.director.self.CurrentLevelLoadEvent.LevelName ~= "Escape" then
 		self.nextURL = "file:\\IronMan_TinCan.pkg"
 	end
 )lua"},
@@ -324,7 +442,21 @@ inline constexpr std::array kDirector = {
     // The files of the next level are read ahead, see warm_files.h. The menu is one too.
     Edit{R"lua(function Director:LaunchLevel()
 )lua",
-         R"lua(function Director:LaunchLevel()
+         R"lua(-- The number of the mod that is worn in place of this suit, or nothing. The
+-- first two missions bring their own suits.
+function _G.PC_SuitMod( suitName )
+	local level = _G.director.self.CurrentLevelLoadEvent.LevelName
+	local mod = stringTable.lookup("pcvideo:mod worn")
+	if mod == "none" or level == "Escape" or level == "FirstFlight" then
+		return nil
+	end
+	if stringTable.lookup("pcvideo:mod base " .. mod) ~= suitName then
+		return nil
+	end
+	return mod
+end
+
+function Director:LaunchLevel()
 	stringTable.lookup("pcvideo:note loading " .. tostring(self.NextLevelLoadEvent.LevelName))
 )lua"},
     // For the log, so that a report can be matched to a level.
@@ -336,7 +468,7 @@ inline constexpr std::array kDirector = {
     Edit{R"lua(	if suitName == "" then
 		suitName = "Base"
 	elseif not IMRsrcRegTree)lua",
-         R"lua(	if suitName == "ultimatesuit" and stringTable.lookup("pcvideo:ultimate") ~= "1" then
+         R"lua(	if suitName == "ultimatesuit" and stringTable.lookup("pcvideo:ultimate") ~= "1" and not _G.PC_SuitMod( suitName ) then
 		suitName = ""
 	end
 	-- Titanium Man was the Hulkbuster at first.
@@ -356,6 +488,15 @@ inline constexpr std::array kDirector = {
 		event.Properties.PackageName = "pc\\IronMan_Monger"
 	elseif suitName == "tinsuit" and boss == "titaniumsuit" then
 		event.Properties.PackageName = "pc\\IronMan_Titanium"
+	end
+	local mod = _G.PC_SuitMod( suitName )
+	_G.PC_mark1Mod = nil
+	if mod then
+		event.Properties.PackageName = stringTable.lookup("pcvideo:mod package " .. mod)
+		if suitName == "escapesuit" then
+			_G.PC_mark1Mod = event.Properties.PackageName
+		end
+		stringTable.lookup("pcvideo:note suit from the Suits folder, " .. event.Properties.PackageName)
 	end
 	stringTable.lookup("pcvideo:suit worn " .. (event.Properties.PackageName == "pc\\IronMan_Titanium" and "titaniumsuit" or "none"))
 )lua"},
@@ -431,7 +572,77 @@ end
 function IronManBody:SetupChestBeamEvolution( regTree )
 )lua";
 
+// The ability of a suit is a part of its armor. A suit of the player can have that
+// of another armor at the same tech level. The scripts do all of it but for the
+// shield, which the title sets up with the armor. So it gets an armor with a
+// shield then, and the health of the right one afterwards.
+inline constexpr std::string_view kAbility = R"lua(local PC_ABILITIES = { Stealth = "extremissuit_T", Chaff = "flightsuit_T", Shield = "tinsuit_T", None = "Base" }
+
+function IronManBody:PC_AbilityTree( armor )
+	local suit = _G.director.self.ProfileMgr.self:GetCurrentSuitRegTree():getValueAsString()
+	local mod = _G.PC_SuitMod and _G.PC_SuitMod( suit )
+	local ability = mod and stringTable.lookup("pcvideo:mod ability " .. mod) or ""
+	local donor = PC_ABILITIES[ability]
+	if not donor or armor:getChildAsNum("Auxiliary/Type") == _G.Enum.AuxiliaryType[ability] then
+		return armor
+	end
+	if ability ~= "None" then
+		donor = donor .. armor:getChildAsNum("TechLevel", 1)
+	end
+	stringTable.lookup("pcvideo:note ability " .. ability .. " from " .. donor)
+	return self:EvolutionGetTree( _G.aiPlayerHook.EvolutionType.Armor, donor ), ability == "Shield"
+end
+
+-- The number of a part makes it stronger or weaker than it is by itself.
+function IronManBody:PC_ScalePart( type, tree )
+	local suit = _G.director.self.ProfileMgr.self:GetCurrentSuitRegTree():getValueAsString()
+	local mod = _G.PC_SuitMod and _G.PC_SuitMod( suit )
+	local parts = _G.aiPlayerHook.EvolutionType
+	local function Scale( part )
+		return mod and tonumber( stringTable.lookup("pcvideo:mod " .. part .. "Scale " .. mod) ) or 1
+	end
+	if type == parts.Armor then
+		local scale = Scale( "Armor" )
+		if scale ~= 1 then
+			self.__entity.properties.HealthMax = tree:getChildAsNum("Health/Max") * scale
+			self.aiHook.health = self.__entity.properties.HealthMax
+		end
+	elseif type == parts.PowerPlant then
+		local scale = Scale( "PowerPlant" )
+		if scale ~= 1 then
+			self.__entity.properties.EnergyMax = tree:getChildAsNum("Energy/Max") * scale
+			self.aiHook.energy = self.__entity.properties.EnergyMax
+			self.RTBeam.minDamageMult = self.RTBeam.minDamageMult * scale
+			self.RTBeam.maxDamageMult = self.RTBeam.maxDamageMult * scale
+		end
+	elseif type == parts.MainWeapon then
+		self.attacks.main.pcDamage = Scale( "MainWeapon" )
+	elseif type == parts.SpecialWeapon then
+		self.attacks.special.pcDamage = Scale( "SpecialWeapon" )
+	end
+end
+
+function IronManBody:EvolutionSetup( type, name, noUpdate )
+)lua";
+
 inline constexpr std::array kSuitBody = {
+    Edit{"	if not noUpdate then\n", "	self:PC_ScalePart( type, tree )\n\n	if not noUpdate then\n"},
+    Edit{"		attackParams.damageMult = 1\n", "		attackParams.damageMult = attack.pcDamage or 1\n"},
+    Edit{"function IronManBody:EvolutionSetup( type, name, noUpdate )\n", kAbility},
+    Edit{R"lua(		self:SetAuxiliaryEvolution( tree:getChild("Auxiliary") )
+		self.aiHook:SetEvolution( type, tree )
+)lua",
+         R"lua(		local ability, shield = self:PC_AbilityTree( tree )
+		self:SetAuxiliaryEvolution( ability:getChild("Auxiliary") )
+		self.aiHook:SetEvolution( type, shield and ability or tree )
+		if ability ~= tree then
+			self.__entity.properties.AuxiliaryCost = ability:getChildAsNum("Auxiliary/Cost/Cost", 0)
+		end
+		if shield then
+			self.__entity.properties.HealthMax = tree:getChildAsNum("Health/Max")
+			self.aiHook.health = self.__entity.properties.HealthMax
+		end
+)lua"},
     Edit{"function IronManBody:OnCameraRequestEntityParameters( event )\n", kPlayerGuard},
     Edit{"function IronManBody:SetupChestBeamEvolution( regTree )\n", kGreenBeam},
     Edit{R"lua(regTree:getChildAsString("ChestBeam\\FX\\Charging"))lua",
@@ -480,7 +691,16 @@ inline constexpr std::array kSuitProfile = {
 	if suit == "tinsuit" and stringTable.lookup("pcvideo:suit get") == "titaniumsuit" then
 		suit = "ultimatesuit"
 	end
+	local mod = _G.PC_SuitMod and _G.PC_SuitMod( suit )
 	local levelName)lua"},
+    // Each part of a suit of the player can be from another suit.
+    Edit{R"lua(				local slot = _G.aiPlayerHook.EvolutionType[ evoRegTree:getKeyName() ]
+)lua",
+         R"lua(				local slot = _G.aiPlayerHook.EvolutionType[ evoRegTree:getKeyName() ]
+				if mod then
+					suit = stringTable.lookup("pcvideo:mod " .. evoRegTree:getKeyName() .. " " .. mod)
+				end
+)lua"},
     // The rewards of the mission that was just completed.
     Edit{R"lua(				self.suitsUnlocked[#self.suitsUnlocked + 1] = suitsToUnlock[i]
 			end

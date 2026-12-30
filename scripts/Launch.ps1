@@ -53,12 +53,14 @@ if ($PortableFile) {
   $taskOutput = '{app}\logs\latest'
   $taskUserRoot = '{app}\user'
   $taskPs3Files = '{app}\ps3-files'
+  $taskSuits = '{app}\Suits'
 } else {
   $taskCacheRoot = Get-LocalPath CacheRoot $CacheRoot 'out/cache'
   $taskCaptureRoot = Get-LocalPath CaptureRoot $CaptureRoot 'captures'
   $taskOutput = Join-Path $taskCaptureRoot (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
   $taskUserRoot = Get-LocalPath UserRoot $UserRoot 'runtime/user'
   $taskPs3Files = Get-LocalPath Ps3Files '' 'ps3-files'
+  $taskSuits = Get-LocalPath Suits '' 'Suits'
 }
 if ($ClearCache -and !$PortableFile) {
   $cacheDir = Join-Path $taskCacheRoot 'pipelines'
@@ -141,6 +143,8 @@ $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE']='1'
 # The Ultimate suit, from the player's own PlayStation 3 file in ps3-files. The
 # game converts it into the cache. The game folder itself is never changed.
 $taskInfo.Environment['IRONMAN_PS3_FILES']=$taskPs3Files
+# Suits of the player, each in a folder of its own.
+$taskInfo.Environment['IRONMAN_SUITS']=$taskSuits
 $taskInfo.Environment['IRONMAN_GAME_FILES']=$GameRoot
 $taskInfo.Environment['IRONMAN_ADDED_FILES']=Join-Path $taskCacheRoot 'converted-suits'
 $taskInfo.Environment['IRONMAN_KEYBOARD_MOUSE_PROBE']='0'

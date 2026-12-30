@@ -18,3 +18,7 @@ CMakeUserPresets.json
 # Only the instructions. Players put files of their own PS3 disc here.
 /ps3-files/*
 !/ps3-files/README.txt
+
+# Only the instructions. Players put suits of their own here.
+/Suits/*
+!/Suits/README.txt
