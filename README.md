@@ -160,7 +160,7 @@ Open **Settings → Keyboard & Mouse** from the main menu or pause menu to chang
 - **Cancel a rebind** with right-click or by holding **Esc** for a second. A quick tap binds **Esc** instead.
 - **Save** with **Save and Return**, **Tab** or your current **A / Select** key (**Space** by default). Outside a rebind, **Esc** discards unsaved edits. **X** restores defaults in the editor.
 
-**F2** toggles mouse capture during gameplay. The mouse buttons stay mapped to RT and LT. You can change their keyboard alternatives. Function keys are reserved. Settings are saved in `IronMan.controls` next to the active configuration file.
+**F1** shows or hides a performance overlay with frame rate, CPU, RAM, GPU and VRAM use. **F2** toggles mouse capture during gameplay. The mouse buttons stay mapped to RT and LT. You can change their keyboard alternatives. Function keys are reserved. Settings are saved in `IronMan.controls` next to the active configuration file.
 
 ## Known limitations
 

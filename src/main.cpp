@@ -29,6 +29,7 @@
 #include "native_mouse_camera.h"
 #include "added_files.h"
 #include "graphics_menu.h"
+#include "performance_overlay.h"
 #include "portable.h"
 #include "slow_frames.h"
 #include "video_settings.h"
@@ -74,6 +75,7 @@ class IronmanApp : public rex::app::TitleApp {
   }
 
   void OnRun() override {
+    ironman::AddPerformanceOverlay(GetUI());
     auto gameplay_replay = ironman::replay::Start();
     // Exercise the real graceful shutdown path in unattended diagnostics. Zero
     // (the default) leaves ordinary play unlimited; this never kills a process.
