@@ -224,7 +224,7 @@ if($Telemetry){
 # even if a developer command line was left in the SDK settings or environment.
 $taskGame=[Diagnostics.Process]::Start($taskInfo)
 Write-Output "Iron Man PID=$($taskGame.Id); one-frame submission worker=$(!$Synchronous); captures/logs: $taskOutput. Close the window to exit."
-Write-Output "Keyboard and mouse profile on: WASD move, mouse looks, Space A, Escape B, X, Y, Q/E shoulders, Z/RMB left trigger, C/LMB right trigger, F/G stick presses, arrows D pad, Return start, Tab back. F2 toggles the captured mouse. Inverted Y=$(if($InvertMouseY){'on'}else{'off'})."
+Write-Output "PC controls: Settings > Keyboard & Mouse for bindings and mouse look. F2 toggles mouse capture."
 Write-Output "Native mouse camera on: the mouse distance drives the camera at a fixed rate, the guest stick deadzone no longer discards small moves, and the mouse never reaches the title stick, so the camera never turns twice."
 try {
   if ($Wait) {

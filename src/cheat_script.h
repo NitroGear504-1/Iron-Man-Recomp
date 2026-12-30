@@ -19,20 +19,27 @@ inline constexpr std::array<Label, 4> kLabels = {{
     {"sPC_CHEAT_RELOAD", "NO MISSILE RELOAD"},
 }};
 
-// The list of settings in the front end. It is the main menu's too, which has six
-// rows, so the sixth row and the animations to and from it are there.
+// Put Keyboard & Mouse on a stock front-end tab. The extra scrolling tab
+// belongs to Cheats in this list and Exit to Desktop in the main menu.
 inline constexpr std::array kFrontEndList = {
     Edit{R"lua(						_G.director.self.sidecarMgr.self.flow:_FlowToScreen("SettingsVideo")
 )lua",
-         R"lua(						_G.PC_cheatsPage = false
+         R"lua(						_G.PC_keyboard = false
+						_G.PC_cheatsPage = false
 						_G.director.self.sidecarMgr.self.flow:_FlowToScreen("SettingsVideo")
 					elseif self.currentMenuItem == 6 then
+						wasHandled = true
+						_G.PC_cheatsPage = false
+						_G.PC_keyboard = true
+						_G.director.self.sidecarMgr.self.flow:_FlowToScreen("SettingsVideo")
+					elseif self.currentMenuItem == 7 then
+						_G.PC_keyboard = false
 						_G.PC_cheatsPage = true
 						_G.director.self.sidecarMgr.self.flow:_FlowToScreen("SettingsVideo")
 )lua"},
     // The arrow that points down goes away at the last row.
     Edit{"		elseif self.nextMenuItem == CONTROLLER_MAP then\n",
-         "		elseif self.nextMenuItem == 6 then\n"},
+         "		elseif self.nextMenuItem == (self.pcExit and 7 or 6) then\n"},
 };
 
 inline constexpr std::array kFrontEndMenu = {
@@ -41,11 +48,28 @@ inline constexpr std::array kFrontEndMenu = {
 )lua",
          R"lua(			self.secondaryMenuChild.properties["ButtonName" .. i] = "sUI_SETTINGS_SettingsMenu_ButtonName" .. i
 		end
-		self.secondaryMenuChild.properties.ButtonName6 = "sPC_CHEATS"
+		stringTable.lookup("pcvideo:edit settingsReady")
+		self.secondaryMenuChild.self.pcKeyboardList = true
+		self.secondaryMenuChild.properties.ButtonName5 = "sPC_KEYBOARD"
+		self.secondaryMenuChild.properties.ButtonName6 = "sUI_SETTINGS_SettingsMenu_ButtonName5"
+		if self.secondaryMenuChild.self.PC_AddExit and self.secondaryMenuChild.self.buttonGroup then
+			self.secondaryMenuChild.self:PC_AddExit(true)
+		end
 )lua"},
     Edit{R"lua(			elseif screenID == self.SCREENS.SettingsVideo then
 )lua",
-         R"lua(			elseif screenID == self.SCREENS.SettingsVideo and _G.PC_cheatsPage then
+         R"lua(			elseif screenID == self.SCREENS.SettingsVideo and _G.PC_keyboard then
+				stringTable.lookup("pcvideo:edit start 4")
+				local page = self.settingsCalloutChild
+				if page.properties.MenuName then page.properties.MenuName = "sPC_KEYBOARD" end
+				page.self.pcKeyFirst = nil
+				page.self.pcKeyPage = true
+				page.self:SetPCList({
+					{"sPC_BIND0", "PC/Key0"}, {"sPC_BIND1", "PC/Key1"},
+					{"sPC_BIND2", "PC/Key2"}, {"sPC_BIND3", "PC/Key3"}
+				})
+				page:findChild("settings_brightness").properties.Position = vector2.new(640,-1000)
+			elseif screenID == self.SCREENS.SettingsVideo and _G.PC_cheatsPage then
 				self.settingsCalloutChild.properties.ButtonName1 = "sPC_CHEAT_HEALTH"
 				self.settingsCalloutChild.properties.ButtonName2 = "sPC_CHEAT_ENERGY"
 				self.settingsCalloutChild.properties.ButtonName3 = "sPC_CHEAT_RELOAD"
@@ -59,13 +83,19 @@ inline constexpr std::array kFrontEndMenu = {
 )lua"},
 };
 
-// The pause menu has five rows, and four settings on the Xbox 360.
+// The settings list uses the sixth row that the Video page creates.
 inline constexpr std::array kPauseMenu = {
     Edit{R"lua(			for i = 1, 4 do
 				self.settingsMenu.properties["ButtonName" .. i] = "sUI_SETTINGS_SettingsMenu_ButtonName" .. i
 )lua",
-         R"lua(			for i = 1, 5 do
-				self.settingsMenu.properties["ButtonName" .. i] = i == 5 and "sPC_CHEATS" or "sUI_SETTINGS_SettingsMenu_ButtonName" .. i
+         R"lua(			self.settingsMenu.self.pcKeyboardList = true
+			self.settingsMenu.self.pcNames[6] = stringTable.lookup("sPC_CHEATS")
+			local cheatsRow = self.settingsMenu:findChild("menuItem6")
+			cheatsRow.self:EnableMenuItem()
+			cheatsRow:findChild("meter").properties.Color = SidecarUI_INVISIBLE
+			cheatsRow:findChild("toggle").properties.Color = SidecarUI_INVISIBLE
+			for i = 1, 5 do
+				self.settingsMenu.properties["ButtonName" .. i] = i == 5 and "sPC_KEYBOARD" or "sUI_SETTINGS_SettingsMenu_ButtonName" .. i
 )lua"},
     Edit{R"lua(		self.settingsMenu:findChild("menuItem5").self.active = false
 		self.settingsMenu:findChild("menuItem5").self:DisableMenuItem()
@@ -76,22 +106,32 @@ inline constexpr std::array kPauseMenu = {
 inline constexpr std::array kPauseList = {
     Edit{R"lua(					_G.director.self.sidecarMgr.self.flow:_FlowToScreen("PauseSettingsVideo")
 )lua",
-         R"lua(					_G.PC_cheatsPage = false
+         R"lua(					_G.PC_keyboard = false
+					_G.PC_cheatsPage = false
+					_G.director.self.sidecarMgr.self.flow:_FlowToScreen("PauseSettingsVideo")
+				elseif self.currentMenuItem == 6 then
+					wasHandled = true
+					_G.PC_cheatsPage = true
+					_G.PC_keyboard = false
 					_G.director.self.sidecarMgr.self.flow:_FlowToScreen("PauseSettingsVideo")
 )lua"},
     Edit{R"lua(					if _G.director.self.ProfileMgr.self:CanChangeDevice()then
 						_G.director.self.sidecarMgr.self.flow:FlowShowDeviceSelection()
 					end
 )lua",
-         R"lua(					_G.PC_cheatsPage = true
+         R"lua(					_G.PC_keyboard = true
+					_G.PC_cheatsPage = false
 					_G.director.self.sidecarMgr.self.flow:_FlowToScreen("PauseSettingsVideo")
 )lua"},
     // Back in the list, the row of the page is selected.
     Edit{R"lua(				else
 					self:SetMenuItem(self.prevScreenType - 1)
 )lua",
-         R"lua(				elseif _G.PC_cheatsPage and self.prevScreenType == self.pauseParent.self.SCREENS.PauseSettingsVideo then
+         R"lua(				elseif _G.PC_keyboard and self.prevScreenType == self.pauseParent.self.SCREENS.PauseSettingsVideo then
 					self:SetMenuItem(5)
+					_G.PC_keyboard = false
+				elseif _G.PC_cheatsPage and self.prevScreenType == self.pauseParent.self.SCREENS.PauseSettingsVideo then
+					self:SetMenuItem(6)
 				else
 					self:SetMenuItem(self.prevScreenType - 1)
 )lua"},
@@ -139,6 +179,10 @@ inline constexpr std::array kBody = {
 end
 
 function IronManBody:OnIronManBody_MainTick( event )
+	if _G.PC04_menuActive then
+		_G.PC04_menuActive = nil
+		stringTable.lookup("pcvideo:edit play")
+	end
 	if self.aiHook.health > 0 then
 		local most = self.__entity.properties
 		if self.aiHook.health < most.HealthMax and self:PC_Cheat( "Health" ) then

@@ -77,7 +77,7 @@ Development continues with a focus on rendering accuracy, gameplay compatibility
 | Area | Current status |
 | --- | --- |
 | **Native D3D12 renderer** | Implemented, experimental; draws, blending, presentation, resource management and texture conversion |
-| **PC controls** | Native keyboard and mouse verified on the accepted development build; controller support is conditional |
+| **PC controls** | [In-game rebinding and mouse settings](#keyboard-and-mouse), clickable menus, an animated cursor and support for skipping videos. Controller support is conditional. |
 | **Runtime integration** | Host scaffold, guest selectors, telemetry and staging implemented |
 | **Validation** | Automated input, guest selector and targeted renderer regression checks completed in the development workspace |
 | **Frame rate** | Choose 30, 60, 120 or 240 FPS in Settings → Video. The default is 60 FPS. The game uses elapsed time to keep movement and combat at normal speed when the frame rate drops. |
@@ -133,6 +133,16 @@ Put your game into `game` and start `IronMan.exe`. A path in `disc_path.txt` wit
 
 The Ultimate suit is only on the PlayStation 3 version. If you own that version, copy `IronMan_Ultimate.pkg` from `PS3_GAME/USRDIR` of your own disc into the [`ps3-files`](ps3-files/README.txt) folder. The game converts it at the next start and adds the suit to the suit selection menu. Without the file the suit is not listed. This project does not include any part of it.
 
+## Keyboard and mouse
+
+Open **Settings → Keyboard & Mouse** from the main menu or pause menu to change the 20 bindings, mouse speed and Y-axis inversion.
+
+- **Rebind** an action by clicking its row and pressing the new key. If the key is already in use, the two actions swap bindings.
+- **Cancel a rebind** with right-click or by holding **Esc** for a second. A quick tap binds **Esc** instead.
+- **Save** with **Save and Return**, **Tab** or your current **A / Select** key (**Space** by default). Outside a rebind, **Esc** discards unsaved edits. **X** restores defaults in the editor.
+
+**F2** toggles mouse capture during gameplay. The mouse buttons stay mapped to RT and LT. You can change their keyboard alternatives. Function keys are reserved. Settings are saved in `IronMan.controls` next to the active configuration file.
+
 ## Known limitations
 
 The maintainer accepted normal startup, save restoration and gameplay through Escape and FirstFlight on the private alpha candidate. Full campaign, graphics and controller coverage remain limited. See [the compatibility notes](docs/KNOWN-LIMITATIONS.md).
@@ -141,10 +151,17 @@ The maintainer accepted normal startup, save restoration and gameplay through Es
 
 | Focus | Status |
 | --- | --- |
-| In-game key rebinding and mouse settings · [NitroGear504](https://github.com/NitroGear504-1) | Next |
+| [Keyboard & Mouse](#keyboard-and-mouse) · [NitroGear504](https://github.com/NitroGear504-1) | Tested on Windows. Both Settings menus show a dedicated page after Controller Map with all 20 bindings. Mouse speed and Y-axis inversion take effect without a restart. |
+| Key rebinding | Implemented. Click a row to rebind it or use the current Select key to save. Assigning a key already in use swaps the bindings. Edits and resets stay in the editor until saved. |
+| Control profiles | Implemented. `IronMan.controls` stores bindings and mouse settings. Invalid profiles fall back to launch settings. A failed save restores the previous controls. |
+| Menu navigation | Implemented. Hover highlights a row, a single click selects it, and the wheel scrolls lists. Old pause highlights clear as the pointer moves. The binding list supports keyboard paging, taps and vertical swipes. |
+| Prompts and dialogs | Implemented. Clickable prompts cover the title screen, Mission Archive, mission briefings, Controller Map and pause menu. Return to Main Menu and Exit to Desktop confirmations block clicks on the menu behind them. |
+| Video skipping and mouse capture | Implemented. A click skips supported startup videos and mission intros. The pointer stays free while the HUD loads. The player camera restores the previous capture setting when gameplay starts. |
+| Animated cursor | Implemented. The red and gold pointer has a rotating blue reactor that pulses over interactive controls while the arrow tip stays fixed. |
+| [Support and Credits](#community-and-support) | Implemented. Two tabs at the bottom right of the main menu open developer links and project credits. Both tabs close during mission movies. |
+| [Graphics and display settings · PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) · [Wastelander121](https://github.com/Wastelander121) | Open for review. Includes separate Video and Graphics menus, motion vectors, anti-aliasing, FSR 3 upscaling, dynamic lighting and optional ray tracing. The upscaling target is FSR 3.1. |
 | Basic in-game mod support and a standalone PKG editor · [NitroGear504](https://github.com/NitroGear504-1) | Planned |
 | Texture replacement, FBX import and export, and custom suits · [NitroGear504](https://github.com/NitroGear504-1) | Planned |
-| FSR 3.1 upscaling · [Wastelander121](https://github.com/Wastelander121) | Planned |
 | Performance overlay · [Wastelander121](https://github.com/Wastelander121) | In progress |
 | CPU and GPU optimization, VRAM usage and frame pacing on modest hardware | Ongoing |
 | Gameplay stability, full campaign compatibility and simpler setup | Planned |
@@ -152,8 +169,8 @@ The maintainer accepted normal startup, save restoration and gameplay through Es
 | [Restored content, video options and PlayStation button prompts](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) · [Wastelander121](https://github.com/Wastelander121) | Merged |
 | [Higher frame rates and gameplay timing fixes](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/5) · [Wastelander121](https://github.com/Wastelander121) | Merged |
 | [Native resolutions, live video settings, ultrawide support and Exit to Desktop](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/6) · [Wastelander121](https://github.com/Wastelander121) | Merged |
-
-Alpha.3 introduced graphics, HUD and control fixes. RecompLauncher achievement synchronization was verified in alpha.3.1.
+| Graphics, HUD and control fixes | Included in alpha.3 |
+| RecompLauncher achievement synchronization | Verified in alpha.3.1 |
 
 ## Community and support
 
@@ -165,7 +182,7 @@ participation from the people who follow it.
 - **Technical feedback** — comments on the renderer design, the build, the documentation, or the licensing and attribution wording are welcome, including disagreement.
 - **Contributions** — see [CONTRIBUTING.md](CONTRIBUTING.md) for the licensing, sign-off and provenance requirements.
 
-You can help cover development and testing costs by supporting either developer directly.
+The **Support** and **Credits** tabs sit at the bottom right of the main menu.
 
 - [Support NitroGear504 on Ko-fi](https://ko-fi.com/NitroGear504)
 - [Support Wastelander121 on PayPal](https://paypal.me/wastelander121)
@@ -177,11 +194,11 @@ captures to a report; describe them instead and keep them local.
 
 ## Credits and contributing
 
-Developed and maintained by [**NitroGear504**](https://github.com/NitroGear504-1).
+[**NitroGear504**](https://github.com/NitroGear504-1) created Iron Man Recomp and serves as project lead, main developer and maintainer. That work includes the native Direct3D 12 renderer, mouse camera control and in-game key rebinding.
 
 ### Contributors
 
-[**Wastelander121**](https://github.com/Wastelander121)
+[**Wastelander121**](https://github.com/Wastelander121) is a top contributor to graphics, gameplay improvements and new features.
 
 - [PR #4](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) restored cut content, added playable suits, in-game settings and PlayStation button prompts, and improved graphics and performance.
 - [PR #5](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/5) added frame rate options from 30 to 240 FPS, fixed gameplay timing and camera jitter, and introduced level preloading to reduce stutter.

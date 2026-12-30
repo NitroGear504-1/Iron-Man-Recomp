@@ -24,7 +24,7 @@ inline constexpr std::array kMainMenu = {
     Edit{"		for i = 1, self.buttonGroup.numChildren do",
          "		self:PC_AddExit()\n		for i = 1, self.buttonGroup.numChildren do"},
     Edit{"			local stringID = self.__entity.properties[\"ButtonName\" .. i];\n",
-         "			local stringID = i == 7 and stringTable.lookup(\"sPC_EXIT\") or self.__entity.properties[\"ButtonName\" .. i];\n"},
+         "			local stringID = i == 7 and stringTable.lookup(self.pcSeventhLabel or \"sUI_GLOBALS_Empty\") or self.__entity.properties[\"ButtonName\" .. i];\n"},
     Edit{R"lua(		if propValue == 1 then
 			self.upArrow.properties.State = self.upArrow.properties.State
 )lua",
@@ -37,6 +37,7 @@ inline constexpr std::array kMainMenu = {
 						wasHandled = true
 						self.menuSystemParent.self:OpenPopup("sPC_EXIT_ASK", "sUI_GLOBALS_Empty", "sUI_GLOBALS_Empty", "sUI_GLOBAL_BUTTONS_YES", "sUI_GLOBAL_BUTTONS_NO", "sUI_GLOBALS_Empty", false)
 						self.popup = 5
+						stringTable.lookup("pcvideo:edit frontExit")
 
 					elseif self.currentMenuItem == BONUS_FEATURES then
 )lua"},
@@ -70,8 +71,29 @@ inline constexpr std::array kMainMenu = {
     Edit{"		self.currentMenuItem = self.nextMenuItem\n",
          "		self.currentMenuItem = self.nextMenuItem\n		self:PC_ShowFirstRow(self.currentMenuItem ~= 7)\n"},
     Edit{"function menu:ResetMenuItem()\n",
-         R"lua(function menu:PC_AddExit()
-	if self.pcExit or self.screenType ~= self.menuSystemParent.self.SCREENS.MainMenu then
+         R"lua(function menu:PC_AddExit(forceSettings)
+	local main = not forceSettings and self.screenType == self.menuSystemParent.self.SCREENS.MainMenu
+	local fifth = self.__entity.properties.ButtonName5
+	local settings = not main and (forceSettings or self.pcKeyboardList or fifth == "sPC_KEYBOARD" or fifth == stringTable.lookup("sPC_KEYBOARD"))
+	if main or settings then
+		_G.PC04_menuActive = true
+		stringTable.lookup("pcvideo:edit open")
+	end
+	if not forceSettings then self.pcKeyboardList = nil end
+	self.pcSeventhLabel = main and "sPC_EXIT" or (settings and "sPC_CHEATS" or nil)
+	if self.pcSeventhCreated then
+		self.pcExit = self.pcSeventhLabel ~= nil
+		local last = self.buttonGroup:findChild("menutab7")
+		if self.pcExit then
+			last.self:EnableMenuItem()
+			last.properties.Color = SidecarUI_VISIBLE
+		else
+			last.self.active = false
+			last.properties.Color = SidecarUI_INVISIBLE
+		end
+		return
+	end
+	if not self.pcSeventhLabel then
 		return
 	end
 	local row = _createEntity("menuTab", nil, "menutab7")
@@ -80,6 +102,7 @@ inline constexpr std::array kMainMenu = {
 		row.properties.Size = vector2.new(330, 38)
 		row.properties.Position = vector2.new(0, 167)
 		row.self:EnableMenuItem()
+		self.pcSeventhCreated = true
 		self.pcExit = true
 	end
 end
@@ -125,7 +148,9 @@ inline constexpr std::array kPauseMenu = {
          R"lua(				elseif self.currentSelection == 5 then
 					UI_OpenPopup(pauseParent, "sPC_EXIT_ASK_MISSION", "sUI_GLOBALS_Empty", "sUI_GLOBALS_Empty", "sUI_GLOBAL_BUTTONS_YES", "sUI_GLOBAL_BUTTONS_NO", "sUI_GLOBALS_Empty")
 					self.popup = 1
+					stringTable.lookup("pcvideo:edit exitDialog")
 				else
+					stringTable.lookup("pcvideo:edit returnDialog")
 					UI_OpenPopup(pauseParent, "sUI_POPUPS_ReturnToMainMenu")lua"},
     Edit{R"lua(	elseif self.popup == 1 then
 		if pad:binaryChannelChanged( _G.AcceptKey  ) == 1 then

@@ -11,6 +11,90 @@
 #include <windows.h>
 
 #include "src/keyboard_mouse_input.h"
+#include "src/pc_menu_wake.h"
+
+#include "src/pc_scene.h"
+#include <bit>
+#include <cstring>
+
+namespace {
+// Observe the title's own movie streams via the same rexkernel import path
+// as XamInputGetState. Never touch the host file system or modify the call.
+void ObserveMovieOpen(const uint8_t* base,uint32_t out,uint32_t attrs) {
+  if(!ironman::controls::scene::enabled.load(std::memory_order_relaxed)) return;
+  // Only inspect the descriptor following a successful title open.
+  // X_OBJECT_ATTRIBUTES.name_ptr -> X_ANSI_STRING {length, capacity, pointer}.
+  auto word=[base](uint32_t address) {
+    uint32_t value;
+    std::memcpy(&value,base+address,sizeof(value));
+    return std::byteswap(value);
+  };
+  if(!out || !attrs || out>UINT32_MAX-3 || attrs>UINT32_MAX-7) return;
+  const auto name=word(attrs+4);
+  if(!name || name>UINT32_MAX-7) return;
+  const auto size=word(name)>>16, address=word(name+4);
+  if(!address || size<10 || size>512 || address>UINT32_MAX-size) return;
+  const std::string_view path(reinterpret_cast<const char*>(base+address),size);
+  using namespace ironman::controls;
+  const auto clip=scene::Classify(path);
+  if(clip==scene::Clip::None) return;
+  const auto handle=word(out);
+  scene::Open(handle,clip);
+  REXLOG_INFO("IronMan: KBM11 video open {} {}",clip==scene::Clip::Hub?"hub":"intro",handle);
+}
+
+PPCFunc* MovieImport(const char* name) {
+  auto fn=reinterpret_cast<PPCFunc*>(GetProcAddress(GetModuleHandleW(L"rexkernel.dll"),name));
+  if(!fn) std::fprintf(stderr,"IronMan: missing rexkernel export %s\n",name);
+  return fn;
+}
+} // namespace
+
+REX_HOOK_RAW(__imp__NtCreateFile) {
+  static auto* original=MovieImport("__imp__NtCreateFile");
+  if(!original) { ctx.r3.u64=0xC0000002u; return; }
+  const auto out=ctx.r3.u32, attrs=ctx.r5.u32;
+  original(ctx,base);
+  if(!ctx.r3.u32) ObserveMovieOpen(base,out,attrs);
+}
+
+REX_HOOK_RAW(__imp__NtOpenFile) {
+  static auto* original=MovieImport("__imp__NtOpenFile");
+  if(!original) { ctx.r3.u64=0xC0000002u; return; }
+  const auto out=ctx.r3.u32, attrs=ctx.r5.u32;
+  original(ctx,base);
+  if(!ctx.r3.u32) ObserveMovieOpen(base,out,attrs);
+}
+
+namespace {
+void ReadMovieStream(PPCContext& ctx,uint8_t* base,PPCFunc* original) {
+  if(!original) { ctx.r3.u64=0xC0000002u; return; }
+  const auto handle=ctx.r3.u32, length=ctx.r9.u32;
+  original(ctx,base);
+  if((ctx.r3.u32==0 || ctx.r3.u32==0x103) && ironman::controls::scene::Read(handle,length))
+    REXLOG_INFO("IronMan: KBM11 video streaming {}",handle);
+}
+
+} // namespace
+
+REX_HOOK_RAW(__imp__NtReadFile) {
+  static auto* original=MovieImport("__imp__NtReadFile");
+  ReadMovieStream(ctx,base,original);
+}
+
+REX_HOOK_RAW(__imp__NtReadFileScatter) {
+  static auto* original=MovieImport("__imp__NtReadFileScatter");
+  ReadMovieStream(ctx,base,original);
+}
+
+REX_HOOK_RAW(__imp__NtClose) {
+  static auto* original=MovieImport("__imp__NtClose");
+  if(!original) { ctx.r3.u64=0xC0000002u; return; }
+  const auto handle=ctx.r3.u32;
+  original(ctx,base);
+  if(!ctx.r3.u32 && ironman::controls::scene::Close(handle))
+    REXLOG_INFO("IronMan: KBM11 video close {}",handle);
+}
 
 // Optional deterministic guest-input fixture. This bypasses OS input injection
 // and is disabled for ordinary launches. Both native and oracle test hosts link
@@ -97,6 +181,18 @@ REX_HOOK_RAW(__imp__XamInputGetState) {
   static const bool camera_probe =
       rex::platform::GetEnvironmentValue("IRONMAN_CAMERA_PROBE").value_or("0") ==
       "1";
+  if (!replay_active && !sweep && !combat && !movement && !camera_probe &&
+      (user == 0 || user == 255) && guest_state && ctx.r3.u32 == 0) {
+    const auto before = std::uint16_t(guest_state->gamepad.buttons);
+    ironman::controls::PollEditorWake(*guest_state);
+    const auto after = std::uint16_t(guest_state->gamepad.buttons);
+    // Log only a new synthetic prompt edge actually returned to the title.
+    static thread_local std::uint16_t lastPrompt = 0;
+    const bool prompt = !before && (after == 0x10 || after == 0x1000 || after == 0x2000);
+    if (prompt && lastPrompt != after)
+      REXLOG_INFO("IronMan: KBM09 guest button {}", after == 0x10 ? "Start" : after == 0x1000 ? "A" : "B");
+    lastPrompt = prompt ? after : 0;
+  }
   if ((!sweep && !combat && !movement && !camera_probe) ||
       (user != 0 && user != 255) || !output)
     return;

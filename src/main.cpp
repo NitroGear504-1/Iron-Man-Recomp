@@ -22,6 +22,7 @@
 
 #include "generated/default/IronMan_init.h"
 #include "keyboard_mouse_input.h"
+#include "pc_menu_request.h"
 #include "mouse_input_probe.h"
 #include "native_camera_probe.h"
 #include "native_camera_control.h"
@@ -34,6 +35,15 @@
 #include "warm_files.h"
 #include "runtime/gameplay_replay.h"
 #include "runtime/flight_steering.h"
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+#include "pc_menu_cursor.h"
+#include "pc_community_view.h"
 
 namespace {
 
@@ -118,19 +128,79 @@ class IronmanApp : public rex::app::TitleApp {
         ironman::native_mouse::Enable(g_input, scale,
                                       g_input->GetSettings().mnk_invert_y.Get());
       }
-      keyboard_mouse = std::jthread([this](std::stop_token stop) {
-        bool captured = true;
+      auto controls = std::make_shared<ironman::controls::MenuInput>(*g_input);
+      ironman::controls::menu_input.store(controls);
+      // Startup movies precede Sidecar's first menu. Register synchronously
+      // before TitleApp::OnRun starts the title. The worker owns the guard.
+      ironman::controls::scene::enabled.store(true);
+      controls->Edit("intro",0);
+      const bool capture_at_start=g_input->GetSettings().mnk_mouse.Get();
+      (void)g_input->GetSettings().mnk_mouse.Set(false);
+      g_input->SetPointerMode(rex::PointerMode::kFree);
+      keyboard_mouse = std::jthread([this, controls, capture_at_start,
+          listener=GetUI().AddEventListener(*controls)](std::stop_token stop) {
+        (void)listener;
+        bool captured = capture_at_start;
+        bool native_menu = true;
         bool held = false;
         bool focused = true;
         const bool force_capture = EnvironmentFlag("IRONMAN_FORCE_INPUT_CAPTURE");
-        if (g_input->GetSettings().mnk_mouse.Get()) {
-          // The SDK only keeps the relative pointer motion while the pointer
-          // is locked. The lock starts with the first pad read, so the first
-          // pointer moves of a run would be dropped without this.
-          g_input->SetPointerMode(rex::PointerMode::kLocked);
-        }
+#if defined(_WIN32)
+        namespace pointer = ironman::controls::cursor;
+        auto retry = std::chrono::steady_clock::time_point{};
+        auto next_frame = retry;
+        auto panel_registered = std::make_shared<std::atomic<bool>>(false);
+#endif
         while (!stop.stop_requested()) {
-          const bool menu_open = GetUI().IsExclusiveInputActive();
+          const bool active = controls->Active();
+          if (active != native_menu) {
+            native_menu = active;
+            const bool lock = captured && !native_menu;
+            (void)g_input->GetSettings().mnk_mouse.Set(lock);
+            (void)g_input->GetState(0);
+            g_input->SetPointerMode(lock ? rex::PointerMode::kLocked : rex::PointerMode::kFree);
+            REXLOG_INFO("IronMan: PC menu pointer {}", active ? "free" : "restored");
+          }
+#if defined(_WIN32)
+          const bool show = active && GetUI().IsFocused() && !GetUI().IsExclusiveInputActive();
+          const bool enableChanged = pointer::enabled.exchange(show)!=show;
+          const auto now = std::chrono::steady_clock::now();
+          if(show && !pointer::owner.load() && now>=retry && GetUI().HasWindow()) {
+            retry=now+std::chrono::milliseconds(500);
+            GetUI().PostTask([ui=&GetUI()] {
+              const auto native=ui->GetNativeWindow();
+              if(native && native->type==rex::NativeWindow::Type::kWin32) {
+                const bool ok=pointer::Attach(static_cast<HWND>(native->window));
+                REXLOG_INFO("IronMan: KBM09 window cursor {}",ok?"attached":"unavailable");
+                pointer::Refresh();
+              }
+            });
+          }
+          POINT position{};
+          if(show && pointer::ClientPoint(position)) {
+            controls->SamplePointer(float(position.x),float(position.y));
+          }
+          const int target=show ? controls->Hot() : 0;
+          const bool changed=pointer::hot.exchange(target)!=target;
+          // Animate even when the mouse is still. Keep at most one UI task
+          // queued and do no cursor frame work during gameplay.
+          if((enableChanged || changed || (show && now>=next_frame)) &&
+             !pointer::refreshPending.exchange(true)) {
+            next_frame=now+std::chrono::milliseconds(pointer::frameMs-2);
+            GetUI().PostTask([] {
+              pointer::Refresh();
+              pointer::refreshPending.store(false);
+            });
+          }
+          if(show && !panel_registered->load() && controls->MainMenu()) {
+            panel_registered->store(true);
+            GetUI().PostTask([ui=&GetUI(), weak=std::weak_ptr(controls), panel_registered] {
+              ui->AddDialog(std::make_unique<ironman::controls::community::View>(
+                  *ui, weak, panel_registered));
+            });
+          }
+#endif
+          const bool menu_open = native_menu || GetUI().IsExclusiveInputActive();
           if (ironman::replay::menu_owns_pointer.exchange(menu_open) != menu_open) {
             ironman::native_mouse::Reset();
             ironman::camera_control::Reset(menu_open ? "menu_opened" : "menu_closed");
@@ -164,6 +234,13 @@ class IronmanApp : public rex::app::TitleApp {
           }
           std::this_thread::sleep_for(std::chrono::milliseconds(16));
         }
+        ironman::controls::scene::enabled.store(false);
+        ironman::controls::scene::Watch(false);
+        ironman::controls::scene::file.store(0);
+#if defined(_WIN32)
+        pointer::enabled.store(false);
+        GetUI().PostTask([] { pointer::Attach(nullptr); });
+#endif
       });
       if (EnvironmentFlag("IRONMAN_KEYBOARD_MOUSE_PROBE")) {
         ironman::mouse_probe::Start(g_input, &GetUI());

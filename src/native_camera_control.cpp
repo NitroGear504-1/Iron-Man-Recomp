@@ -1,4 +1,5 @@
 #include "native_camera_control.h"
+#include "pc_scene.h"
 
 #include "runtime/gameplay_replay.h"
 #include "runtime/stick_freshness.h"
@@ -1044,6 +1045,13 @@ void ObserveContextFacingWrite(const uint8_t* base, uint32_t actor,
   ObserveReferenceLifecycle(state, "context_facing_verified", "after");
 }
 
+// Keep the active camera and its accumulated orientation intact.
+void SetPcLook(float sensitivity, bool invert_y) {
+  std::lock_guard lock(g_state.mutex);
+  g_state.sensitivity = sensitivity;
+  g_state.invert_y = invert_y;
+}
+
 void Enable(rex::hid::IInputSystem* input, float sensitivity, bool invert_y) {
   State& state = g_state;
   g_trace = rex::platform::GetEnvironmentValue("IRONMAN_NATIVE_CAMERA_TRACE").value_or("") == "1";
@@ -1738,6 +1746,32 @@ REX_HOOK_RAW(sub_822EEC88) {
   std::optional<AuthorityCameraUpdate> authority;
   if (ironman::camera_control::CameraAuthorityEnabled()) authority.emplace(base, main_object);
   __imp__sub_822EEC88(ctx, base);
+  // Observe the selected camera after the guest update, even when native
+  // mouse rotation is suspended by a menu. Ignore the other blending camera.
+  if (ironman::controls::scene::frames.load(std::memory_order_relaxed)) {
+    // Resolve again after the update. The cached entity was sampled before
+    // the update and is zero when using the alternate mouse backend.
+    const auto entity = ResolveCameraEntityInternal(base, main_object);
+    const auto controller = entity - 108;
+    const bool selected = entity > 108 && entity < UINT32_MAX - 945 &&
+        LoadGuestU32(base, entity) == kTitleCameraVtable;
+    const bool normal = selected && LoadGuestU32(base, entity + 4) == kGameplayCameraState;
+    const bool cinematic = selected &&
+        (LoadGuestU32(base, controller + 856) || LoadGuestU32(base, controller + 860));
+    const bool inhibited = selected && (base[controller + 116] || base[controller + 945]);
+    const bool target = selected &&
+        LoadGuestU32(base, controller + 644) && LoadGuestU32(base, controller + 648);
+    const bool player = normal && !cinematic && !inhibited && target;
+    // A few samples distinguish an absent camera from an active cutscene.
+    static thread_local unsigned samples = 0;
+    if (samples == 0 || samples == 120 || samples == 600)
+      REXLOG_INFO("IronMan: KBM11 camera selected={} normal={} cinematic={} inhibited={} target={} video={}",
+                  selected, normal, cinematic, inhibited, target,
+                  int(ironman::controls::scene::Playing()));
+    ++samples;
+    ironman::controls::scene::CameraFrame(player);
+    if (ironman::controls::scene::Ready()) samples = 0;
+  }
   // Only this thread updates the camera.
   static ironman::CameraGuard guard;
   static uint32_t guard_reports = 0;

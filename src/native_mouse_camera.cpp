@@ -211,6 +211,13 @@ AxisDelivery ServeAxis(const uint8_t* base, uint32_t device, uint32_t index, uin
 
 namespace ironman::native_mouse {
 
+// Keep the active camera and its accumulated orientation intact.
+void SetPcLook(float sensitivity, bool invert_y) {
+  std::lock_guard lock(g_state.mutex);
+  g_state.sensitivity = sensitivity;
+  g_state.invert_y = invert_y;
+}
+
 void Enable(rex::hid::IInputSystem* input, float sensitivity, bool invert_y) {
   State& state = g_state;
   g_trace_samples =

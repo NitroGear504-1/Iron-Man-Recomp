@@ -17,13 +17,37 @@ inline constexpr std::string_view kRequest = "pcvideo:";
 
 // Display strings the title does not have. The scripts name them by id, like
 // every other string of the title.
-inline constexpr std::array<Label, 8> kLabels = {{
+inline constexpr std::array<Label, 32> kLabels = {{
     {"sPC_VIDEO_RESOLUTION", "RESOLUTION"},
     {"sPC_VIDEO_ASPECT", "ASPECT RATIO"},
     {"sPC_VIDEO_FRAMERATE", "FRAME RATE"},
     {"sPC_VIDEO_DISTANCE", "DRAW DISTANCE"},
     {"sPC_VIDEO_ANISOTROPY", "ANISOTROPIC FILTERING"},
     {"sPC_VIDEO_SHADOWS", "SHADOW RESOLUTION"},
+    {"sPC_KEYBOARD", "KEYBOARD & MOUSE"},
+    {"sPC_BIND0", "MOUSE SPEED"},
+    {"sPC_BIND1", "INVERT MOUSE Y"},
+    {"sPC_BIND2", "MOVE FORWARD"},
+    {"sPC_BIND3", "MOVE BACK"},
+    {"sPC_BIND4", "MOVE LEFT"},
+    {"sPC_BIND5", "MOVE RIGHT"},
+    {"sPC_BIND6", "LEFT STICK"},
+    {"sPC_BIND7", "RIGHT STICK"},
+    {"sPC_BIND8", "D-PAD UP"},
+    {"sPC_BIND9", "D-PAD DOWN"},
+    {"sPC_BIND10", "D-PAD LEFT"},
+    {"sPC_BIND11", "D-PAD RIGHT"},
+    {"sPC_BIND12", "A / SELECT"},
+    {"sPC_BIND13", "B / CANCEL"},
+    {"sPC_BIND14", "X BUTTON"},
+    {"sPC_BIND15", "Y BUTTON"},
+    {"sPC_BIND16", "LEFT BUMPER"},
+    {"sPC_BIND17", "RIGHT BUMPER"},
+    {"sPC_BIND18", "LT + RMB"},
+    {"sPC_BIND19", "RT + LMB"},
+    {"sPC_BIND20", "BACK"},
+    {"sPC_BIND21", "START"},
+    {"sPC_BIND22", "SAVE AND RETURN"},
     {"sPC_CONTROLS_ICONS", "BUTTON ICONS"},
     {"sPC_VIDEO_RESTART", "The new settings will be used the next time you start the game."},
 }};
@@ -209,7 +233,14 @@ inline constexpr std::array kPauseVideo = {
 			{"sPC_VIDEO_SHADOWS", "PC/Shadows"},
 			{"sUI_SETTINGS_VideoMenu_ButtonName1", "Video/Brightness"},
 		}
-		if _G.PC_cheatsPage then
+		if _G.PC_keyboard then
+			stringTable.lookup("pcvideo:edit start 7")
+			self.settingsMenu.properties.MenuName = "sPC_KEYBOARD"
+			self.settingsMenu.self.pcKeyFirst = nil
+			self.settingsMenu.self.pcKeyPage = true
+			rows = {}
+			for k = 0, 6 do rows[k+1] = {"sPC_BIND" .. k, "PC/Key" .. k} end
+		elseif _G.PC_cheatsPage then
 			self.settingsMenu.properties.MenuName = "sPC_CHEATS"
 			rows = {
 				{"sPC_CHEAT_HEALTH", "PC/Health"},
@@ -397,13 +428,24 @@ inline constexpr std::array kPauseCallout = {
 		self:PC_RaiseRows(0)
 	end
 )lua"},
-    // The other pages of this menu have no more than five rows.
+    // Settings uses six rows. Video can use all seven.
     Edit{"	self.screenType = screenType\n",
          "	self.screenType = screenType\n"
+         "	_G.PC04_menuActive = true\n"
+         "	stringTable.lookup(\"pcvideo:edit open\")\n"
          "	if screenType ~= self.pauseParent.self.SCREENS.PauseSettingsVideo then\n"
-         "		self.menuItem6Child.self.active = false\n"
+         "		local screens = self.pauseParent.self.SCREENS\n"
+         "		if self.pcKeyboardList or screenType == screens.PauseSettings or screenType == screens.PauseSettingsMenu then\n"
+         "			self.pcNames[6] = stringTable.lookup(\"sPC_CHEATS\")\n"
+         "			self.menuItem6Child.self:EnableMenuItem()\n"
+         "			self.menuItem6Child:findChild(\"meter\").properties.Color = SidecarUI_INVISIBLE\n"
+         "			self.menuItem6Child:findChild(\"toggle\").properties.Color = SidecarUI_INVISIBLE\n"
+         "		else\n"
+         "			self.menuItem6Child.self.active = false\n"
+         "		end\n"
          "		self.menuItem7Child.self.active = false\n"
-         "	end\n"},
+         "	end\n"
+         "	self.pcKeyboardList = nil\n"},
     Edit{"function IGCSettingsMenu:ResetDefaultSettingsConfirmed()\n",
          R"lua(function IGCSettingsMenu:PC_RaiseRows(count)
 	if count == self.pcRaised then
@@ -455,9 +497,28 @@ function IGCSettingsMenu:ResetDefaultSettingsConfirmed()
 // another shape are placed again.
 inline constexpr std::array kPages = {
     Edit{"		self.activeUI[ UIEntity ] = true\n",
-         "		self:PC_PlaceUI( UIEntity )\n\n		self.activeUI[ UIEntity ] = true\n"},
+         "		self:PC_PlaceUI( UIEntity )\n		self:PC_MenuOpened( UIEntity )\n\n		self.activeUI[ UIEntity ] = true\n"},
     Edit{"function SidecarMgr:RemoveActiveUI( UIEntity, destroy )\n",
-         R"lua(function SidecarMgr:PC_PlaceUI( UIEntity )
+         R"lua(function SidecarMgr:PC_MenuOpened( entity )
+	local screens = entity.self and entity.self.SCREENS
+	local name = string.lower(tostring(entity.properties.Name))
+	stringTable.lookup("pcvideo:note KBM09 UI " .. name)
+	if name == "ui_hud" or name == "hud" then
+		stringTable.lookup("pcvideo:edit hud")
+	elseif name == "ui_movie" or name == "ui_cutscene" or name == "ui_cinematic" or name == "ui_intro" or
+	       name == "movie" or name == "cutscene" or name == "cinematic" or name == "ui_movieplayer" then
+		self.pcMovieRoot = entity
+		stringTable.lookup("pcvideo:edit movie")
+	end
+	local pause = (screens and screens.PauseSettingsVideo) or name == "ui_pause" or name == "pausemenu" or name == "pause"
+	local mission = (screens and screens.Suit and screens.Briefing) or name == "evolution" or name == "ui_evolution" or name == "briefing"
+	if pause or mission or (screens and screens.MainMenu) or name == "menusystem" then
+		self.pcPointerRoot = entity
+		stringTable.lookup("pcvideo:edit " .. (pause and "pause" or (mission and "mission" or "root")))
+	end
+end
+
+function SidecarMgr:PC_PlaceUI( UIEntity )
 	local _, _, wide, high = string.find(stringTable.lookup("pcvideo:flat"), "(%S+) (%S+)")
 	wide, high = tonumber(wide), tonumber(high)
 	if wide == 1 and high == 1 and not self.pcOtherShape then
@@ -476,6 +537,15 @@ function SidecarMgr:PC_PlaceActiveUI()
 end
 
 function SidecarMgr:RemoveActiveUI( UIEntity, destroy )
+	if self.pcMovieRoot and self.pcMovieRoot == UIEntity then
+		self.pcMovieRoot = nil
+		stringTable.lookup("pcvideo:edit movieEnd")
+	end
+	if self.pcPointerRoot and self.pcPointerRoot == UIEntity then
+		self.pcPointerRoot = nil
+		_G.PC04_menuActive = nil
+		stringTable.lookup("pcvideo:edit close")
+	end
 )lua"},
 };
 inline constexpr std::array<Script, 1> kShapeScripts = {{

@@ -4,6 +4,8 @@
 // Settings > Video.
 // video_menu_script.h and suit_script.h have the script side.
 #include "graphics_menu.h"
+#include "pc_menu_request.h"
+#include "pc_menu_script.h"
 
 #include "generated/default/IronMan_funcs.h"
 #include <rex/ppc/hook.h>
@@ -251,11 +253,37 @@ std::string AnswerSuit(GameSettings& settings, std::string_view request) {
 std::string Answer(std::string_view request) {
   GameSettings* settings = game_settings.load(std::memory_order_acquire);
   const std::string_view verb = NextWord(request);
+  if (verb == "poll" || verb == "edit") {
+    auto menu = controls::menu_input.load().lock();
+    if (!menu) return verb == "poll" ? "" : "0";
+    const auto action = NextWord(request);
+    if (verb == "poll") {
+      static thread_local std::string lastPage;
+      if (lastPage != action) {
+        lastPage.assign(action);
+        REXLOG_INFO("IronMan: KBM09 prompt layout {}", action);
+      }
+      auto response = menu->Poll(action, NextWord(request)!="busy");
+      if (!response.empty() && response != "listening")
+        REXLOG_INFO("IronMan: KBM09 {} {}", action, response);
+      return response;
+    }
+    if (action == "frontExit" || action == "returnDialog" || action == "exitDialog" || action == "start" || action == "save" || action == "cancel" ||
+        action == "root" || action == "pause" || action == "mission" || action == "close" || action == "play")
+      REXLOG_INFO("IronMan: KBM09 keyboard {}", action);
+    return menu->Edit(action, controls::Number(NextWord(request)));
+  }
   if (verb == "notice") return restart_notice.exchange(false) ? "1" : "0";
   if (verb == "note") {
     REXLOG_INFO("IronMan: {}", request);
-    if (const std::string_view what = NextWord(request); what == "level" || what == "loading")
-      WarmLevel(NextWord(request));
+    if (const std::string_view what = NextWord(request); what == "level" || what == "loading") {
+      const auto level = NextWord(request);
+      if (auto menu = controls::menu_input.load().lock()) {
+        const bool front = level == "MainMenu" || level == "mainmenu" || level == "MAINMENU";
+        menu->Edit(front ? std::string_view("loadMenu") : what, 0);
+      }
+      WarmLevel(level);
+    }
     return "1";
   }
   if (verb == "flat") return FlatScaleText();
@@ -268,6 +296,15 @@ std::string Answer(std::string_view request) {
   if (verb == "ultimatefilm") return HasUltimateFilm() ? "1" : "0";
   if (verb == "suit") return settings ? AnswerSuit(*settings, request) : "none";
   const std::string_view row = NextWord(request);
+  if (row.starts_with("Key")) {
+    if (verb == "count") return "1";
+    if (verb == "label") {
+      auto menu = controls::menu_input.load().lock();
+      if (menu) return menu->Edit("value", controls::Number(row.substr(3)));
+      return "UNAVAILABLE";
+    }
+    return "0";
+  }
   const bool resolution = row == "Resolution", shadows = row == "Shadows",
              distance = row == "Distance", health = row == "Health", energy = row == "Energy",
              reload = row == "Reload", icons = row == "Icons", rate = row == "FrameRate",
@@ -397,7 +434,15 @@ GuestText EditedScript(uint8_t* base, std::string_view source) {
   if (tried[index]) return copies[index];
   tried[index] = true;
   const Script& script = kScripts[index];
-  const auto text = EditScript(script, source);
+  auto text = EditScript(script, source);
+  if (text && controls::menu_input.load().lock()) {
+    const int layouts = controls::AttachArchiveLayout(script.start, *text);
+    if (layouts >= 0) REXLOG_INFO("IronMan: KBM09 {} archive layout hooks={}", script.start, layouts);
+    const int hooks = controls::AttachMenuInput(script.start, *text);
+    if(script.start=="local PauseMenu = {")
+      REXLOG_INFO("IronMan: KBM09 pause focus={}",text->find("self.pcFocusMethod = ")!=text->npos?"native":"states");
+    if (hooks >= 0) REXLOG_INFO("IronMan: KBM09 {} input handlers={}", script.start, hooks);
+  }
   const uint32_t address = text ? Allocate(uint32_t(text->size()) + 1) : 0;
   if (!address) {
     REXLOG_WARN("IronMan: script '{}' {}", script.start,
