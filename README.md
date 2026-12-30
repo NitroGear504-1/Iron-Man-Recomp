@@ -74,12 +74,15 @@ Development continues with a focus on rendering accuracy, gameplay compatibility
 
 ## Features
 
+These features describe builds from `main`. For the alpha.3 package, see the [release notes](RELEASE-NOTES.md).
+
 | Area | Current status |
 | --- | --- |
 | **Native D3D12 renderer** | Implemented, experimental; draws, blending, presentation, resource management and texture conversion |
 | **PC controls** | [In-game rebinding and mouse settings](#keyboard-and-mouse), clickable menus, an animated cursor and support for skipping videos. Controller support is conditional. |
 | **Runtime integration** | Host scaffold, guest selectors, telemetry and staging implemented |
 | **Validation** | Automated input, guest selector and targeted renderer regression checks completed in the development workspace |
+| **[Graphics settings](#graphics-settings)** | Separate Video and Graphics menus, motion vectors, temporal anti-aliasing, AMD FSR 3 upscaling, dynamic lighting and optional ray tracing. |
 | **Frame rate** | Choose 30, 60, 120 or 240 FPS in Settings → Video. The default is 60 FPS. The game uses elapsed time to keep movement and combat at normal speed when the frame rate drops. |
 | **Campaign compatibility** | Not fully validated |
 
@@ -133,6 +136,22 @@ Put your game into `game` and start `IronMan.exe`. A path in `disc_path.txt` wit
 
 The Ultimate suit is only on the PlayStation 3 version. If you own that version, copy `IronMan_Ultimate.pkg` from `PS3_GAME/USRDIR` of your own disc into the [`ps3-files`](ps3-files/README.txt) folder. The game converts it at the next start and adds the suit to the suit selection menu. Without the file the suit is not listed. This project does not include any part of it.
 
+## Graphics settings
+
+Open **Settings** from the main menu or pause menu.
+
+| Menu | Options |
+| --- | --- |
+| **Video** | Resolution, aspect ratio, frame rate, V-Sync, field of view, sharpening and brightness |
+| **Graphics** | Draw distance, upscaling and quality preset, anti-aliasing, anisotropic filtering, shadow resolution and Enhanced Lighting |
+| **Ray Tracing** | Ambient occlusion, sun shadows, reflections and global illumination. This menu appears only on supported hardware. |
+
+For **standalone anti-aliasing**, set **Upscaling** to **None**. Choose Off, FXAA, SMAA, TAA or MSAA (2×, 4× or 8×).
+
+For **AMD FSR 3**, set **Upscaling** to **FSR3** and choose an **Upscaling Quality** preset. Native keeps the output resolution for rendering. Ultra Quality, Quality, Balanced, Performance and Ultra Performance use progressively lower internal resolutions. FSR 3 handles anti-aliasing while active. Switching back to None restores your previous anti-aliasing choice.
+
+**Enhanced Lighting** lets explosions and other effects illuminate nearby surfaces. If performance drops during combat, try disabling this option first.
+
 ## Keyboard and mouse
 
 Open **Settings → Keyboard & Mouse** from the main menu or pause menu to change the 20 bindings, mouse speed and Y-axis inversion.
@@ -147,6 +166,8 @@ Open **Settings → Keyboard & Mouse** from the main menu or pause menu to chang
 
 The maintainer accepted normal startup, save restoration and gameplay through Escape and FirstFlight on the private alpha candidate. Full campaign, graphics and controller coverage remain limited. See [the compatibility notes](docs/KNOWN-LIMITATIONS.md).
 
+In preliminary First Flight tests at 1366×768 on a GTX 950, TAA reduced average performance by about 2–3 FPS compared with anti-aliasing off. During manual testing, enemy spawns and explosions sometimes caused frame time spikes. With Enhanced Lighting and FSR 3 at Native, heavy effects could push GPU usage to 100%. These observations cover one system and exclude ray tracing.
+
 ## Development Roadmap
 
 | Focus | Status |
@@ -159,11 +180,11 @@ The maintainer accepted normal startup, save restoration and gameplay through Es
 | Video skipping and mouse capture | Implemented. A click skips supported startup videos and mission intros. The pointer stays free while the HUD loads. The player camera restores the previous capture setting when gameplay starts. |
 | Animated cursor | Implemented. The red and gold pointer has a rotating blue reactor that pulses over interactive controls while the arrow tip stays fixed. |
 | [Support and Credits](#community-and-support) | Implemented. Two tabs at the bottom right of the main menu open developer links and project credits. Both tabs close during mission movies. |
-| [Graphics and display settings · PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) · [Wastelander121](https://github.com/Wastelander121) | Open for review. Includes separate Video and Graphics menus, motion vectors, anti-aliasing, FSR 3 upscaling, dynamic lighting and optional ray tracing. The upscaling target is FSR 3.1. |
+| [Graphics and display settings · PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) · [Wastelander121](https://github.com/Wastelander121) | Merged. [Video, Graphics and Ray Tracing](#graphics-settings) work alongside keyboard and mouse navigation. The main menu now reapplies the saved brightness on startup. |
 | Basic in-game mod support and a standalone PKG editor · [NitroGear504](https://github.com/NitroGear504-1) | Planned |
 | Texture replacement, FBX import and export, and custom suits · [NitroGear504](https://github.com/NitroGear504-1) | Planned |
 | Performance overlay · [Wastelander121](https://github.com/Wastelander121) | In progress |
-| CPU and GPU optimization, VRAM usage and frame pacing on modest hardware | Ongoing |
+| CPU and GPU optimization, VRAM usage and frame pacing on modest hardware | Ongoing. Investigate frame time spikes during enemy spawns and explosions. |
 | Gameplay stability, full campaign compatibility and simpler setup | Planned |
 | [ReXGlue SDK v0.16.1 rebase](https://github.com/NitroGear504-1/rexglue-sdk/commit/f27e3ff951d9df08d42bde6bab11c0b0845c989a) · [NitroGear504](https://github.com/NitroGear504-1) | Integrated |
 | [Restored content, video options and PlayStation button prompts](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) · [Wastelander121](https://github.com/Wastelander121) | Merged |
@@ -203,12 +224,14 @@ captures to a report; describe them instead and keep them local.
 - [PR #4](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) restored cut content, added playable suits, in-game settings and PlayStation button prompts, and improved graphics and performance.
 - [PR #5](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/5) added frame rate options from 30 to 240 FPS, fixed gameplay timing and camera jitter, and introduced level preloading to reduce stutter.
 - [PR #6](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/6) added native display resolutions, 21:9 and 32:9 ultrawide support, and an Exit to Desktop option. It also fixed menu scrolling and made it possible to change render and shadow resolutions without restarting the game.
+- [PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) split display and graphics settings, added motion vectors, anti-aliasing options and FSR 3 upscaling, and introduced dynamic lighting and optional ray tracing.
 
 ### Projects and dependencies
 
 | Project | Role |
 | --- | --- |
 | **ReXGlue** | Separately obtained, pinned SDK; BSD-3-Clause and applicable component terms |
+| **AMD FidelityFX** | FSR 3 upscaler and shaders built from source in `renderer/d3d12/fsr3/` |
 | **Xenia** | Upstream SDK components and adapted texture-layout/state-assembly helpers |
 | **XenonRecomp** | MIT development reference, not bundled; no directly derived project material identified |
 | **rexdex** | MIT reference in SDK documentation; not bundled or used directly |
