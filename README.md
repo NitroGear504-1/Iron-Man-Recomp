@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/iron-man-recomp-banner.svg" alt="Iron Man Recomp — unofficial work in progress, Windows x64, no game files or binaries; abstract project banner" width="100%">
+<img src="docs/assets/iron-man-recomp-banner.svg" alt="Iron Man Recomp — unofficial work in progress, Windows x64, local build required; abstract project banner" width="100%">
 
 </div>
 
@@ -10,18 +10,18 @@
 
 An unofficial static recompilation of the Xbox 360 version of Iron Man (2008) for Windows, built on a customized ReXGlue SDK, featuring a custom native Direct3D 12 renderer, controller support, and native keyboard and mouse input.
 
-This repository distributes project source code, documentation, and project branding assets.
+The repository includes source code, documentation, project branding and suit preview media. You supply the game and build the executable locally.
 
 The project is a work in progress, aiming to develop a maintainable native rendering and input stack, improve gameplay compatibility, and reduce performance overhead on modest hardware.
 
 <div align="center">
 
-[Overview](#overview) · [Project History](#project-history) · [Features](#features) · [Getting started](#getting-started) · [Known limitations](#known-limitations) · [Roadmap](#development-roadmap) · [Community](#community-and-support) · [Credits and contributing](#credits-and-contributing) · [Licensing](#licensing-and-disclaimer)
+[Overview](#overview) · [Project History](#project-history) · [Features](#features) · [Getting started](#getting-started) · [Custom suits](#custom-suits) · [Graphics](#graphics-settings) · [Controls](#keyboard-and-mouse) · [Known limitations](#known-limitations) · [Roadmap](#development-roadmap) · [Community](#community-and-support) · [Credits and contributing](#credits-and-contributing) · [Licensing](#licensing-and-disclaimer)
 
 </div>
 
 > [!IMPORTANT]
-> This is an early alpha source candidate, not a finished PC port. No game files or precompiled executables are included. A lawfully obtained compatible copy of the game and the pinned SDK are required. See [Known limitations](#known-limitations) before building.
+> This is an experimental alpha. You need a lawfully obtained compatible copy of the game and the pinned SDK. See [Known limitations](#known-limitations) before building.
 
 <div align="center">
 
@@ -76,10 +76,14 @@ Development continues with a focus on rendering accuracy, gameplay compatibility
 
 These features describe builds from `main`. For the alpha.3 package, see the [release notes](RELEASE-NOTES.md).
 
+**Latest on `main`** · [PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) added [extra suit slots](#custom-suits), restored suit previews, an **F1** performance overlay and ray tracing improvements. This build also fixes mouse navigation, scrolling labels in the pause menu and bright screen edges when rerouting arc reactor power.
+
 | Area | Current status |
 | --- | --- |
 | **Native D3D12 renderer** | Implemented, experimental; draws, blending, presentation, resource management and texture conversion |
 | **PC controls** | [In-game rebinding and mouse settings](#keyboard-and-mouse), clickable menus, an animated cursor and support for skipping videos. Controller support is conditional. |
+| **[Custom suits](#custom-suits)** | Add a suit in its own slot without replacing an existing suit or editing the original packages. |
+| **Performance overlay** | Press **F1** during gameplay to show or hide FPS, frame time, CPU and GPU usage, RAM and VRAM. |
 | **Runtime integration** | Host scaffold, guest selectors, telemetry and staging implemented |
 | **Validation** | Automated input, guest selector and targeted renderer regression checks completed in the development workspace |
 | **[Graphics settings](#graphics-settings)** | Separate Video and Graphics menus, motion vectors, temporal anti-aliasing, AMD FSR 3 upscaling, dynamic lighting and optional ray tracing. |
@@ -88,7 +92,7 @@ These features describe builds from `main`. For the alpha.3 package, see the [re
 
 ## Getting started
 
-Use the [Windows x64 setup guide](docs/BUILD.md) to validate your own extracted game, build from the pinned SDK and launch with the PC controls. No binaries or game files are provided. Preparation requires the exact SDK revision, not the latest SDK release.
+Use the [Windows x64 setup guide](docs/BUILD.md) to validate your extracted game, build with the pinned SDK revision and launch with PC controls.
 
 Extract the ISO to a local folder first and select that folder in Set Up. The folder must contain `Default.xex` at its top level together with the original packages, movies and audio; the ISO itself or a bare `Default.xex` is not accepted. The first-time Set Up needs the [documented prerequisites](docs/BUILD.md#prerequisites), including the LunarG Vulkan SDK with `glslc` and the `com.lunarg.vulkan.vma` component. If you install or change Vulkan SDK components, completely close and reopen RecompLauncher before retrying. After a successful Set Up, Play does not repeat the toolchain preparation.
 
@@ -137,23 +141,46 @@ Put your game into `game` and start `IronMan.exe`. A path in `disc_path.txt` wit
 
 The Ultimate suit is only on the PlayStation 3 version. If you own that version, copy `IronMan_Ultimate.pkg` from `PS3_GAME/USRDIR` of your own disc into the [`ps3-files`](ps3-files/README.txt) folder. The game converts it at the next start and adds the suit to the suit selection menu. Without the file the suit is not listed. This project does not include any part of it.
 
-### Optional: films and pictures of your own for the suits
+### Restored suit previews
 
-In the suit selection menu Iron Monger shows the film and the picture of the Hulkbuster, and Titanium Man and the Mark I show those of the Classic Mark I. To show your own, put them in the folder with the game files. The game looks for them at the start.
+The [`game`](game/) folder in this repository includes rotating previews (`.sfd`) and hologram images (`.png`) for three restored suits. If you use a separate extracted game folder, copy the files below next to `Default.xex` before launching. Keep any custom previews you already use. Without these files, Iron Monger uses Hulkbuster’s preview, and Titanium Man and the movie Mark I use Classic Mark I’s preview.
 
-| Suit | Film | Picture |
+| Suit | Rotating preview | Hologram |
 | --- | --- | --- |
-| Iron Monger | `EvolutionSuit_Monger.sfd` | `EvolutionSuit_Monger.png` |
-| Titanium Man | `EvolutionSuit_Titanium.sfd` | `EvolutionSuit_Titanium.png` |
-| Mark I | `EvolutionSuit_Escape.sfd` | `EvolutionSuit_Escape.png` |
+| Iron Monger | `Evolution_Suit_Monger.sfd` | `Evolution_Suit_Monger.png` |
+| Titanium Man | `Evolution_Suit_Titanium.sfd` | `Evolution_Suit_Titanium.png` |
+| Mark I (movie) | `EvolutionSuit_Escape.sfd` | `EvolutionSuit_Escape.png` |
 
-The other suits can have a picture too: `Default` (Mark III), `Flight` (Mark II), `Classic`, `TinCans` (Classic Mark I), `Extremis`, `Hulkbuster`, `SilverCenturion` and `Ultimate`. Names that start with `Evolution_Suit_`, like those of the game, also work.
+The loader accepts both `Evolution_Suit_` and `EvolutionSuit_` prefixes. To supply a hologram for another suit, use `Default` (Mark III), `Flight` (Mark II), `Classic`, `TinCans` (Classic Mark I), `Extremis`, `Hulkbuster`, `SilverCenturion` or `Ultimate` as the suffix. For example, `Evolution_Suit_Default.png` changes the Mark III hologram.
 
 A picture is a PNG with a transparent background. It is shown in a space of 269 by 456 pixels, and any other size is made to fit.
 
-### Optional: suits of your own
+## Custom suits
 
-Every folder in [`Suits`](Suits/README.txt) with a changed suit package in it is one more suit in the suit selection menu, such as `Suits\GoldMarkI\IronMan_TinCanGold.pkg`. A `.txt` file next to it has the name and the description, and an `.ini` file the film for the menu, the stats and the special ability. The game reads the folder at the start and never changes your game files. It is the `Suits` folder next to `IronMan.exe`, or with `Play.bat` the one in the project. A `Suits` folder with the game files works too.
+Each suit gets its own folder and a separate slot in **Suit Selection**. The original suit stays available. You can install a prepared suit by hand.
+
+1. Open the project's `Suits` folder if you use `Play.bat`. For a portable build, use `Suits` next to `IronMan.exe`. The game also checks `Suits` next to `Default.xex`.
+2. Create one subfolder per suit. Put one compatible Xbox 360 suit package in it. Only the `.pkg` is required.
+3. Restart the game. Custom suits are unlocked automatically and appear when Suit Selection becomes available from the third mission onward.
+
+For example, a Gold Mark I mod could use this layout.
+
+```text
+Suits\
+  GoldMarkI\
+    IronMan_TinCanGold.pkg
+    suit.txt
+    suit.ini
+    GoldMarkI.sfd
+```
+
+| Optional file | What it controls |
+| --- | --- |
+| `suit.txt` | Suit name on the first line and description on the following lines. Without it, the folder name appears in the menu. |
+| `suit.ini` | Menu preview, component stats and special ability. See the [configuration examples](Suits/README.txt). |
+| `GoldMarkI.sfd` | A rotating suit preview for the selection menu. |
+
+To disable a suit, prefix its folder name with `_` and restart. If a save used that suit, the game falls back to its base suit. For a missing slot, search for `Suits` in the latest `IronMan_001.log` under `captures` or, for portable builds, `logs\latest`.
 
 ## Graphics settings
 
@@ -163,23 +190,26 @@ Open **Settings** from the main menu or pause menu.
 | --- | --- |
 | **Video** | Resolution, aspect ratio, frame rate, V-Sync, field of view, sharpening and brightness |
 | **Graphics** | Draw distance, upscaling and quality preset, anti-aliasing, anisotropic filtering, shadow resolution and Enhanced Lighting |
-| **Ray Tracing** | Ambient occlusion, sun shadows, reflections, global illumination and ray tracing quality. With any of them on, the lights of Enhanced Lighting have soft shadows and light up what is around them by way of walls and ground. This menu appears only on supported hardware. |
+| **Ray Tracing** | On supported hardware, adjust ray tracing quality, ambient occlusion, sun shadows, reflections and global illumination. Enabling a ray tracing effect gives Enhanced Lighting soft shadows and indirect light from surrounding surfaces. |
 
 For **standalone anti-aliasing**, set **Upscaling** to **None**. Choose Off, FXAA, SMAA, TAA or MSAA (2×, 4× or 8×).
 
 For **AMD FSR 3**, set **Upscaling** to **FSR3** and choose an **Upscaling Quality** preset. Native keeps the output resolution for rendering. Ultra Quality, Quality, Balanced, Performance and Ultra Performance use progressively lower internal resolutions. FSR 3 handles anti-aliasing while active. Switching back to None restores your previous anti-aliasing choice.
 
-**Enhanced Lighting** lets explosions and other effects illuminate nearby surfaces. If performance drops during combat, try disabling this option first.
+**Enhanced Lighting** lets explosions and missiles in flight illuminate nearby surfaces. If performance drops during combat, try disabling this option first.
 
 ## Keyboard and mouse
 
 Open **Settings → Keyboard & Mouse** from the main menu or pause menu to change the 20 bindings, mouse speed and Y-axis inversion.
 
+- **Navigate menus** by moving the pointer over a row or scrolling the wheel. The main menu selection bar follows the pointer vertically. In the pause menu, action names scroll with their assigned keys.
+- **Choose a suit** by hovering over its row to update the preview, then clicking to select it. In Suit Configuration, click **A** to select, **X** to upgrade or **B** to go back. When a dialog opens, click its visible **OK**, **Yes** or **No** prompt.
+
 - **Rebind** an action by clicking its row and pressing the new key. If the key is already in use, the two actions swap bindings.
 - **Cancel a rebind** with right-click or by holding **Esc** for a second. A quick tap binds **Esc** instead.
 - **Save** with **Save and Return**, **Tab** or your current **A / Select** key (**Space** by default). Outside a rebind, **Esc** discards unsaved edits. **X** restores defaults in the editor.
 
-**F1** shows or hides a performance overlay with frame rate, CPU, RAM, GPU and VRAM use. **F2** toggles mouse capture during gameplay. The mouse buttons stay mapped to RT and LT. You can change their keyboard alternatives. Function keys are reserved. Settings are saved in `IronMan.controls` next to the active configuration file.
+**F1** toggles the [performance overlay](#features). **F2** toggles mouse capture during gameplay. The mouse buttons stay mapped to RT and LT. You can change their keyboard alternatives. Function keys are reserved. Settings are saved in `IronMan.controls` next to the active configuration file.
 
 ## Known limitations
 
@@ -194,15 +224,15 @@ In preliminary First Flight tests at 1366×768 on a GTX 950, TAA reduced average
 | [Keyboard & Mouse](#keyboard-and-mouse) · [NitroGear504](https://github.com/NitroGear504-1) | Tested on Windows. Both Settings menus show a dedicated page after Controller Map with all 20 bindings. Mouse speed and Y-axis inversion take effect without a restart. |
 | Key rebinding | Implemented. Click a row to rebind it or use the current Select key to save. Assigning a key already in use swaps the bindings. Edits and resets stay in the editor until saved. |
 | Control profiles | Implemented. `IronMan.controls` stores bindings and mouse settings. Invalid profiles fall back to launch settings. A failed save restores the previous controls. |
-| Menu navigation | Implemented. Hover highlights a row, a single click selects it, and the wheel scrolls lists. Old pause highlights clear as the pointer moves. The binding list supports keyboard paging, taps and vertical swipes. |
-| Prompts and dialogs | Implemented. Clickable prompts cover the title screen, Mission Archive, mission briefings, Controller Map and pause menu. Return to Main Menu and Exit to Desktop confirmations block clicks on the menu behind them. |
+| Menu navigation | Tested. The selection bar follows the pointer, suit previews track the highlighted row, and Core Systems supports hovering in both directions. Pause-menu binding labels stay aligned while scrolling. |
+| Prompts and dialogs | Implemented. Mission briefings, suit and equipment screens, and confirmation dialogs accept mouse clicks. Open dialogs block clicks on the rows underneath. |
 | Video skipping and mouse capture | Implemented. A click skips supported startup videos and mission intros. The pointer stays free while the HUD loads. The player camera restores the previous capture setting when gameplay starts. |
 | Animated cursor | Implemented. The red and gold pointer has a rotating blue reactor that pulses over interactive controls while the arrow tip stays fixed. |
 | [Support and Credits](#community-and-support) | Implemented. Two tabs at the bottom right of the main menu open developer links and project credits. Both tabs close during mission movies. |
 | [Graphics and display settings · PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) · [Wastelander121](https://github.com/Wastelander121) | Merged. [Video, Graphics and Ray Tracing](#graphics-settings) work alongside keyboard and mouse navigation. The main menu now reapplies the saved brightness on startup. |
-| Basic in-game mod support and a standalone PKG editor · [NitroGear504](https://github.com/NitroGear504-1) | Planned |
-| Texture replacement, FBX import and export, and custom suits · [NitroGear504](https://github.com/NitroGear504-1) | Planned |
-| Performance overlay · [Wastelander121](https://github.com/Wastelander121) | In progress |
+| [Custom suit slots and performance overlay · PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) · [Wastelander121](https://github.com/Wastelander121) | Merged. [Custom suits](#custom-suits) load at startup. **F1** toggles the performance overlay. |
+| Scaled glow rendering · [NitroGear504](https://github.com/NitroGear504-1) | Fixed and tested at 1366×768. In this test, rerouting arc reactor power no longer produced bright strips along the top and left edges. |
+| ARC Mod Manager · [NitroGear504](https://github.com/NitroGear504-1) and [Wastelander121](https://github.com/Wastelander121) | Separate tool in development for Iron Man 1 and 2. The prototype supports package editing, texture replacement and custom suit creation. Planned work includes UI improvements and FBX import and export. |
 | CPU and GPU optimization, VRAM usage and frame pacing on modest hardware | Ongoing. Investigate frame time spikes during enemy spawns and explosions. |
 | Gameplay stability, full campaign compatibility and simpler setup | Planned |
 | [ReXGlue SDK v0.16.1 rebase](https://github.com/NitroGear504-1/rexglue-sdk/commit/f27e3ff951d9df08d42bde6bab11c0b0845c989a) · [NitroGear504](https://github.com/NitroGear504-1) | Integrated |
@@ -234,7 +264,7 @@ captures to a report; describe them instead and keep them local.
 
 ## Credits and contributing
 
-[**NitroGear504**](https://github.com/NitroGear504-1) created Iron Man Recomp and serves as project lead, main developer and maintainer. That work includes the native Direct3D 12 renderer, mouse camera control and in-game key rebinding.
+[**NitroGear504**](https://github.com/NitroGear504-1) created Iron Man Recomp and serves as project lead, main developer and maintainer. That work includes the native Direct3D 12 renderer, mouse camera control and in-game key rebinding. The follow-up fixes cover [menu navigation](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/35ec666cd415e5b5c5d359aa67323c56803452e5), [keyboard binding labels](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/388ee3b611e05f2658c753109893add43282a2a0) and glow sampling during power rerouting.
 
 ### Contributors
 
@@ -244,6 +274,7 @@ captures to a report; describe them instead and keep them local.
 - [PR #5](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/5) added frame rate options from 30 to 240 FPS, fixed gameplay timing and camera jitter, and introduced level preloading to reduce stutter.
 - [PR #6](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/6) added native display resolutions, 21:9 and 32:9 ultrawide support, and an Exit to Desktop option. It also fixed menu scrolling and made it possible to change render and shadow resolutions without restarting the game.
 - [PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) split display and graphics settings, added motion vectors, anti-aliasing options and FSR 3 upscaling, and introduced dynamic lighting and optional ray tracing.
+- [PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) added custom suit slots, restored suit previews, the F1 overlay and ray tracing quality settings. It improved missile lighting, corrected excessive darkening and transparency issues in ray-traced global illumination, and fixed menu input lock, missing labels and flickering support buttons.
 
 ### Projects and dependencies
 
@@ -289,7 +320,7 @@ Third-party material keeps its upstream terms, and the upstream BSD-3-Clause
 notice and component credits are preserved verbatim in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-This repository distributes source code, documentation and project branding assets; no game files or executable binaries. No precompiled executables are
+This repository includes source code, documentation, branding and suit preview media. No precompiled executables are
 provided. Distribution of locally built executables requires separate
 consideration of applicable GPL obligations, third-party dependencies and
 proprietary game content. This project's licence grants no additional rights
@@ -308,10 +339,7 @@ It is not affiliated with, sponsored by, or endorsed by the game's rights
 holders, publishers, or platform vendors. Product names and marks identify
 their respective products and belong to their owners.
 
-**No game content is included.** This repository contains no proprietary game
-files, extracted assets, generated guest code, shader dumps, captures,
-executables or runtime binaries. It distributes project source code,
-documentation and project branding assets only. You must supply your own
+**The original game is required.** The included suit previews are menu media. The repository does not supply the Xbox 360 game, its suit packages, generated guest code or a playable executable. You must supply your own
 lawfully obtained compatible copy of the game to build and run the project.
 Nothing in this repository grants any right in the game, its assets or any
 third-party material that is not included here.
