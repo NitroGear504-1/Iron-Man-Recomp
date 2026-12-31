@@ -2335,7 +2335,10 @@ RESOLVE_TEXEL Block(int2 block) {
     [loop] for (int x = first.x; x <= last.x; ++x) {
       float2 covered = min(high, float2(x, y) + 1) - max(low, float2(x, y));
       float weight = covered.x * covered.y;
-      sum += Read(int2(source_origin) + int2(x, y)) * weight;
+      // Keep the block weights, but sample the first covered pixel for
+      // the half-pixel gap at the top and left of a scaled glow pass.
+      int2 tap = max(int2(x, y), int2(gap));
+      sum += Read(int2(source_origin) + tap) * weight;
       total += weight;
     }
   return sum / total;
@@ -6856,7 +6859,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                     ? D3D12_RESOURCE_STATE_DEPTH_WRITE
                                     : D3D12_RESOURCE_STATE_RENDER_TARGET;
       // Repeat the first pixels that a pass over the whole target did cover.
-      const bool whole = !cmd.depth_source && !image.guest_resolution && !cmd.sx &&
+      const bool whole = !cmd.depth_source && !cmd.sx &&
                          !cmd.sy && !cmd.dx && !cmd.dy;
       const uint32_t gap_x = whole ? EmptyEdge(RenderWidth(), Width) : 0,
                      gap_y = whole ? EmptyEdge(RenderHeight(), Height) : 0;
