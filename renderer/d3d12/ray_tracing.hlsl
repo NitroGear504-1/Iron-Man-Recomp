@@ -49,6 +49,8 @@ float CutoutLight(float3 place, float3 side, float3 up, float2 spread) {
 }
 #endif
 
+#define SURFACE_AT t3
+#include "surface_read.hlsli"
 #include "ray_places.hlsli"
 // Whether the picture agrees that there is something at a place. The title also draws what does
 // not come to be seen: the backs of surfaces, and cutouts. Such a thing would be in front of
@@ -125,11 +127,18 @@ void main(uint3 id : SV_DispatchThreadID) {
 #endif
   place = ExactPlaceOf(pixel, z);
   away = length(place);
-  float3 normal = cross(StepOf(pixel, int2(1, 0), place), StepOf(pixel, int2(0, 1), place));
-  float size = length(normal);
-  normal = size > 1e-12 ? normal / size : -place / max(away, 1e-6);
-  if (dot(normal, place) > 0)
-    normal = -normal;
+#ifdef SUN
+  int2 corner;
+  float sure;
+  float4 corners = CornersOf(pixel, place, corner, sure);
+  Surface own_surface = SurfaceOf(corner, corners);
+  if (sure < 0.2) {  // Something thin, which none of the four is on.
+    own_surface.normal = own_surface.flat_normal = -place / max(away, 1e-6);
+  }
+#else
+  Surface own_surface = ReadSurface(int2(id.xy));
+#endif
+  float3 normal = own_surface.normal, flat_normal = own_surface.flat_normal;
 #ifndef SUN
   float3 side = normalize(abs(normal.z) < 0.9 ? cross(normal, float3(0, 0, 1))
                                               : cross(normal, float3(1, 0, 0)));
@@ -144,10 +153,10 @@ void main(uint3 id : SV_DispatchThreadID) {
   float3 side = normalize(abs(sun.z) < 0.9 ? cross(sun, float3(0, 0, 1))
                                            : cross(sun, float3(1, 0, 0)));
   float turn = 2.3999632 * float(own), out_by = softness * sqrt((float(own) + 0.5) / 16);
-  ray.Origin = place + normal * (0.02 + 0.002 * away);
+  ray.Origin = place + flat_normal * (0.02 + 0.002 * away);
   ray.Direction = normalize(sun + side * (cos(turn) * out_by) +
                             cross(sun, side) * (sin(turn) * out_by));
-  ray.TMin = 0;
+  ray.TMin = StepOver(own_surface, ray.Direction, pixel, z);
   ray.TMax = reach;
   // The ground does not stop light from below: that is a part of it whose neighbors the title
   // has left out, or the place itself, a little too low. All else counts from both sides.
@@ -162,7 +171,7 @@ void main(uint3 id : SV_DispatchThreadID) {
   result[id.xy] = float2(light, min(away, 60000));
 #else
   uint count = rays * 16;
-  ray.Origin = place + normal * (0.01 + 0.002 * away);
+  ray.Origin = place + flat_normal * (0.01 + 0.002 * away);
   ray.TMin = 0;
   ray.TMax = reach;
   float closed = 0;
@@ -174,6 +183,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     float flat_part = sqrt(part);
     ray.Direction = side * (flat_part * cos(angle)) + up * (flat_part * sin(angle)) +
                     normal * sqrt(1 - part);
+    // Not into its own triangle.
+    ray.Direction -= 2 * min(dot(ray.Direction, flat_normal), 0) * flat_normal;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
     query.TraceRayInline(world, RAY_FLAG_NONE, 0xff, ray);
     while (query.Proceed()) {

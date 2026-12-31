@@ -31,6 +31,8 @@ struct IronManVideoOptions {
   bool ray_reflections = false;
   // The light that surfaces give to each other.
   bool ray_light = false;
+  // How many rays all of these have for each pixel, from 0 to 3.
+  uint32_t ray_quality = 1;
   // Repulsors, eyes and other things that glow light up what is around them, see lamps.h.
   bool lamps = false;
 };

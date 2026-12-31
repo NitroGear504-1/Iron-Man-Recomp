@@ -42,6 +42,7 @@
 #include "ray_tracing_built.h"
 #include "fsr3_built.h"
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
+#include "missiles.h"
 #include "ray_tracing_shaders.h"
 #include "async_trace.h"
 #include "edram_layout.h"
@@ -567,6 +568,7 @@ struct Frame {
   uint64_t constant_size = 0, fence = 0, number = 0;
 };
 #include "antialiasing.h"
+#include "surfaces.h"
 #include "ray_tracing.h"
 #include "lamps.h"
 #include "upscaler.h"
@@ -1334,6 +1336,7 @@ struct Renderer {
   uint32_t applied_smoothing = 0, applied_samples = 1, samples = 1;
   float applied_sharpening = 0;
   uint32_t applied_rays = 0;
+  Surfaces surfaces;
   RayTracing ray_tracing;
   Lamps lamps;
   bool applied_lamps = false;
@@ -1966,6 +1969,7 @@ struct Renderer {
     video_options.upscaling_possible.store(upscaler.Possible(), std::memory_order_relaxed);
     ray_tracing.Start(device.Get(), frequency, output, rs);
     lamps.Start(device.Get(), output);
+    surfaces.Start(device.Get());
     video_options.rays_possible.store(ray_tracing.Possible(), std::memory_order_relaxed);
     DXGI_ADAPTER_DESC1 memory{};
     if (SUCCEEDED(adapter->GetDesc1(&memory)) &&
@@ -4315,12 +4319,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
     if (same) {
       if (other_rays) {
         Wait(next_fence - 1);
+        ray_tracing.SetQuality(rays >> 5);
         ray_tracing.Set(rays & 1, rays & 2, rays & 8, rays & 16, samples);
       }
       if (other_lamps) {
         Wait(next_fence - 1);
         lamps.Set(wants_lamps, ray_tracing.Possible(), samples);
       }
+      if (!ray_tracing.On() && !lamps.On())
+        surfaces.ReleaseImages();
       ApplySharpening();
       return;
     }
@@ -4356,8 +4363,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
                << ",\"smoothing\":" << smoothing << ",\"wanted\":" << wanted
                << ",\"samples\":" << samples << "}\n";
     ApplySharpening();
-    ray_tracing.Set(rays & 1, rays & 2, rays & 8, rays & 16, samples);
+    ray_tracing.SetQuality(rays >> 5);
+        ray_tracing.Set(rays & 1, rays & 2, rays & 8, rays & 16, samples);
     lamps.Set(wants_lamps, ray_tracing.Possible(), samples);
+    if (!ray_tracing.On() && !lamps.On())
+      surfaces.ReleaseImages();
   }
   void Add(const NativeIronManDraw &in) {
     repeat_possible = false;
@@ -6206,6 +6216,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
   void PlanLamps(ScenePlan &plan, const DrawList &draws, const std::vector<Command> &commands,
                  const PlaceOf &place_of, const std::array<double, 3> &eye) {
     std::vector<Lamps::Glow> glows;
+    std::vector<ironman::d3d12::Missiles::Shape> shapes;
     for (size_t i = 0; i < plan.end; ++i) {
       if (commands[i].draw == SIZE_MAX || draws[commands[i].draw].glows.empty())
         continue;
@@ -6228,6 +6239,18 @@ void main(uint3 thread : SV_DispatchThreadID) {
           (*place)[1] * ((*place)[4] * (*place)[10] - (*place)[6] * (*place)[8]) +
           (*place)[2] * ((*place)[4] * (*place)[9] - (*place)[5] * (*place)[8])));
       for (const auto &glow : d.glows) {
+        if (glow.kind == GlowKind::kMissile) {
+          const ironman::d3d12::Missiles::Shape shape{glow.name, put(glow.from), put(glow.to)};
+          const double away = std::hypot(shape.from[0] - eye[0], shape.from[1] - eye[1],
+                                         shape.from[2] - eye[2]);
+          const double length =
+              std::hypot(shape.from[0] - shape.to[0], shape.from[1] - shape.to[1],
+                         shape.from[2] - shape.to[2]);
+          if (std::isfinite(away + length) && away < 400 && length > 0.15 && length < 8 &&
+              shapes.size() < 1024)
+            shapes.push_back(shape);
+          continue;
+        }
         Lamps::Glow found;
         found.from = put(glow.from);
         found.to = put(glow.to);
@@ -6242,7 +6265,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       }
     }
     const auto now = Clock::now();
-    lamps.Follow(glows, eye, std::chrono::duration<double>(now - lamps_time).count());
+    lamps.Follow(glows, shapes, eye, std::chrono::duration<double>(now - lamps_time).count());
     lamps_time = now;
     plan.eye = eye;
   }
@@ -7278,13 +7301,17 @@ void main(uint3 thread : SV_DispatchThreadID) {
     cbsize += scene.constant_bytes + 512;
     if (ray_tracing.On())
       ray_tracing.Count(scene.view);
-    const bool trace = ray_tracing.On() && !scene.models.empty() &&
+    const bool with_surfaces =
+        ((ray_tracing.On() && !scene.models.empty()) || (lamps.Any() && scene.reference)) &&
+        surfaces.Prepare(RenderWidth(), RenderHeight(), ray_tracing.Possible(), f);
+    ray_tracing.Take(with_surfaces ? surfaces.Result() : nullptr);
+    const bool trace = with_surfaces && ray_tracing.On() && !scene.models.empty() &&
                        ray_tracing.Prepare(scene.models, slot, frame, f, RenderWidth(),
                                            RenderHeight(), scene.rays);
     const bool trace_sun = trace && scene.sun_at < commands.size();
-    const bool light_lamps = lamps.Any() && scene.reference && scene.view.lit &&
+    const bool light_lamps = with_surfaces && lamps.Any() && scene.reference && scene.view.lit &&
                              scene.exposure[0] > 0 && scene.rays_at < commands.size();
-    if (light_lamps)
+    if (light_lamps || (trace && ray_tracing.Shine()))
       cbsize += Align(sizeof(Lamps::Constants), 256);
     // Where the light of the level has the sun in one of its textures, it is lit from
     // now on. The shadows are all in the mask, which takes that light times.
@@ -8331,8 +8358,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
       if (scene.view.cutouts)
         record_cutouts();
       build_rays();
-      ray_tracing.RecordSun(list.Get(), f, view_index, scene.rays, scene.view,
-                            scene.sun_depth->gpu.Get(),
+      auto *const depth = ray_tracing.RecordDepth(list.Get(), f, view_index, scene.rays,
+                                                  scene.view, scene.sun_depth->gpu.Get());
+      surfaces.Record(list.Get(), f, view_index, scene.view.to_place, scene.rays.scene, depth,
+                      DXGI_FORMAT_R32_FLOAT, 1, false);
+      ray_tracing.RecordSun(list.Get(), f, view_index, scene.rays, scene.view, depth,
                             scene.sun_mask->rtv->GetCPUDescriptorHandleForHeapStart());
       ray_tracing.EndTime(list.Get(), scene.rays, 0);
       restore_bindings();
@@ -8400,16 +8430,28 @@ void main(uint3 thread : SV_DispatchThreadID) {
       }
       ray_tracing.EndMirror(list.Get());
     };
+    // From the finished scene, for all that comes after it.
+    bool surfaces_done = false;
+    const auto find_surfaces = [&] {
+      if (surfaces_done)
+        return;
+      surfaces_done = true;
+      const auto &target = *scene.reference->depth_target;
+      surfaces.Record(list.Get(), f, view_index, scene.view.to_place,
+                      trace ? scene.rays.scene : 0, target.image.Get(),
+                      DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, target.samples, true);
+    };
     bool light_done = false, depth_kept = false;
     const auto record_light = [&] {
       const auto &reference = *scene.reference;
       ray_tracing.StartTime(list.Get(), scene.rays, 3);
       build_rays();
+      find_surfaces();
       ray_tracing.RecordShine(
           list.Get(), f, view_index, scene.rays, scene.view, scene.exposure, render_frame, true,
           false, {}, reference.depth_target->image.Get(), reference.depth_target->samples,
           SingleSample(*reference.colors[0]),
-          reference.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart());
+          reference.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart(), 0);
       light_done = true;
       ray_tracing.RecordLight(list.Get(), f, view_index, scene.rays, scene.view, scene.exposure,
                               trace_sun, reference.depth_target->image.Get(),
@@ -8418,6 +8460,34 @@ void main(uint3 thread : SV_DispatchThreadID) {
                               reference.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart());
       ray_tracing.EndTime(list.Get(), scene.rays, 3);
       restore_bindings();
+    };
+    // The lights of lamps.h, for all passes of the frame that need them. There can be none.
+    D3D12_GPU_VIRTUAL_ADDRESS lights_at = 0;
+    const auto put_lights = [&] {
+      if (lights_at)
+        return lights_at;
+      Lamps::Constants constants{};
+      std::ranges::copy(scene.view.to_place, constants.to_place);
+      constants.full_size[0] = RenderWidth();
+      constants.full_size[1] = RenderHeight();
+      constants.half_size[0] = (RenderWidth() + 1) / 2;
+      constants.half_size[1] = (RenderHeight() + 1) / 2;
+      std::ranges::copy(scene.exposure, constants.exposure);
+      std::ranges::copy(scene.view.ground, constants.ground);
+      std::ranges::copy(scene.view.sky, constants.sky);
+      std::ranges::copy(scene.view.sunlight, constants.sunlight);
+      for (size_t k = 0; k < 3; ++k)
+        constants.eye[k] = scene.view.camera[k];
+      constants.known = ray_tracing.Memory() != nullptr;
+      constants.epoch = ray_tracing.Epoch();
+      constants.shadow_rays = std::array{1u, 2u, 4u, 6u}[ray_tracing.Quality()];
+      constants.bounce_rays = std::array{2u, 4u, 8u, 12u}[ray_tracing.Quality()];
+      if (light_lamps)
+        lamps.Fill(constants, scene.eye);
+      std::memcpy(f.mapped + cb, &constants, sizeof(constants));
+      lights_at = f.constants->GetGPUVirtualAddress() + cb;
+      cb += Align(sizeof(constants), 256);
+      return lights_at;
     };
     const auto record_shine = [&] {
       const auto &reference = *scene.reference;
@@ -8474,7 +8544,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
             !light_done, any, scene.mirror,
             reference.depth_target->image.Get(), reference.depth_target->samples,
             SingleSample(*reference.colors[0]),
-            reference.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart());
+            reference.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart(),
+            any ? put_lights() : 0);
       ray_tracing.EndTime(list.Get(), scene.rays, 2);
       restore_bindings();
     };
@@ -8482,21 +8553,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
       const auto &reference = *scene.reference;
       if (trace)
         build_rays();
-      Lamps::Constants constants{};
-      std::ranges::copy(scene.view.to_place, constants.to_place);
-      constants.full_size[0] = RenderWidth();
-      constants.full_size[1] = RenderHeight();
-      std::ranges::copy(scene.exposure, constants.exposure);
-      std::ranges::copy(scene.view.ground, constants.ground);
-      std::ranges::copy(scene.view.sky, constants.sky);
-      std::ranges::copy(scene.view.sunlight, constants.sunlight);
-      lamps.Fill(constants, scene.eye);
-      std::memcpy(f.mapped + cb, &constants, sizeof(constants));
-      const auto at = f.constants->GetGPUVirtualAddress() + cb;
-      cb += Align(sizeof(constants), 256);
-      lamps.Record(list.Get(), f, view_index, at, trace ? scene.rays.scene : 0,
+      find_surfaces();
+      lamps.Record(list.Get(), f, view_index, put_lights(), trace ? scene.rays.scene : 0,
+                   trace ? ray_tracing.Memory() : nullptr,
                    reference.depth_target->image.Get(), reference.depth_target->samples,
-                   SingleSample(*reference.colors[0]),
+                   surfaces.Result(), SingleSample(*reference.colors[0]),
                    reference.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart());
       restore_bindings();
     };
@@ -8504,6 +8565,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       const auto &reference = *scene.reference;
       ray_tracing.StartTime(list.Get(), scene.rays, 1);
       build_rays();
+      find_surfaces();
       ray_tracing.RecordOcclusion(list.Get(), f, view_index, scene.rays, scene.view,
                                   reference.depth_target->image.Get(),
                                   reference.depth_target->samples,
@@ -10145,6 +10207,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     job.upscaled.reset();
     ray_tracing.Release();
     lamps.Release();
+    surfaces.Release();
     memory_adapter.Reset();
     resolve_color_pipeline.Reset();
     presentation_pipeline.Reset();
@@ -10301,7 +10364,8 @@ extern "C" void IronManSetVideoOptions(const IronManVideoOptions *options) {
   video_options.rays.store(uint32_t(options->rays) | uint32_t(options->ray_shadows) << 1 |
                                uint32_t(options->ray_level_shadows) << 2 |
                                uint32_t(options->ray_reflections) << 3 |
-                               uint32_t(options->ray_light) << 4,
+                               uint32_t(options->ray_light) << 4 |
+                               std::min(options->ray_quality, 3u) << 5,
                            std::memory_order_relaxed);
 }
 extern "C" void IronManGetVideoStatus(IronManVideoStatus *status) {

@@ -62,11 +62,13 @@ struct NativeTexture {
 };
 // Something that gives off light, see glow.h: a point, or a line as a beam is, before the
 // matrices of the draw. `power` is its size times how bright it is. Eyes and a chest look to `to`.
-enum class GlowKind : uint8_t { kPiece, kEyes, kChest };
+// What could be a missile has only its two ends here and the name of its mesh, see missiles.h.
+enum class GlowKind : uint8_t { kPiece, kEyes, kChest, kMissile };
 struct NativeGlow {
   std::array<float, 3> from{}, to{}, color{};
   float power = 0;
   GlowKind kind = GlowKind::kPiece;
+  uint64_t name = 0;
 };
 struct NativeIronManDraw {
   uint64_t vs_key = 0, ps_key = 0, vs_hash = 0;

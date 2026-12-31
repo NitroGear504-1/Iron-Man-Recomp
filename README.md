@@ -163,7 +163,7 @@ Open **Settings** from the main menu or pause menu.
 | --- | --- |
 | **Video** | Resolution, aspect ratio, frame rate, V-Sync, field of view, sharpening and brightness |
 | **Graphics** | Draw distance, upscaling and quality preset, anti-aliasing, anisotropic filtering, shadow resolution and Enhanced Lighting |
-| **Ray Tracing** | Ambient occlusion, sun shadows, reflections and global illumination. This menu appears only on supported hardware. |
+| **Ray Tracing** | Ambient occlusion, sun shadows, reflections, global illumination and ray tracing quality. With any of them on, the lights of Enhanced Lighting have soft shadows and light up what is around them by way of walls and ground. This menu appears only on supported hardware. |
 
 For **standalone anti-aliasing**, set **Upscaling** to **None**. Choose Off, FXAA, SMAA, TAA or MSAA (2×, 4× or 8×).
 

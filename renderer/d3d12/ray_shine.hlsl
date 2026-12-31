@@ -38,6 +38,10 @@ float DepthAt(int2 pixel) {
 }
 #endif
 
+#ifndef LEARN
+#define LAMPS_AT b1
+#include "lamp_list.hlsli"
+#endif
 #include "ray_memory.hlsli"
 float3 PlaceOf(int2 pixel, float z) {
   float4 place = mul(float4(float2(pixel) + 0.5, z, 1), to_place);
@@ -240,6 +244,58 @@ float SpreadOf(int2 pixel, float3 along) {
   return most;
 }
 
+// What glows, as something shiny shows it: a spot that is as wide as the surface is dull. The
+// lights are not in the picture that the reflections are taken from. Eyes and the chest are a
+// part of the suit itself.
+float3 Highlights(float3 from, float3 along, float blur) {
+  float power = clamp(2 / max(blur * blur, 1e-4) - 2, 6, 500);
+  float3 sum = float3(0, 0, 0), strongest_at = float3(0, 0, 0);
+  float strongest = 0, whole = 0, inside = 0;
+  for (uint i = 0; i < lamp_frame.count; ++i) {
+    Lamp lamp = lamps[i];
+    if (lamp.narrow > -1)
+      continue;
+    // The place on the line of the light that is the closest to the ray.
+    float3 line_way = lamp.to - lamp.from, start = lamp.from - from;
+    float slant = dot(line_way, along), size = dot(line_way, line_way);
+    float part = saturate((dot(start, along) * slant - dot(start, line_way)) /
+                          max(size - slant * slant, 1e-6));
+    float3 to_light = start + line_way * part;
+    float off = length(to_light);
+    // It shows from further away than it lights.
+    float light = saturate(1 - off / (2 * lamp.radius));
+    // A light with a size shows as a larger spot, which is as bright.
+    float wide = lamp.size / max(off, 0.1);
+    float bend = max(1 - saturate(dot(to_light, along) / max(off, 1e-4)) - wide * wide * 0.5, 0);
+    float spot = min((power + 2) * 0.5, 40) * exp(-power * bend);
+    float3 more = lamp.color * (light * light * spot);
+    float much = max(more.r, max(more.g, more.b));
+    sum += more;
+    whole += much;
+    if (much > strongest) {
+      strongest = much;
+      strongest_at = to_light;
+      inside = lamp.inside;
+    }
+  }
+  if (strongest < 0.01)
+    return float3(0, 0, 0);
+  // One ray, to the one that counts the most.
+  RayDesc ray;
+  ray.Origin = from;
+  float off = length(strongest_at);
+  ray.Direction = strongest_at / max(off, 1e-4);
+  ray.TMin = 0.05;
+  ray.TMax = max(off - inside, 0.06);
+  RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES |
+           RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+  query.TraceRayInline(world, RAY_FLAG_NONE, kStill, ray);
+  query.Proceed();
+  if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    sum *= 1 - strongest / whole;
+  return min(sum, 12);
+}
+
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
   if (any(id.xy >= full_size))
@@ -361,6 +417,16 @@ void main(uint3 id : SV_DispatchThreadID) {
     light = lerp(own.Load(int3(pixel, 0)).rgb / share, light, sure);
     sure = 1;
   }
-  result[id.xy] = float4(min(light, 4), sure);
+  light = min(light, 4);
+  // It counts in full, however little is known of the rest.
+  float3 spots = Highlights(seen * away + between / max(length(between), 1e-3) *
+                                              (0.03 + 0.002 * away),
+                            along, blur);
+  if (any(spots > 0)) {
+    float least = max(sure, 0.2);
+    light = (light * sure + spots) / least;
+    sure = least;
+  }
+  result[id.xy] = float4(light, sure);
 }
 #endif

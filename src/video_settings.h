@@ -61,6 +61,9 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, video_global_illumination, "off",
               "Surfaces give light to each other, with rays. Needs a graphics card that has them",
               rex::Allowed("off", "on"));
+  REX_SETTING(std::string, video_ray_quality, "medium",
+              "How many rays all of Ray Tracing has for each pixel, and the lights of Enhanced Lighting",
+              rex::Allowed("low", "medium", "high", "ultra"));
   REX_SETTING(rex::i32, video_fov_degrees, 97,
               "Field of view in degrees from side to side at 16:9. 97 is the title's own",
               rex::Range{80, 120});

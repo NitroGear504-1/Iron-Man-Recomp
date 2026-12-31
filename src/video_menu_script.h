@@ -23,7 +23,7 @@ inline constexpr std::string_view kRequest = "pcvideo:";
 
 // Display strings the title does not have. The scripts name them by id, like
 // every other string of the title.
-inline constexpr std::array<Label, 45> kLabels = {{
+inline constexpr std::array<Label, 46> kLabels = {{
     {"sPC_GRAPHICS", "GRAPHICS"},
     {"sPC_VIDEO_RESOLUTION", "RESOLUTION"},
     {"sPC_VIDEO_ASPECT", "ASPECT RATIO"},
@@ -36,6 +36,7 @@ inline constexpr std::array<Label, 45> kLabels = {{
     {"sPC_RAYS_SHADOWS", "SUN SHADOWS"},
     {"sPC_RAYS_REFLECTIONS", "REFLECTIONS"},
     {"sPC_RAYS_LIGHT", "GLOBAL ILLUMINATION"},
+    {"sPC_RAYS_QUALITY", "RAY TRACING QUALITY"},
     {"sPC_VIDEO_DISTANCE", "DRAW DISTANCE"},
     {"sPC_VIDEO_UPSCALING", "UPSCALING"},
     {"sPC_VIDEO_UPSCALING_QUALITY", "UPSCALING QUALITY"},
@@ -252,6 +253,7 @@ inline constexpr std::array kFrontEndVideo = {
 					{"sPC_RAYS_SHADOWS", "PC/RayShadows"},
 					{"sPC_RAYS_REFLECTIONS", "PC/RayReflections"},
 					{"sPC_RAYS_LIGHT", "PC/RayLight"},
+					{"sPC_RAYS_QUALITY", "PC/RayQuality"},
 				} or _G.PC_page == "Graphics" and {
 					{"sPC_VIDEO_DISTANCE", "PC/Distance"},
 					{"sPC_VIDEO_UPSCALING", "PC/Upscaling"},
@@ -388,6 +390,7 @@ inline constexpr std::array kPauseVideo = {
 				{"sPC_RAYS_SHADOWS", "PC/RayShadows"},
 				{"sPC_RAYS_REFLECTIONS", "PC/RayReflections"},
 				{"sPC_RAYS_LIGHT", "PC/RayLight"},
+				{"sPC_RAYS_QUALITY", "PC/RayQuality"},
 			}
 		elseif _G.PC_page == "Cheats" then
 			self.settingsMenu.properties.MenuName = "sPC_CHEATS"

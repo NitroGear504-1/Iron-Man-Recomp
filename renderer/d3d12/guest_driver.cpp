@@ -1116,6 +1116,9 @@ protected:
       }
       else if (draw.world && draw.shine == ShineKind::kSuit)
         FindSuitLightsOf(*vs, draw, regs);
+      else if (draw.placed && !draw.ground && !draw.impostor && draw.sun_slot == UINT32_MAX &&
+               regs.Get<xenos::reg::RB_DEPTHCONTROL>().z_write_enable)
+        FindLongShapeOf(*vs, draw);
     }
     // Iron Man clears RGBA8 EDRAM through a D24S8 view with 4x MSAA.
     // 640x360 at 4 samples and 1280x720 at 1 sample have the same tile pitch.
@@ -1841,6 +1844,39 @@ private:
                 register_file_->Get<xenos::reg::RB_BLENDCONTROL>().value, draw.indices.size(),
                 formats, what);
   }
+  // What has the form of a missile. Whether it flies is for missiles.h to say.
+  void FindLongShapeOf(const CaptureShader &vs, NativeIronManDraw &draw) {
+    if (vs.Bindings().empty() || draw.streams.empty() || draw.indices.size() < 24 ||
+        draw.indices.size() > 12000 ||
+        (vs.GetConstantRegisterMap().float_bitmap[1] >> 46 & 1))  // boneMatrices in c110.
+      return;
+    const auto &stream = draw.streams[0];
+    if (stream.used < 64)
+      return;
+    uint64_t key = (uint64_t(stream.address) << 32 | stream.used) ^
+                   HashXXH3(std::span<const uint8_t>(stream.data + stream.used / 2, 32));
+    for (const uint64_t part : {draw.index_key, uint64_t(draw.indices.size()),
+                                uint64_t(draw.system.vertex_index_offset), draw.vs_key})
+      key = (key ^ part) * 0x9e3779b97f4a7c15ull;
+    if (long_shapes_.size() > 16384)
+      long_shapes_.clear();
+    auto [known, fresh] = long_shapes_.try_emplace(key);
+    if (fresh)
+      for (size_t i = 0; i < vs.Bindings()[0].attributes.size(); ++i)
+        if (const auto attribute = AttributeOf(vs, draw, 0, i); attribute.Words() >= 2) {
+          known->second = ironman::d3d12::FindLongShape(attribute, draw.indices,
+                                                        draw.system.vertex_index_offset);
+          break;
+        }
+    if (!known->second.is)
+      return;
+    NativeGlow glow;
+    glow.kind = GlowKind::kMissile;
+    glow.from = known->second.from;
+    glow.to = known->second.to;
+    glow.name = key;
+    draw.glows.push_back(glow);
+  }
   void FindSuitLightsOf(const CaptureShader &vs, NativeIronManDraw &draw,
                         const xenos::RegisterFile &regs) {
     using Format = xenos::VertexFormat;
@@ -1932,6 +1968,7 @@ private:
   std::unordered_map<uint64_t, ironman::d3d12::Point> mean_colors_;
   std::unordered_set<uint64_t> noted_effects_;
   std::unordered_map<uint64_t, ironman::d3d12::SuitLights> suit_lights_;
+  std::unordered_map<uint64_t, ironman::d3d12::LongShape> long_shapes_;
   NativeIronManDraw scratch_draw_;
   // The last draw, whose results are still in scratch_draw_.
   ironman::d3d12::RepeatedDraw last_draw_;
@@ -2024,6 +2061,11 @@ void IronManGraphicsDriver::ApplyVideoSettings() {
   options.ray_shadows = sun == "moving" || options.ray_level_shadows;
   options.ray_reflections = ReadSetting("ironman.video_reflections") == "on";
   options.ray_light = ReadSetting("ironman.video_global_illumination") == "on";
+  const std::string ray_quality = ReadSetting("ironman.video_ray_quality");
+  options.ray_quality = ray_quality == "low"     ? 0
+                        : ray_quality == "high"  ? 2
+                        : ray_quality == "ultra" ? 3
+                                                 : 1;
   rays_on.store(options.rays || options.ray_shadows || options.ray_reflections ||
                     options.ray_light,
                 std::memory_order_relaxed);

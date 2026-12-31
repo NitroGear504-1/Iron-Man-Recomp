@@ -19,7 +19,9 @@ cbuffer LightSettings : register(b0) {
   float fade_end;
   float3 sunlight;
   uint apart;
-  uint4 unused;
+  uint sun_known;
+  uint ray_count;
+  uint2 unused;
 };
 RaytracingAccelerationStructure world : register(t0);
 RWTexture2D<float4> result : register(u0);
@@ -34,6 +36,8 @@ float DepthAt(int2 pixel) {
   return depth.Load(int3(clamp(pixel, int2(0, 0), int2(full_size) - 1), 0));
 }
 #endif
+#define SURFACE_AT t5
+#include "surface_read.hlsli"
 #include "ray_places.hlsli"
 #include "ray_memory.hlsli"
 
@@ -50,11 +54,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     return;
   float3 place = ExactPlaceOf(pixel, z);
   float away = length(place);
-  float3 normal = cross(StepOf(pixel, int2(2, 0), place), StepOf(pixel, int2(0, 2), place));
-  float size = length(normal);
-  normal = size > 1e-12 ? normal / size : -place / max(away, 1e-6);
-  if (dot(normal, place) > 0)
-    normal = -normal;
+  Surface own_surface = ReadSurface(int2(id.xy));
+  float3 normal = own_surface.normal, flat_normal = own_surface.flat_normal;
   float3 side = normalize(abs(normal.z) < 0.9 ? cross(normal, float3(0, 0, 1))
                                               : cross(normal, float3(1, 0, 0)));
   float3 up = cross(normal, side);
@@ -62,19 +63,20 @@ void main(uint3 id : SV_DispatchThreadID) {
   // each frame, and are smoothed afterwards.
   static const uint kOrder[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
   uint own = kOrder[(id.y & 3) * 4 + (id.x & 3)];
-  static const uint kRays = 6;
   RayDesc ray;
-  ray.Origin = place + normal * (0.02 + 0.002 * away);
+  ray.Origin = place + flat_normal * (0.02 + 0.002 * away);
   ray.TMin = from;
   ray.TMax = reach;
   float3 sum = float3(0, 0, 0);
-  for (uint i = 0; i < kRays; ++i) {
+  for (uint i = 0; i < ray_count; ++i) {
     uint index = i * 16 + own;
-    float part = (float(index) + 0.5) / float(kRays * 16);
+    float part = (float(index) + 0.5) / float(ray_count * 16);
     float angle = 6.2831853 * frac(float(index) * 0.61803399);
     float flat_part = sqrt(part);
     ray.Direction = side * (flat_part * cos(angle)) + up * (flat_part * sin(angle)) +
                     normal * sqrt(1 - part);
+    // Not into its own triangle.
+    ray.Direction -= 2 * min(dot(ray.Direction, flat_normal), 0) * flat_normal;
     RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
     query.TraceRayInline(world, RAY_FLAG_NONE, kStill | kMoving, ray);
     query.Proceed();
@@ -95,9 +97,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     // Softly out at the end, so that nothing comes in at once.
     sum += (light - before) * saturate((1 - at / reach) * 4);
   }
-  sum *= saturate((fade_end - away) / (0.3 * fade_end)) / float(kRays);
-  // How the title lights the surface, for the last pass: how much it faces the sun, in 32 steps,
-  // and how much it faces up.
-  float facing = floor(saturate(dot(normal, sun)) * 31);
-  result[id.xy] = float4(sum, facing + saturate(normal.y * 0.5 + 0.5) * 0.96 + 0.02);
+  sum *= saturate((fade_end - away) / (0.3 * fade_end)) / float(ray_count);
+  result[id.xy] = float4(sum, 1);
 }

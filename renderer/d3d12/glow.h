@@ -251,6 +251,44 @@ inline void FindGlows(const GlowAttribute &position, const GlowAttribute &color,
   }
 }
 
+// Whether a mesh is long and thin, as a missile is, and then the two ends of it.
+struct LongShape {
+  bool is = false;
+  Point from{}, to{};
+};
+inline LongShape FindLongShape(const GlowAttribute &position, std::span<const uint32_t> indices,
+                               uint32_t base) {
+  LongShape found;
+  Point low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
+  for (const uint32_t raw : indices) {
+    const uint32_t index = (raw + base) & 0xffffff;
+    if (raw == 0xffff || raw == 0xffffff || raw == 0xffffffff)  // The end of a strip.
+      continue;
+    if (!position.Has(index))
+      return found;
+    const auto p = position.At(index);
+    for (size_t k = 0; k < 3; ++k) {
+      low[k] = std::min(low[k], p[k]);
+      high[k] = std::max(high[k], p[k]);
+    }
+  }
+  const Point size = Add(high, low, -1);
+  if (!(Length(size) < 1e6f))
+    return found;
+  const size_t along = size_t(std::ranges::max_element(size) - size.begin());
+  float wide = 0;
+  for (size_t k = 0; k < 3; ++k) {
+    found.from[k] = found.to[k] = (low[k] + high[k]) / 2;
+    if (k != along)
+      wide = std::max(wide, size[k]);
+  }
+  found.from[along] = low[along];
+  found.to[along] = high[along];
+  // The fins make it wider. Something flat, as a wire, is not one.
+  found.is = size[along] > 2 * wide && wide > size[along] * 0.02f;
+  return found;
+}
+
 // Where the eyes and the chest of a suit are, in the pose that its model has without bones, and
 // the bone that moves each. All suits of the size of a man have the same skeleton. The mark that
 // was made in the cave has holes for eyes, and the largest suit has its chest higher up.

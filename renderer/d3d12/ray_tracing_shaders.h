@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+// After kRayCommon and kLightCommon comes kSurfaceRead, which is surface_read.hlsli.
 // The passes of ray_tracing.h without rays, for the compiler of the other shaders. Those with
 // rays are in ray_tracing.hlsl. kRayCommon is the same as ray_tracing_common.hlsli.
 #pragma once
@@ -58,6 +59,7 @@ float DepthAt(int2 pixel) {
 }
 #endif
 Texture2D<float2> open : register(t2);
+#define SURFACE_AT t3
 )hlsl";
 
 // Depth goes evenly over a flat surface on the screen, however steep it is, and distance does
@@ -95,12 +97,20 @@ void main(uint3 id : SV_DispatchThreadID) {
   }
   float2 slopes = SlopesOf(pixel * far_off, z, far_off) * float(apart);
   float sum = middle.x * 0.001, weights = 0.001;
+  // Only the occlusion is of half size, as what is known of the surfaces.
+  bool half_sized = apart == 2;
+  Surface own = ReadSurface(pixel);
+  float3 place = PlaceOf(FullPixel(pixel), z);
   for (int y = 0; y < 4; ++y)
     for (int x = 0; x < 4; ++x) {
       int2 away = int2(x, y) + shift;
       int2 other = clamp(pixel + away, int2(0, 0), int2(half_size) - 1);
-      float weight = SameSurface(z + dot(slopes, float2(other - pixel)),
-                                 DepthAt(other * far_off), z);
+      float other_z = DepthAt(other * far_off), weight;
+      if (half_sized)
+        weight = other_z > 0 ? SamePart(own, place, ReadSurface(other),
+                                        PlaceOf(FullPixel(other), other_z)) : 0;
+      else
+        weight = SameSurface(z + dot(slopes, float2(other - pixel)), other_z, z);
       sum += open.Load(int3(other, 0)).x * weight;
       weights += weight;
     }
@@ -127,21 +137,15 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float away = length(place.xyz / place.w);
   if (away >= fade_end)
     discard;
-  float2 slopes = SlopesOf(pixel, z, 1);
-  float2 at = (position.xy - 0.5) * 0.5;
-  int2 corner = int2(floor(at));
-  float2 part = at - floor(at);
-  float sum = 0, weights = 0;
-  for (int y = 0; y < 2; ++y)
-    for (int x = 0; x < 2; ++x) {
-      int2 other = clamp(corner + int2(x, y), int2(0, 0), int2(half_size) - 1);
-      float value = open.Load(int3(other, 0)).x;
-      float weight = (x ? part.x : 1 - part.x) * (y ? part.y : 1 - part.y) + 0.01;
-      weight *= 0.0001 + SameSurface(z + dot(slopes, float2(other * 2 - pixel)),
-                                     DepthAt(other * 2), z);
-      sum += value * weight;
-      weights += weight;
-    }
+  int2 corner;
+  float sure;
+  float4 corners = CornersOf(pixel, place.xyz / place.w, corner, sure);
+  float sum = 1e-6, weights = 1e-6;
+  for (int i = 0; i < 4; ++i) {
+    int2 other = clamp(corner + int2(i & 1, i >> 1), int2(0, 0), int2(half_size) - 1);
+    sum += open.Load(int3(other, 0)).x * corners[i];
+    weights += corners[i];
+  }
   float light = lerp(sum / weights, 1, saturate((away - fade_start) / (fade_end - fade_start)));
   light = sqrt(saturate(light));
   return float4(light, light, light, 1);
@@ -354,6 +358,7 @@ float DepthAt(int2 pixel) {
 Texture2D<float4> picture : register(t2);
 Texture2D<float4> change : register(t3);    // The light that is more or less, see ray_light.hlsl.
 Texture2D<float2> sun_open : register(t4);  // Whether the sun shines on a pixel, with unused.x.
+#define SURFACE_AT t5
 )hlsl";
 inline constexpr char kLightSmoothCS[] = R"hlsl(
 RWTexture2D<float4> result : register(u0);
@@ -368,15 +373,18 @@ void main(uint3 id : SV_DispatchThreadID) {
     result[id.xy] = middle;
     return;
   }
-  float2 slopes = SlopesOf(pixel * 2, z, 2) * 2;
+  Surface own = ReadSurface(pixel);
+  float3 place = PlaceOf(FullPixel(pixel), z);
   float4 sum = float4(middle.rgb, 1) * 0.001;
   for (int y = 0; y < 4; ++y)
     for (int x = 0; x < 4; ++x) {
       int2 other = clamp(pixel + (int2(x, y) + shift) * int(apart), int2(0, 0),
                          int2(half_size) - 1);
       float4 value = change.Load(int3(other, 0));
-      float weight = value.a > 0 ? SameSurface(z + dot(slopes, float2(other - pixel)),
-                                               DepthAt(other * 2), z) : 0;
+      float other_z = DepthAt(FullPixel(other));
+      float weight = value.a > 0 && other_z > 0
+                         ? SamePart(own, place, ReadSurface(other), PlaceOf(FullPixel(other), other_z))
+                         : 0;
       sum += float4(value.rgb, 1) * weight;
     }
   result[id.xy] = float4(sum.rgb / sum.w, middle.a);
@@ -388,34 +396,24 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float z = DepthAt(pixel);
   if (z <= 0)
     discard;
-  float2 slopes = SlopesOf(pixel, z, 1);
-  float2 at = (position.xy - 0.5) * 0.5;
-  int2 corner = int2(floor(at));
-  float2 part = at - floor(at);
+  int2 corner;
+  float sure;
+  float4 corners = CornersOf(pixel, PlaceOf(pixel, z), corner, sure);
   float4 sum = float4(0, 0, 0, 0);
-  float best = 0, surface = 0;
-  for (int y = 0; y < 2; ++y)
-    for (int x = 0; x < 2; ++x) {
-      int2 other = clamp(corner + int2(x, y), int2(0, 0), int2(half_size) - 1);
-      float4 value = change.Load(int3(other, 0));
-      float weight = (x ? part.x : 1 - part.x) * (y ? part.y : 1 - part.y) + 0.01;
-      weight *= 0.0001 + SameSurface(z + dot(slopes, float2(other * 2 - pixel)),
-                                     DepthAt(other * 2), z);
-      if (value.a <= 0)
-        continue;
-      sum += float4(value.rgb, 1) * weight;
-      if (weight > best) {
-        best = weight;
-        surface = value.a;
-      }
-    }
+  for (int i = 0; i < 4; ++i) {
+    int2 other = clamp(corner + int2(i & 1, i >> 1), int2(0, 0), int2(half_size) - 1);
+    float4 value = change.Load(int3(other, 0));
+    if (value.a > 0)
+      sum += float4(value.rgb, 1) * corners[i];
+  }
   if (sum.w <= 0)
     discard;
+  float3 normal = SurfaceOf(corner, corners).normal;
   // How much light the title has on it tells what color it is, and that how much of the change
   // comes from it.
   float open = unused.x ? sun_open.Load(int3(pixel, 0)).x : 0.6;
-  float3 lit = lerp(ground, sky, saturate((frac(surface) - 0.02) / 0.96)) +
-               sunlight * (floor(surface) / 31 * open);
+  float3 lit = lerp(ground, sky, saturate(normal.y * 0.5 + 0.5)) +
+               sunlight * (saturate(dot(normal, sun)) * open);
   float3 scale = max(exposure, 0.001);
   float3 color = picture.Load(int3(pixel, 0)).rgb / scale;
   color *= color;

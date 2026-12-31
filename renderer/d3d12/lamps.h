@@ -11,23 +11,27 @@
 
 class Lamps {
 public:
-  static constexpr size_t kMost = 24;
-  // As in lamps.hlsl.
+  static constexpr size_t kMost = 96;
+  // As in lamp_list.hlsli.
   struct Lamp {
-    float from[3], radius, to[3], narrow, color[3], inside, way[3], unused;
+    float from[3], radius, to[3], narrow, color[3], inside, way[3], size;
   };
   struct Constants {
     float to_place[16];
-    uint32_t full_size[2], count, unused;
+    uint32_t full_size[2], count, known;
     float exposure[4], ground[4], sky[4], sunlight[4];
+    float eye[3];
+    uint32_t epoch, half_size[2], shadow_rays, bounce_rays;
     Lamp lamps[kMost];
   };
+  static_assert(sizeof(Constants) == 176 + kMost * 64);
   // Something that glows, in the world.
   struct Glow {
     std::array<double, 3> from{}, to{};
     std::array<float, 3> color{};
     float power = 0;
     GlowKind kind = GlowKind::kPiece;
+    uint64_t name = 0;  // The number of a missile.
   };
 
   bool On() const { return on_; }
@@ -54,6 +58,9 @@ public:
   }
   void Release() {
     ReleaseImages();
+    spare_.Reset();
+    for (auto &pipeline : with_rays_)
+      pipeline.Reset();
     for (auto &pipeline : light_)
       pipeline.Reset();
     apply_.Reset();
@@ -64,7 +71,28 @@ public:
 
   // The lights of a frame. Each goes on from the one that was near it in the last frame, so that
   // the flicker of single pieces does not show, and none is there or gone at once.
-  void Follow(const std::vector<Glow> &glows, const std::array<double, 3> &eye, double seconds) {
+  void Follow(std::vector<Glow> glows,
+              const std::vector<ironman::d3d12::Missiles::Shape> &shapes,
+              const std::array<double, 3> &eye, double seconds) {
+    for (const auto &missile : missiles_.Follow(shapes, eye, seconds)) {
+      Glow glow;
+      glow.kind = GlowKind::kMissile;
+      glow.name = missile.id;
+      glow.power = float(missile.length);
+      // A little behind it, where the flame is.
+      for (size_t k = 0; k < 3; ++k)
+        glow.from[k] = glow.to[k] = missile.tail[k] - missile.way[k] * 0.3;
+      glows.push_back(glow);
+      if (missile.fresh && missile_notes_ < 60) {
+        ++missile_notes_;
+        std::ostringstream text;
+        text << "missile " << missile.id << " long " << missile.length << " speed "
+             << missile.speed << " at " << missile.tail[0] - eye[0] << ','
+             << missile.tail[1] - eye[1] << ',' << missile.tail[2] - eye[2] << " of "
+             << shapes.size();
+        Note(text.str());
+      }
+    }
     constexpr double kNear = 2, kSame = 0.5;
     const float step = float(1 - std::exp(-std::clamp(seconds, 0.001, 0.2) / 0.045));
     for (auto &held : held_)
@@ -74,7 +102,7 @@ public:
     // near a suit is mostly of that.
     const auto near_suit = [&](const Glow &glow) {
       return std::ranges::any_of(glows, [&](const Glow &suit) {
-        if (suit.kind == GlowKind::kPiece)
+        if (suit.kind == GlowKind::kPiece || suit.kind == GlowKind::kMissile)
           return false;
         double along = 0, whole = 0, off = 0;
         for (size_t k = 0; k < 3; ++k) {
@@ -94,13 +122,19 @@ public:
       lamp.from = glow.from;
       lamp.to = glow.to;
       lamp.kind = glow.kind;
+      lamp.name = glow.name;
       if (glow.kind == GlowKind::kPiece) {
         // From a spark to an explosion the power goes up by many thousand times.
         const float size = std::pow(glow.power, 0.25f);
         const float strength = std::min(4.5f * size, 8.0f) * (near_suit(glow) ? 1.0f : 0.4f);
         lamp.radius = std::clamp(8 * size, 1.0f, 26.0f);
+        lamp.size = std::clamp(0.3f * size, 0.04f, 0.8f);
         for (size_t k = 0; k < 3; ++k)
           lamp.color[k] = strength * glow.color[k] * glow.color[k];
+      } else if (glow.kind == GlowKind::kMissile) {
+        lamp.radius = std::clamp(9 + 2.5f * glow.power, 9.0f, 18.0f);
+        lamp.color = {5.0f, 2.6f, 0.95f};
+        lamp.size = 0.12f;
       } else {
         const bool eyes = glow.kind == GlowKind::kEyes;
         // Out of the surface, so that this is not lit from the side.
@@ -114,6 +148,7 @@ public:
           lamp.to[k] = lamp.from[k];
         }
         lamp.radius = eyes ? 9.0f : 6.0f;
+        lamp.size = eyes ? 0.03f : 0.05f;
         lamp.color = eyes ? std::array<float, 3>{0.8f, 0.95f, 1.1f}
                           : std::array<float, 3>{0.75f, 0.95f, 1.15f};
       }
@@ -127,7 +162,14 @@ public:
       for (auto &held : held_) {
         const double away = std::min(std::max(off(held.from, lamp.from), off(held.to, lamp.to)),
                                      off(held.seen, lamp.seen) + 0.01);
-        if (held.found || held.kind != lamp.kind || away >= nearest)
+        if (held.found || held.kind != lamp.kind || held.name != lamp.name)
+          continue;
+        // A missile is known by its number, however far it goes.
+        if (lamp.kind == GlowKind::kMissile) {
+          best = &held;
+          break;
+        }
+        if (away >= nearest)
           continue;
         nearest = away;
         best = &held;
@@ -136,7 +178,7 @@ public:
       Held *same = nullptr;
       for (auto *lamps : {&held_, &fresh})
         for (auto &held : *lamps)
-          if (held.found && held.kind == lamp.kind && off(held.from, lamp.from) < kSame &&
+          if (lamp.kind != GlowKind::kMissile && held.found && held.kind == lamp.kind && off(held.from, lamp.from) < kSame &&
               off(held.to, lamp.to) < kSame)
             same = &held;
       if (same) {
@@ -162,6 +204,7 @@ public:
       best->to = lamp.to;
       best->seen = lamp.seen;
       best->way = lamp.way;
+      best->size = lamp.size;
       best->target = lamp.color;
       best->radius = best->radius_before + (lamp.radius - best->radius_before) * step;
       for (size_t k = 0; k < 3; ++k)
@@ -199,7 +242,10 @@ public:
     }
   }
   bool Any() const { return on_ && !held_.empty(); }
-  void Forget() { held_.clear(); }
+  void Forget() {
+    held_.clear();
+    missiles_.Forget();
+  }
   void Fill(Constants &constants, const std::array<double, 3> &eye) const {
     constants.count = uint32_t(std::min(held_.size(), kMost));
     for (uint32_t i = 0; i < constants.count; ++i) {
@@ -212,11 +258,13 @@ public:
         lamp.way[k] = held.way[k];
       }
       lamp.radius = held.radius;
-      lamp.narrow = held.kind == GlowKind::kPiece ? -2.0f
+      lamp.size = held.size;
+      lamp.narrow = held.kind == GlowKind::kPiece || held.kind == GlowKind::kMissile ? -2.0f
                     : held.kind == GlowKind::kEyes ? 0.55f
                                                    : 0.1f;
       // A flash comes from a hand and a flame from a boot, which are not in their way.
-      lamp.inside = held.kind == GlowKind::kPiece ? 0.45f : 0.15f;
+      lamp.inside =
+          held.kind == GlowKind::kPiece || held.kind == GlowKind::kMissile ? 0.45f : 0.15f;
     }
   }
 
@@ -227,35 +275,67 @@ public:
       for (auto image : {std::ref(before_), std::ref(now_), std::ref(result_)})
         if (image.get())
           f.uploads.push_back(std::move(image.get()));
+      ReleaseRayImages(&f);
       width_ = width;
       height_ = height;
     }
     MakeImage(before_, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_NONE);
-    MakeImage(result_, DXGI_FORMAT_R11G11B10_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    MakeImage(result_, kLight, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     if (other_later)
       MakeImage(now_, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_NONE);
     changed_ = other_later;
     Copy(list, single, before_.Get());
   }
-  // `scene` is what rays can hit, or 0.
+  // `scene` is what rays can hit, or 0. `memory` has the light of the level, see ray_memory.hlsli,
+  // where it is known.
   void Record(ID3D12GraphicsCommandList *list, Frame &f, uint32_t &view_index,
               D3D12_GPU_VIRTUAL_ADDRESS constants, D3D12_GPU_VIRTUAL_ADDRESS scene,
-              ID3D12Resource *depth, uint32_t depth_samples, ID3D12Resource *single,
-              D3D12_CPU_DESCRIPTOR_HANDLE picture) {
+              ID3D12Resource *memory,
+              ID3D12Resource *depth, uint32_t depth_samples, ID3D12Resource *surfaces,
+              ID3D12Resource *single, D3D12_CPU_DESCRIPTOR_HANDLE picture) {
     constexpr auto kDepthRead = D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_DEPTH_READ | kRead);
     if (changed_)
       Copy(list, single, now_.Get());
     Barrier(list, depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, kDepthRead);
-    Barrier(list, result_.Get(), kRead, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    const bool rays = scene && light_[2];
+    const bool many = depth_samples > 1, rays = scene && with_rays_[0];
     list->SetComputeRootSignature(root_.Get());
-    list->SetPipelineState(light_[(rays ? 2 : 0) + (depth_samples > 1)].Get());
     list->SetComputeRootConstantBufferView(0, constants);
-    if (rays)
+    const auto pass = [&](ID3D12PipelineState *pipeline, ID3D12Resource *from, ID3D12Resource *to,
+                          bool half, int32_t shift, uint32_t apart) {
+      const uint32_t wide = half ? (width_ + 1) / 2 : width_, high = half ? (height_ + 1) / 2 : height_;
+      const int32_t values[2] = {shift, int32_t(apart)};
+      Barrier(list, to, kRead, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+      list->SetPipelineState(pipeline);
+      list->SetComputeRoot32BitConstants(3, 2, values, 0);
+      list->SetComputeRootDescriptorTable(
+          2, Table(f, view_index, depth, depth_samples, surfaces, from,
+                   from == straight_.Get() ? bounce_[0].Get() : nullptr, to));
+      list->Dispatch((wide + 7) / 8, (high + 7) / 8, 1);
+      Barrier(list, to, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kRead);
+    };
+    if (rays) {
+      MakeImage(straight_, kLight, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+      for (auto &image : bounce_)
+        MakeImage(image, kLight, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, true);
       list->SetComputeRootShaderResourceView(1, scene);
-    list->SetComputeRootDescriptorTable(2, Table(f, view_index, depth, depth_samples, true));
-    list->Dispatch((width_ + 7) / 8, (height_ + 7) / 8, 1);
-    Barrier(list, result_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kRead);
+      if (memory)
+        Barrier(list, memory, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+      list->SetComputeRootUnorderedAccessView(
+          4, (memory ? memory : spare_.Get())->GetGPUVirtualAddress());
+      const auto with = [&](size_t which) { return with_rays_[which * 2 + many].Get(); };
+      pass(with(0), nullptr, straight_.Get(), false, 0, 1);
+      pass(with(1), nullptr, bounce_[0].Get(), true, 0, 1);
+      pass(with(2), bounce_[0].Get(), bounce_[1].Get(), true, -2, 1);
+      pass(with(2), bounce_[1].Get(), bounce_[0].Get(), true, -2, 4);
+      pass(with(2), bounce_[0].Get(), bounce_[1].Get(), true, -1, 1);
+      pass(with(2), bounce_[1].Get(), bounce_[0].Get(), true, -1, 2);
+      pass(with(3), straight_.Get(), result_.Get(), false, 0, 1);
+      if (memory)
+        Barrier(list, memory, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
+    } else {
+      ReleaseRayImages(&f);
+      pass(light_[many].Get(), nullptr, result_.Get(), false, 0, 1);
+    }
 
     const D3D12_VIEWPORT viewport{0, 0, float(width_), float(height_), 0, 1};
     const D3D12_RECT area{0, 0, LONG(width_), LONG(height_)};
@@ -266,20 +346,25 @@ public:
     list->RSSetScissorRects(1, &area);
     list->OMSetRenderTargets(1, &picture, FALSE, nullptr);
     list->SetGraphicsRootConstantBufferView(0, constants);
-    list->SetGraphicsRootDescriptorTable(2, Table(f, view_index, depth, depth_samples, false));
+    list->SetGraphicsRootDescriptorTable(
+        2, Table(f, view_index, depth, depth_samples, surfaces, result_.Get(), nullptr, nullptr));
     list->DrawInstanced(3, 1, 0, 0);
     Barrier(list, depth, kDepthRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
   }
 
 private:
+  ironman::d3d12::Missiles missiles_;
+  uint32_t missile_notes_ = 0;
   static constexpr auto kRead = D3D12_RESOURCE_STATES(
       D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+  static constexpr DXGI_FORMAT kLight = DXGI_FORMAT_R11G11B10_FLOAT;
   struct Held {
     std::array<double, 3> from{}, to{}, seen{};  // The last one is `from` as the camera has it.
     std::array<float, 3> color{}, way{}, before{}, target{};
-    float radius = 0, radius_before = 0;
+    float radius = 0, radius_before = 0, size = 0;
     double weight = 0;
     GlowKind kind = GlowKind::kPiece;
+    uint64_t name = 0;
     bool found = false;
   };
   static float Bright(const std::array<float, 3> &color) {
@@ -292,15 +377,25 @@ private:
     before_.Reset();
     now_.Reset();
     result_.Reset();
+    ReleaseRayImages(nullptr);
     width_ = height_ = 0;
   }
-  void MakeImage(ComPtr<ID3D12Resource> &image, DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags) {
+  // With a frame, once that is done with them.
+  void ReleaseRayImages(Frame *f) {
+    for (auto image : {std::ref(straight_), std::ref(bounce_[0]), std::ref(bounce_[1])}) {
+      if (f && image.get())
+        f->uploads.push_back(std::move(image.get()));
+      image.get().Reset();
+    }
+  }
+  void MakeImage(ComPtr<ID3D12Resource> &image, DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags,
+                 bool half = false) {
     if (image)
       return;
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    desc.Width = width_;
-    desc.Height = height_;
+    desc.Width = half ? (width_ + 1) / 2 : width_;
+    desc.Height = half ? (height_ + 1) / 2 : height_;
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
     desc.SampleDesc.Count = 1;
@@ -323,22 +418,27 @@ private:
     Barrier(list, single, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
     Barrier(list, image, D3D12_RESOURCE_STATE_COPY_DEST, kRead);
   }
-  // The depth, the picture before and now, and the light, which the first pass writes.
+  // The depth, the picture before and now, the light that a pass reads, what surfaces.h has found,
+  // for the last pass with rays the light by way of something else, and what a pass writes.
   D3D12_GPU_DESCRIPTOR_HANDLE Table(Frame &f, uint32_t &view_index, ID3D12Resource *depth,
-                                    uint32_t depth_samples, bool writes) {
-    if (view_index + 5 > FrameDescriptorCount)
+                                    uint32_t depth_samples, ID3D12Resource *surfaces,
+                                    ID3D12Resource *from, ID3D12Resource *other,
+                                    ID3D12Resource *to) {
+    if (view_index + 7 > FrameDescriptorCount)
       throw std::runtime_error("Descriptor capacity for lights");
     auto cpu = f.views->GetCPUDescriptorHandleForHeapStart();
     auto gpu = f.views->GetGPUDescriptorHandleForHeapStart();
     cpu.ptr += SIZE_T(view_index) * view_step_;
     gpu.ptr += UINT64(view_index) * view_step_;
-    view_index += 5;
-    const std::pair<ID3D12Resource *, DXGI_FORMAT> images[4] = {
+    view_index += 7;
+    const std::pair<ID3D12Resource *, DXGI_FORMAT> images[6] = {
         {depth, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS},
         {before_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM},
         {changed_ ? now_.Get() : before_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM},
-        {writes ? nullptr : result_.Get(), DXGI_FORMAT_R11G11B10_FLOAT}};
-    for (size_t i = 0; i < 4; ++i) {
+        {from, kLight},
+        {surfaces, Surfaces::kFormat},
+        {other, kLight}};
+    for (size_t i = 0; i < 6; ++i) {
       D3D12_SHADER_RESOURCE_VIEW_DESC view{};
       view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
       view.Format = images[i].second;
@@ -352,9 +452,9 @@ private:
       cpu.ptr += view_step_;
     }
     D3D12_UNORDERED_ACCESS_VIEW_DESC view{};
-    view.Format = DXGI_FORMAT_R11G11B10_FLOAT;
+    view.Format = kLight;
     view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-    device_->CreateUnorderedAccessView(writes ? result_.Get() : nullptr, nullptr, &view, cpu);
+    device_->CreateUnorderedAccessView(to, nullptr, &view, cpu);
     return gpu;
   }
   static ComPtr<ID3DBlob> Compile(const char *code, const char *profile, bool many) {
@@ -369,15 +469,19 @@ private:
   }
   void MakePipelines(bool rays_possible, uint32_t samples) {
     if (!root_) {
-      const D3D12_DESCRIPTOR_RANGE ranges[2] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 4, 1, 0, 0},
-                                                {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 4}};
-      D3D12_ROOT_PARAMETER parameters[3]{};
+      const D3D12_DESCRIPTOR_RANGE ranges[2] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 6, 1, 0, 0},
+                                                {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 6}};
+      D3D12_ROOT_PARAMETER parameters[5]{};
       parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
       parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
       parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
       parameters[2].DescriptorTable = {2, ranges};
       D3D12_ROOT_SIGNATURE_DESC desc{};
-      desc.NumParameters = 3;
+      parameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+      parameters[3].Constants = {1, 0, 2};
+      parameters[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+      parameters[4].Descriptor.ShaderRegister = 1;
+      desc.NumParameters = 5;
       desc.pParameters = parameters;
       ComPtr<ID3DBlob> blob, error;
       ComPtr<ID3D12RootSignature> root;
@@ -396,9 +500,23 @@ private:
         const auto code = Compile(kLampsCS, "cs_5_0", many);
         make(light_[many], code->GetBufferPointer(), code->GetBufferSize());
       }
-      if (rays_possible && sizeof(kRaysLamps) > 1) {
-        make(light_[2], kRaysLamps, sizeof(kRaysLamps));
-        make(light_[3], kRaysLampsMany, sizeof(kRaysLampsMany));
+      if (rays_possible && sizeof(kRaysLampDirect) > 1) {
+        // Where there is no memory of the level's light, something has to be in its place.
+        auto spare = BufferDesc(256);
+        spare.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        const auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
+        Check(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &spare,
+                                               D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                               IID_PPV_ARGS(spare_.ReleaseAndGetAddressOf())),
+              "Buffer for lights");
+        make(with_rays_[0], kRaysLampDirect, sizeof(kRaysLampDirect));
+        make(with_rays_[1], kRaysLampDirectMany, sizeof(kRaysLampDirectMany));
+        make(with_rays_[2], kRaysLampBounce, sizeof(kRaysLampBounce));
+        make(with_rays_[3], kRaysLampBounceMany, sizeof(kRaysLampBounceMany));
+        make(with_rays_[4], kRaysLampSmooth, sizeof(kRaysLampSmooth));
+        make(with_rays_[5], kRaysLampSmoothMany, sizeof(kRaysLampSmoothMany));
+        make(with_rays_[6], kRaysLampFinish, sizeof(kRaysLampFinish));
+        make(with_rays_[7], kRaysLampFinishMany, sizeof(kRaysLampFinishMany));
       }
       root_ = std::move(root);
     }
@@ -461,7 +579,12 @@ float4 main(float4 position : SV_Position) : SV_Target {
   std::filesystem::path output_;
   std::atomic<bool> on_{false};
   ComPtr<ID3D12RootSignature> root_;
-  std::array<ComPtr<ID3D12PipelineState>, 4> light_;  // Without and with rays, for one and many samples.
+  std::array<ComPtr<ID3D12PipelineState>, 2> light_;  // Without rays, for one and many samples.
+  // The passes of lamp_rays.hlsl, each for one and many samples.
+  std::array<ComPtr<ID3D12PipelineState>, 8> with_rays_;
+  // What comes straight from the lights, and by way of something else.
+  ComPtr<ID3D12Resource> straight_, spare_;
+  std::array<ComPtr<ID3D12Resource>, 2> bounce_;
   ComPtr<ID3D12PipelineState> apply_;
   uint32_t samples_ = 0, view_step_ = 0, width_ = 0, height_ = 0, notes_ = 0;
   uint64_t frames_ = 0;
