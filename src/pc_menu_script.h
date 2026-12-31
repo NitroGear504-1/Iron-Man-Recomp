@@ -185,6 +185,17 @@ local function PC04_poll(self, kind, pad)
     event = ""
   end
   local hover = string.sub(event,1,6) == "hover "
+  if self.pcAim then
+    local aim = self.pcAim
+    -- Keep the absolute target across the game's own busy/ready ticks.
+    -- Drop it if navigation leaves the interval or another page takes over.
+    if popup or event == "leave" or aim.page ~= self.screenType or
+       choice < math.min(aim.from,aim.row) or choice > math.max(aim.from,aim.row) then
+      self.pcAim = nil
+    elseif choice == aim.row then
+      aim.from = choice
+    end
+  end
   if popup or blocked then return "",nil end
   if event == "leave" then return "handled",nil end
   if event == "" and not keyPage then return "", nil end
@@ -225,23 +236,53 @@ local function PC04_poll(self, kind, pad)
         end
       end
     elseif kind == "main" or kind == "settings" or (kind == "front" and self.buttonGroup) then
-      local x0 = kind == "main" and 127 or 500
-      if x >= x0 and x <= x0+333 then
-        local n = choice + math.floor((y - 304 + 19) / 38)
+      local x0 = kind == "main" and 116 or 500
+      if x >= x0 and x <= (kind == "main" and 462 or x0+333) then
+        local band = math.floor((y - 304 + 19) / 38)
+        -- The list moves under a fixed selection strip. Repeated samples
+        -- and a click in the same band belong to the item just focused.
+        local aim = self.pcAim
+        local n = choice + band
+        if aim and (aim.band == band or (not hover and math.abs(y-304-38*aim.band) <= 22)) then
+          n = aim.row
+        end
         local count = self.pcRowCount or math.min(6,self.buttonGroup.numChildren or 6)
-        if n >= 1 and n <= count then
+        if n >= 1 and n <= count and n > choice - 6 then
           local tab = self.PC_Tab and self:PC_Tab(n) or self.buttonGroup:findChild("menutab" .. n)
-          if tab and tab.self.active ~= false and n > choice - 6 then
+          if tab and tab.self.active ~= false and tab.self.active ~= 0 then
             if hover then
-              stringTable.lookup("pcvideo:note KBM09 focus " .. kind .. " " .. n)
+              -- One physical wheel step at a time keeps the native animation,
+              -- sounds, disabled-item rules and extended list scrolling.
+              if aim and aim.band == band and aim.row == n and aim.from == choice then
+                return "handled",nil
+              end
+              if choice ~= n then
+                local step = n < choice and "aimUp" or "aimDown"
+                if PC04_edit(step) ~= "1" then return "handled",nil end
+                -- For a fast sweep, cover up to two rows per animation.
+                -- Leave the last two and all short moves to the title.
+                if aim and aim.band == band and math.abs(n-choice) >= 3 and self.PC_PlaceRows and self.PC_Tab then
+                  local lead = choice + (n < choice and -1 or 1)
+                  local nextTab = self:PC_Tab(lead)
+                  if nextTab and nextTab.self.active ~= false and nextTab.self.active ~= 0 then
+                    self:PC_PlaceRows(math.max(0,lead-6),207-38*(math.min(lead,6)-1))
+                    self:PC_ShowRows(lead)
+                    self.currentMenuItem,self.nextMenuItem = lead,lead
+                    choice = lead
+                  end
+                end
+              end
+              self.pcAim = {page=self.screenType,band=band,row=n,from=choice}
+              stringTable.lookup("pcvideo:note KBM13 aim " .. kind .. " " .. choice .. " to " .. n)
               return "handled",nil
             end
-            if self.pcRowCount and self.PC_PlaceRows and choice ~= n then
-              -- Use the same group positions as the stock 38px animation.
+            -- Direct clicks can still accept the pointed row immediately.
+            if self.PC_PlaceRows and choice ~= n then
               self:PC_PlaceRows(math.max(0,n-6), 207 - 38 * (math.min(n,6) - 1))
               self:PC_ShowRows(n)
               self.currentMenuItem, self.nextMenuItem = n,n
             end
+            self.pcAim = nil
             action,hit = "accept",n
           end
         end
@@ -266,6 +307,7 @@ local function PC04_poll(self, kind, pad)
     end
   end
   if hover and not hit then
+    self.pcAim = nil
     if kind == "main" or kind == "settings" then
       stringTable.lookup("pcvideo:note KBM09 outside " .. kind .. " selected=" .. tostring(choice))
     end
@@ -355,9 +397,307 @@ inline int AttachArchiveLayout(std::string_view start,std::string& source) {
   return edits;
 }
 
+// Evolution reuses a single input handler and popup entity between screens.
+// Read the active page at dispatch, including the first event after Back.
+inline constexpr std::string_view kMissionInput = R"lua(
+local function PC12_dialog(self)
+  local box = self.popup
+  if box == true or (type(box) == "number" and box > 0) then return "popup" end
+  if self.popupOpen == true then return "popupOpen" end
+  if self.popupVisible == true then return "popupVisible" end
+  if self.showingPopup == true then return "showingPopup" end
+  if self.popupActive == true then return "popupActive" end
+  if self.inPopup == true then return "inPopup" end
+  if type(box) ~= "table" and type(box) ~= "userdata" then return false end
+  local ui = box.self or box
+  if ui.pcDialogOpen ~= nil then return ui.pcDialogOpen == true and "lifecycle" or false end
+  -- Evolution keeps the popup and its painted child canvas on the normal
+  -- briefing. A child's color says nothing about the parent's visibility.
+  if ui.isOpen == true then return "isOpen" end
+  return type(box) == "table" and (ui.visible == true or ui.isVisible == true) and "visible" or false
+end
+
+local function PC12_name(self, page)
+  local ids = self.SCREENS or {}
+  if page == nil then return nil end
+  if type(page) == "table" then
+    page = page.screenID or page.screenId or page.screenName or page.name or page.id
+    if page == nil then return nil end
+  end
+  if page == ids.Briefing or page == "Briefing" then return "briefing" end
+  if page == ids.Suit or page == "Suit" then return "suits" end
+  if page == ids.Slot or page == "Slot" then return "equipment" end
+  if page == ids.Weapon or page == ids.Module or page == ids.Upgrade or
+     page == "Weapon" or page == "Module" or page == "Upgrade" then return "components" end
+end
+
+local function PC12_page(self)
+  local page = PC12_name(self,self.currentScreen) or PC12_name(self,self.CurrentScreen)
+      or PC12_name(self,self.currentScreenID) or PC12_name(self,self.screenID)
+      or PC12_name(self,self.screenType) or PC12_name(self,self.screen)
+      or PC12_name(self,self.currentScreenInfo) or PC12_name(self,self.activeScreen)
+      or PC12_name(self,self.currentScreenId) or PC12_name(self,self.CurrentScreenID)
+  if page then return page end
+  local flow = _G.director.self.sidecarMgr.self.flow
+  if flow and flow.self then return PC12_name(self,flow.self.currentScreenInfo) end
+end
+
+-- Observe only the row the native menu actually selected. Its navigation
+-- also updates the registry key, stats, hologram and movie. Changing
+-- CurrentSuit and the highlight directly skips part of that work.
+local function PC14_track(self,page,n)
+  if type(n) == "number" and n >= 1 and n <= 7 then
+    if page ~= "equipment" and page ~= "components" and self.screenMenu and self.SCREENS then
+      local ids = self.SCREENS
+      if ids.Slot and page == self.screenMenu[ids.Slot] then page = "equipment"
+      elseif (ids.Module and page == self.screenMenu[ids.Module]) or
+             (ids.Weapon and page == self.screenMenu[ids.Weapon]) then page = "components" end
+    end
+    if page == "equipment" then self.pc14Slot = n end
+    if page == "components" then self.pc14Part = n end
+  end
+  return n
+end
+
+local function PC14_rows(self,layout)
+  if layout == "suits" then
+    local above = self.suitsAbove or 0
+    return (self.CurrentSuit or 0)-above, math.min(7,(self.totalNumSuits or 0)-above)
+  elseif layout == "equipment" then
+    return self.pc14Slot or self.CurrentSlot or self.currentSlot or 0,6
+  elseif layout == "components" then
+    local selected = self.pc14Part or self.CurrentModule or self.currentModule or 0
+    local count = self.totalNumModules or self.numModules
+    if type(count) ~= "number" then count = selected end
+    return selected, math.min(7,count)
+  end
+  return 0,0
+end
+
+-- Slot and Module keep their screen id and popup entity while a question
+-- is on top. Track the action that opened it, not the mouse position.
+local function PC15_open(self,reason,single)
+  self.pc15Dialog = {page=self.pcLastLayout, row=self.pc14Current,
+                     reason=reason, single=single}
+end
+
+-- The same module action can ask for confirmation or just display OK.
+-- Preserve the exact localization key passed to the original method.
+local function PC15_button(self,label,single)
+  if type(self) == "table" and self.pc15Dialog then self.pc15Dialog.single = single end
+  return label
+end
+
+local function PC14_edge(self,key,value)
+  if value == 1 then
+    local layout = self.pcLastLayout
+    if layout == "missionDialog" or layout == "missionOK" then
+      if key == "accept" or key == "back" then
+        self.pc14Confirm,self.pc15Dialog = nil,nil
+      end
+    elseif self.allowInput ~= false then
+      if layout == "equipment" then
+        if key == "accept" and self.pc14Current == 1 then
+          self.pc14Confirm = true
+        elseif self.pc14Current > 1 then
+          if key == "upgrade" then
+            PC15_open(self,"upgradeTech",false)
+          elseif key == "accept" and self.configurable ~= true then
+            PC15_open(self,"noAccess",true)
+          end
+        end
+      elseif layout == "components" and key == "accept" then
+        PC15_open(self,"module",false)
+      end
+    end
+  end
+  return value
+end
+
+local function PC12_mission(self, screen, observesX)
+  _G.PC04_menuActive = true
+  local ok, modal = pcall(PC12_dialog,self)
+  local page = PC12_name(self,screen)
+  if not page then
+    local known, fallback = pcall(PC12_page,self)
+    if known then page = fallback end
+  end
+  if page ~= "equipment" then self.pc14Confirm = nil end
+  local dialog = self.pc15Dialog
+  if dialog then
+    -- Drop stale intent on a native page/selection change, including Back.
+    local valid,row = pcall(PC14_rows,self,page)
+    if dialog.page ~= page or (valid and type(row) == "number" and row > 0 and
+                               dialog.row > 0 and dialog.row ~= row) then
+      self.pc15Dialog,dialog = nil,nil
+    else
+      ok,modal = true,dialog.reason
+    end
+  end
+  if self.pc14Confirm then ok,modal = true,"confirmArmor" end
+  local layout = ok and modal and "missionDialog" or page or "mission"
+  if dialog and dialog.single then layout = "missionOK" end
+  if self.pcLastLayout ~= layout then
+    self.pcLastLayout = layout
+    stringTable.lookup("pcvideo:note KBM13 page " .. layout .. " base=" .. tostring(page) ..
+      " popup=" .. type(self.popup) .. " modal=" .. tostring(ok and modal or (not ok and "unavailable" or "none")))
+    if layout == "mission" and type(self) == "table" then
+      for k,v in pairs(self) do
+        if type(k) == "string" and (type(v) == "number" or type(v) == "boolean" or type(v) == "string") then
+          local key = string.lower(k)
+          if string.find(key,"screen") or string.find(key,"popup") or string.find(key,"state") then
+            stringTable.lookup("pcvideo:note KBM12 field " .. k .. "=" .. tostring(v))
+          end
+        end
+      end
+    end
+  end
+  local list = layout == "suits" or layout == "equipment" or layout == "components"
+  local busy = list and self.allowInput == false
+  local request = layout
+  if list then
+    local read,selected,rows = pcall(PC14_rows,self,layout)
+    if not read or type(selected) ~= "number" or type(rows) ~= "number" or
+       selected < 1 or selected > rows then selected,rows = 0,0 end
+    if self.pc14Current ~= selected or self.pc14List ~= layout then
+      if selected == 0 and type(self) == "table" then
+        for key,v in pairs(self) do
+          if type(key) == "string" and type(v) == "number" then
+            local k = string.lower(key)
+            if string.find(k,"slot") or string.find(k,"module") or string.find(k,"select") then
+              stringTable.lookup("pcvideo:note KBM14 field " .. key .. "=" .. v)
+            end
+          end
+        end
+      end
+      stringTable.lookup("pcvideo:note KBM14 " .. layout .. " row " .. selected .. "/" .. rows)
+      self.pc14List,self.pc14Current = layout,selected
+    end
+    request = layout .. "/" .. math.floor(selected) .. "/" .. math.floor(rows)
+    -- Core Systems is the second Slot row. Without a module count the
+    -- reported rows only cover the current selection and those above it.
+    if layout == "components" and selected > 0 and
+       (self.pc14Slot or self.CurrentSlot or self.currentSlot) == 2 and
+       type(self.totalNumModules or self.numModules) ~= "number" then
+      request = request .. "/core"
+    end
+  end
+  local action = stringTable.lookup("pcvideo:poll " .. request .. (busy and " busy" or ""))
+  if action == "upgrade" then
+    -- Prefer the received X edge so a canceled pulse cannot open a phantom
+    -- dialog. Fall back to the request only for handlers without an X test.
+    if not observesX then PC14_edge(self,"upgrade",1) end
+    return "handled"
+  end
+  return action
+end
+
+)lua";
+
+// Prefer the field used by the native input handler itself. Accept only
+// a plain member used to test both pages, never executable source text.
+inline std::string MissionScreenField(std::string body) {
+  std::erase_if(body,[](char c){ return c==' ' || c=='\t'; });
+  constexpr std::string_view suit="==self.SCREENS.Suit";
+  constexpr std::string_view valid="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789";
+  for(size_t at=0;(at=body.find(suit,at))!=body.npos;at+=suit.size()) {
+    auto first=body.find_last_not_of(valid,at-1);
+    if(first==body.npos || first<4 || first+1==at || body.compare(first-4,5,"self.")!=0) continue;
+    if(body[first+1]>='0' && body[first+1]<='9') continue;
+    auto field=body.substr(first-4,at-first+4);
+    if(body.find(field+"==self.SCREENS.Briefing")!=body.npos) return field;
+  }
+  return "nil";
+}
+
+// A retained entity is not a modal flag. When the popup script exposes
+// a paired lifecycle, observe both ends on that instance, never globally.
+inline int AttachMissionDialog(std::string& source) {
+  for(auto [show,hide] : {std::pair{"Open","Close"}, {"Show","Hide"},
+                           {"OpenPopup","ClosePopup"}, {"ShowPopup","HidePopup"},
+                           {"DisplayPopup","HidePopup"}, {"Display","Hide"}, {"OnShow","OnHide"}}) {
+    auto endOfHeader=[&](const char* name) {
+      const auto tag=std::string("function Evolution_popup:")+name;
+      auto at=source.find(tag);
+      if(at==source.npos || source.find_first_not_of(" \t",source.rfind('\n',at)+1)!=at) return source.npos;
+      auto args=source.find_first_not_of(" \t",at+tag.size());
+      if(args==source.npos || source[args]!='(') return source.npos;
+      const auto end=source.find(')',args);
+      return end<source.find('\n',at) ? end : source.npos;
+    };
+    const auto open=endOfHeader(show), close=endOfHeader(hide);
+    if(open==source.npos || close==source.npos) continue;
+    auto hook=[&](size_t at) {
+      source.insert(at+1,at==open ? "\n  self.pcDialogOpen = true\n"
+                                  : "\n  self.pcDialogOpen = false\n");
+    };
+    hook(open>close?open:close);
+    hook(open>close?close:open);
+    return 2;
+  }
+  return 0;
+}
+
+// Preserve the original argument and call exactly once. Ignore unrelated
+// widgets and non-standalone calls. Observe the row actually used by the
+// title even if the slot enum differs from its visible one-based index.
+inline void ObserveGearRows(std::string& source) {
+  constexpr std::string_view call=":SetSelection(";
+  for(size_t start=0;start<source.size();) {
+    auto end=source.find('\n',start);
+    if(end==source.npos) end=source.size();
+    auto line=std::string_view(source).substr(start,end-start);
+    const auto first=line.find_first_not_of(" \t");
+    const auto at=line.find(call);
+    if(first!=line.npos && at!=line.npos &&
+       (line.substr(first).starts_with("self.screenMenu[") ||
+        line.substr(first).starts_with("screenMenuChild:"))) {
+      const auto close=line.find_last_not_of(" \t\r;");
+      const bool slot=line.find("Slot")!=line.npos || line.find("slot")!=line.npos;
+      const bool part=line.find("Module")!=line.npos || line.find("module")!=line.npos ||
+                      line.find("Weapon")!=line.npos;
+      const bool child=line.substr(first,at-first)=="screenMenuChild";
+      if(close>at+call.size() && line[close]==')' && (slot || part || child) &&
+         line.find("--")==line.npos && line.find(';',at)>=close) {
+        const std::string prefix=child?"PC14_track(self,screenMenuChild,":
+            part?"PC14_track(self,\"components\",":"PC14_track(self,\"equipment\",";
+        source.insert(start+close,")");
+        source.insert(start+at+call.size(),prefix);
+        end+=1+prefix.size();
+      }
+    }
+    start=end+1;
+  }
+}
+
+// Only observe standalone button arguments. Skip comments, unrelated text,
+// and table declarations. No translated UI strings are inspected.
+inline void ObserveGearButtons(std::string& source) {
+  for(auto [label,single] : {std::pair{"sUI_GLOBAL_BUTTONS_OK","true"},
+                             std::pair{"sUI_GLOBAL_BUTTONS_YES","false"}}) {
+    for(char quote : {'"', '\''}) {
+      const auto token=quote+std::string(label)+quote;
+      for(size_t at=0;(at=source.find(token,at))!=source.npos;) {
+        const auto first=source.rfind('\n',at)+1;
+        const auto before=source.find_last_not_of(" \t\r\n",at-1);
+        const auto after=source.find_first_not_of(" \t\r\n",at+token.size());
+        if(at && before!=source.npos && after!=source.npos &&
+           (source[before]=='(' || source[before]==',') &&
+           (source[after]==')' || source[after]==',') &&
+           source.find("--",first)>=at) {
+          const auto arg="PC15_button(self,"+token+","+single+")";
+          source.replace(at,token.size(),arg);
+          at+=arg.size();
+        } else at+=token.size();
+      }
+    }
+  }
+}
+
 // Keep the original pad expressions as the fallback, including popup handling.
 // Adapt whitespace in the released scripts without depending on a line number.
 inline int AttachMenuInput(std::string_view start,std::string& source) {
+  if(start=="local Evolution_popup = {") return AttachMissionDialog(source);
   using Pair=std::pair<std::string_view,std::string_view>;
   constexpr Pair handlers[]={{"menu","front"},{"PauseMenu","pause"},{"Evolution","mission"},
       {"Settings_callout","rows"},{"IGCSettingsMenu","pauseRows"},
@@ -381,31 +721,8 @@ inline int AttachMenuInput(std::string_view start,std::string& source) {
        (body.find("AcceptKey")==std::string::npos && body.find("CancelKey")==std::string::npos)) {
       begin=end; continue;
     }
-    if(kind=="mission") {
-      // Keep the briefing's own accept/cancel logic and its confirmation dialogs.
-      const std::string prefix=R"lua(
-  _G.PC04_menuActive = true
-  -- Evolution can retain a popup object even on the briefing screen.
-  -- An object reference alone does not establish that a modal is visible.
-  local pcPopupType = type(self.popup)
-  local pcVisible = self.popup == true or (pcPopupType == "number" and self.popup > 0)
-  if pcPopupType == "table" then
-    pcVisible = self.popup.visible == true or self.popup.isOpen == true
-  end
-  local pcLayout = pcVisible and "missionDialog" or "mission"
-  if self.pcLastLayout ~= pcLayout then
-    self.pcLastLayout = pcLayout
-    stringTable.lookup("pcvideo:note KBM09 evolution " .. pcLayout .. " popup=" .. pcPopupType)
-  end
-  stringTable.lookup("pcvideo:poll " .. pcLayout)
-)lua";
-      source.insert(head+1,prefix);
-      begin=end+prefix.size();
-      ++changed;
-      continue;
-    }
     constexpr std::string_view call="pad:binaryChannelChanged";
-    bool accepts=false, cancels=false;
+    bool accepts=false, cancels=false, observesX=false;
     size_t at=0;
     while((at=body.find(call,at))!=std::string::npos) {
       auto close=body.find(')',at);
@@ -417,12 +734,21 @@ inline int AttachMenuInput(std::string_view start,std::string& source) {
       for(auto [key,event]:keys) if(expr.find(key)!=std::string::npos) {
         action=event; break;
       }
+      if(kind=="mission" && action!="accept" && action!="back") {
+        if(expr.find("PS2SQUARE")==expr.npos && expr.find("UpgradeKey")==expr.npos) {
+          at=close+1; continue;
+        }
+        action="upgrade";
+      }
       if(action.empty() || expr.find('(',expr.find('(')+1)!=std::string::npos) {
         at=close+1; continue;
       }
       accepts|=action=="accept";
       cancels|=action=="back";
-      auto replacement="(pc04Action == \""+action+"\" and 1 or "+expr+")";
+      observesX|=action=="upgrade";
+      auto replacement=action=="upgrade" ? expr : "(pc04Action == \""+action+"\" and 1 or "+expr+")";
+      if(kind=="mission")
+        replacement="PC14_edge(self,\""+action+"\","+replacement+")";
       if(kind=="pause" && (action=="up" || action=="down"))
         replacement="(pc04Hit and 0 or "+replacement+")";
       body.replace(at,expr.size(),replacement);
@@ -430,7 +756,7 @@ inline int AttachMenuInput(std::string_view start,std::string& source) {
     }
     // Preserve the native accept branch, including the settings index map.
     const std::string field=kind=="pause"?"self.currentSelection":"self.currentMenuItem";
-    if(kind!="rows") {
+    if(kind!="rows" && kind!="mission") {
       at=0;
       while((at=body.find(field,at))!=std::string::npos) {
         auto op=body.find_first_not_of(" \t",at+field.size());
@@ -451,6 +777,12 @@ inline int AttachMenuInput(std::string_view start,std::string& source) {
     if(cancels && !accepts && (kind=="controller" || kind=="pauseMap")) layout+="Back";
     std::string prefix="\n  local pc04Action,pc04Hit = PC04_poll(self,\""+layout+"\""+padArg+")\n"
                        "  if pc04Action == \"handled\" then return true end\n";
+    if(kind=="mission") {
+      // Substitute one edge inside this input callback only. A timed
+      // controller pulse can reach the next page after a flow change.
+      prefix="\n  local pc04Action = PC12_mission(self,"+MissionScreenField(body)+(observesX?",true)":",false)")+"\n"
+             "  if pc04Action == \"handled\" then return true end\n";
+    }
     if(kind=="pause") {
       // Use a numeric selection setter only when the shipped script actually
       // assigns its argument to currentSelection. Never call an accept handler.
@@ -477,6 +809,11 @@ inline int AttachMenuInput(std::string_view start,std::string& source) {
     source.replace(head+1,end-head-1,prefix+body);
     begin=head+1+prefix.size()+body.size();
     ++changed;
+  }
+  if(changed && kind=="mission") {
+    ObserveGearRows(source);
+    ObserveGearButtons(source);
+    source.insert(0,kMissionInput);
   }
   if(changed && kind!="mission") {
     // Only attach to a complete, standalone assignment. A native animation

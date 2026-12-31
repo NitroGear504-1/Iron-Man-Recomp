@@ -60,7 +60,35 @@ class MenuInput final : public rex::ui::IUIEventListener {
   std::string screen;
   std::deque<Event> pending;
   Event down, hover;
+  // Evolution's next callback owns both ends of a click. The last layout
+  // is useful for the cursor, but may already be stale at mouse-up.
+  Event missionDown;
+  std::string missionPage;
+  // A row intent belongs to one live Evolution page. Accept only after
+  // that page reports the row reached by its own directional handler.
+  struct GearMove {
+    int row=0, from=0;
+    bool accept=false;
+    Clock::time_point check{}, expires{};
+  } gear;
+  static bool GearList(std::string_view page) {
+    return page=="suits" || page=="equipment" || page=="components";
+  }
+  std::string NavigateGear(int wanted,int current,int rows,bool accept) {
+    gear={};
+    if(current<1 || current>rows || wanted<1 || wanted>rows) return "handled";
+    if(current==wanted) return accept?"accept":"handled";
+    const auto now=Clock::now();
+    gear={wanted,current,accept,now+std::chrono::milliseconds(105),now+std::chrono::milliseconds(520)};
+    menuWheel.Add(wanted<current?1:-1);
+    REXLOG_INFO("IronMan: KBM14 {} step {} toward {} click={}",missionPage,current,wanted,accept);
+    return "handled";
+  }
   int lastBand=0;
+  int stripCenter=-1;
+  Clock::time_point stepCheck{}, stepExpiry{};
+  bool Strip() const { return screen=="main" || screen=="settings" || screen=="front"; }
+  void StopAim() { stripCenter=-1; stepCheck={}; }
   Clock::time_point hoverTime{}, clickTime{};
   using Item=community::Item;
   community::Panel panel;
@@ -159,6 +187,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
   unsigned finger=rex::ui::TouchEvent::kPointerIDNone;
   bool Editing() const { return screen=="frontKeys" || screen=="pauseKeys"; }
   void ClearClicks() {
+    StopAim();
     panel={};
     requestedLink=Item::None;
     InvalidatePointer();
@@ -170,6 +199,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
     DropHover();
     menuWheel.Clear();
     WakeEditor(false);
+    gear={}; missionDown={}; missionPage.clear();
     down={}; pending.clear(); wheel=0; finger=rex::ui::TouchEvent::kPointerIDNone;
   }
   void Queue(Event event) {
@@ -181,9 +211,41 @@ class MenuInput final : public rex::ui::IUIEventListener {
   // Shared A/B routing. Coordinates are in the title's 1280x720 space.
   // Only one layout owns a click. In particular, X / Reset sits between
   // A and B on settings pages, and the underlying footer is inert in dialogs.
-  enum class Prompt { None, Accept, Back, Reset, Start, Skip };
+  enum class Prompt { None, Accept, Back, Reset, Start, Skip, Upgrade };
   bool Modal() const {
-    return screen=="frontExit" || screen=="frontPopup" || screen=="returnDialog" || screen=="exitDialog" || screen=="popup" || screen=="missionDialog";
+    return (screen=="mission" && (missionPage=="missionDialog" || missionPage=="missionOK")) ||
+           screen=="frontExit" || screen=="frontPopup" || screen=="returnDialog" ||
+           screen=="exitDialog" || screen=="popup" || screen=="missionDialog";
+  }
+  static int SuitRow(const Event& pos) {
+    if(pos.x<128 || pos.x>470 || pos.y<206 || pos.y>=626) return 0;
+    return 1+(pos.y-206)/60;
+  }
+  static Prompt MissionHit(std::string_view page,const Event& pos) {
+    const int x=pos.x, y=pos.y;
+    if(page=="missionDialog" || page=="missionOK") {
+      if(y<447 || y>493) return Prompt::None;
+      if(x>=334 && x<=430) return Prompt::Accept;
+      if(page=="missionDialog" && x>=440 && x<=530) return Prompt::Back;
+      return Prompt::None;
+    }
+    // Until the page is known, do not guess between B, X and Proceed.
+    if(page=="mission" && y<=614 && x>=618 && x<=735) return Prompt::None;
+    if(page=="briefing" || page=="mission") {
+      if(y>=600 && y<=646) {
+        if(x>=665 && x<=811) return Prompt::Accept;
+        if(x>=831 && x<=939) return Prompt::Back;
+      }
+    }
+    if(page!="briefing" && y>=585 && y<=626) {
+      if(x>=478 && x<=607) return Prompt::Accept;
+      // On Slot the middle prompt is X. Never treat it as Back.
+      if((page=="suits" || page=="components") && x>=618 && x<=735 && (x<665 || y<=615))
+        return Prompt::Back;
+      if(page=="equipment" && x>=618 && x<=765) return Prompt::Upgrade;
+      if(page=="equipment" && x>=783 && x<=897 && (x>811 || y<=615)) return Prompt::Back;
+    }
+    return Prompt::None;
   }
   Prompt Hit(const Event& pos) const {
     const int x=pos.x, y=pos.y;
@@ -203,18 +265,13 @@ class MenuInput final : public rex::ui::IUIEventListener {
       if(x>=649 && x<=790) return Prompt::Back;
       return Prompt::None;
     }
+    if(screen=="mission" || screen=="missionDialog")
+      return MissionHit(missionPage,pos);
     if(Modal()) {
       if(y<470 || y>510) return Prompt::None;
       if(x>=302 && x<=(screen=="exitDialog"?391:382)) return Prompt::Accept;
       if(x>=(screen=="exitDialog"?408:396) && x<=(screen=="exitDialog"?488:529))
         return Prompt::Back;
-      return Prompt::None;
-    }
-    if(screen=="mission") {
-      if(y>=600 && y<=646) {
-        if(x>=665 && x<=811) return Prompt::Accept;
-        if(x>=831 && x<=939) return Prompt::Back;
-      }
       return Prompt::None;
     }
     const bool pause=screen=="pause" || screen=="pauseList" ||
@@ -237,6 +294,11 @@ class MenuInput final : public rex::ui::IUIEventListener {
   // handler resolves the actual item, active flags and scrolled list offset.
   int Band(const Event& p) const {
     const int x=p.x,y=p.y;
+    if(screen=="mission" || screen=="missionDialog") {
+      // Wake even if the last poll was on the briefing. The next
+      // callback decides whether this is a selectable suit row.
+      return SuitRow(p);
+    }
     if(screen=="pause")
       return x>=160 && x<=632 && y>=164 && y<404 ? 1+(y-164)/48 : 0;
     if(screen=="pauseList" || screen=="pauseRows" || screen=="pauseKeys")
@@ -244,11 +306,11 @@ class MenuInput final : public rex::ui::IUIEventListener {
     if(screen=="rows" || screen=="frontKeys")
       return x>=210 && x<=1050 && y>=290 && y<626 ? 1+(y-290)/48 : 0;
     if(screen=="main" || screen=="settings" || screen=="front" || screen=="native") {
-      const int left=(screen=="settings" || screen=="front")?500:127;
+      const int left=(screen=="settings" || screen=="front")?500:116;
       // The selected tab stays at y=304. Settings can have eight tabs.
       const int radius=screen=="settings"?7:6;
       const int first=304-19-38*radius;
-      if(x>=left && x<=left+333 && y>=first && y<304+19+38*radius) return 1+(y-first)/38;
+      if(x>=left && x<=(left==116?462:left+333) && y>=first && y<304+19+38*radius) return 1+(y-first)/38;
     }
     return 0;
   }
@@ -267,16 +329,57 @@ class MenuInput final : public rex::ui::IUIEventListener {
       lastX=x; lastY=y;
       lastWidth=size.window_width; lastHeight=size.window_height;
     }
-    // A hover is only a preview. Retry a lost wake from a fresh sample,
+    // Hover changes focus only. Retry a lost wake from a fresh sample,
     // never a stored click. Cap retries if a page has no input handler.
     const bool recent=now-lastMove<std::chrono::milliseconds(1500);
     const bool retry=recent && !hover.action.empty() &&
                      now-hoverTime>=std::chrono::milliseconds(210);
     const bool probe=recent && !ready && now>=nextProbe;
-    if(!moved && !resample && !retry && !probe) return;
+    // A held pointer may still have several native scroll steps to go.
+    // Normally reflow wakes us first. Also probe after a missed callback.
+    if(gear.row) {
+      if(now>=gear.expires) {
+        REXLOG_INFO("IronMan: KBM14 {} cancelled unconfirmed row {}",missionPage,gear.row);
+        gear={};
+      } else if(now>=gear.check && !menuWheel.Active() && pending.empty() && down.action.empty()) {
+        // The title may only poll input on a pad edge. Re-read the row
+        // after the release, without ever synthesizing an extra A press.
+        gear.check=now+std::chrono::milliseconds(70);
+        WakePointer(true);
+      }
+    }
+    if(stepCheck!=Clock::time_point{} && now>=stepExpiry) StopAim();
+    const bool stepping=stepCheck!=Clock::time_point{} && Strip();
+    const bool check=stepping && now>=stepCheck;
+    if(!moved && !resample && !retry && !probe && !check) return;
+    if(check) { lastBand=0; stepCheck=now+std::chrono::milliseconds(180); }
     resample=false;
-    const auto pos=Point(x,y,float(lastWidth),float(lastHeight));
-    const int band=Band(pos);
+    auto pos=Point(x,y,float(lastWidth),float(lastHeight));
+    int band=Band(pos);
+    // Keep tiny pointer noise at the border of two suit rows from
+    // starting a new turn. A click always uses its exact coordinates.
+    if(screen=="mission" && GearList(missionPage) && lastBand && band && lastBand!=band &&
+       std::abs(pos.y-(236+60*(lastBand-1)))<=33) return;
+    if(screen=="mission" && gear.row) {
+      if(gear.accept) return;
+      if(band!=gear.row && moved) {
+        gear={};
+        if(menuWheel.Active()) menuWheel.Clear();
+      } else if(band==gear.row) return;
+    }
+    if(Strip()) {
+      // Require four pixels past the boundary before changing rows. Keep
+      // the old band until then, so a later move in the new row still fires.
+      if(!band) StopAim();
+      else if(stripCenter>=0 && std::abs(pos.y-stripCenter)<=22) {
+        auto held=pos;
+        held.y=stripCenter;
+        if(Band(held)!=band) { pos=held; band=Band(held); }
+      } else {
+        const int radius=screen=="settings"?7:6;
+        stripCenter=304+38*(band-1-radius);
+      }
+    }
     const bool capture=Editing() && editor.listening>=0;
     const auto prompt=Hit(pos);
     panel.hover=PanelHit(pos);
@@ -292,12 +395,12 @@ class MenuInput final : public rex::ui::IUIEventListener {
         const int left=paused ? 789 : 686, right=paused ? 1150 : 1050;
         const int side=pos.x>=left-26 && pos.x<left+40 ? 1 : pos.x>=right-54 ? 2 : 0;
         hot=100+band*3+side;
-      } else hot=band;
+      } else if(screen!="mission" || GearList(missionPage)) hot=band;
     }
     if(Movie() || capture || !down.action.empty() ||
        finger!=rex::ui::TouchEvent::kPointerIDNone) return;
-    if(now-movedAt>std::chrono::milliseconds(1500)) {
-      lastBand=band;
+    if(!stepping && now-movedAt>std::chrono::milliseconds(1500)) {
+      lastBand=screen=="mission" && GearList(missionPage) ? 0 : band;
       return;
     }
     if(!pending.empty() || refresh || menuWheel.Active()) {
@@ -309,7 +412,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
     if(!ready) {
       // An animation can finish without another pad callback. Ask the
       // native handler to check allowInput again, even with a still mouse.
-      if(band && recent && now>=nextProbe && !Editing() && !Modal()) {
+      if(band && (recent || stepping) && now>=nextProbe && !Editing() && !Modal()) {
         nextProbe=now+std::chrono::milliseconds(230);
         WakePointer(true);
       }
@@ -365,6 +468,14 @@ class MenuInput final : public rex::ui::IUIEventListener {
       resample=true;
       return;
     }
+    if(screen=="mission" || screen=="missionDialog") {
+      pending.clear();
+      missionDown=down;
+      clickTime=Clock::now();
+      Queue(position);
+      WakePointer(true);
+      return;
+    }
     const auto button=Hit(position);
     if(button!=Hit(down)) return;
     if(button==Prompt::Start || button==Prompt::Skip) {
@@ -390,7 +501,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
       else menuWheel.Prompt(true);
       return;
     }
-    if(Modal() || screen=="mission" || screen=="archive") return;
+    if(Modal() || screen=="archive") return;
     const int band=Band(position);
     if(!band || Band(down)!=band) return;
     if(!Editing()) {
@@ -404,6 +515,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
     auto size=session.input.GetPointer();
     auto position=Point(x,y,float(size.window_width),float(size.window_height));
     if(press) {
+      gear={};
       DropHover();
       down=position;
       return;
@@ -513,6 +625,8 @@ class MenuInput final : public rex::ui::IUIEventListener {
     if(Movie() && (e.button!=rex::MouseButton::kLeft ||
        (e.type!=Type::kButtonDown && e.type!=Type::kButtonUp))) return;
     if(e.type==Type::kButtonDown || e.type==Type::kKeyDown || e.type==Type::kWheel) {
+      if(gear.row) { gear={}; menuWheel.Clear(); }
+      if(e.type!=Type::kButtonDown || e.button!=rex::MouseButton::kLeft) StopAim();
       DropHover();
       if(!Editing()) { pending.clear(); WakePointer(false); }
       if(e.type!=Type::kWheel) menuWheel.Clear();
@@ -569,6 +683,32 @@ class MenuInput final : public rex::ui::IUIEventListener {
   std::string Poll(std::string_view kind,bool interactive=true) {
     std::lock_guard lock(mutex);
     SyncScene();
+    // Lua supplies the actual visible row and count on the same poll.
+    const bool coreHover=kind.starts_with("components/") && kind.ends_with("/core");
+    if(coreHover) kind.remove_suffix(5);
+    int current=0, rows=0;
+    const auto slash=kind.find('/');
+    if(slash!=kind.npos && GearList(kind.substr(0,slash))) {
+      const auto info=kind.substr(slash+1);
+      kind=kind.substr(0,slash);
+      const auto split=info.find('/');
+      if(split!=info.npos) {
+        auto a=std::from_chars(info.data(),info.data()+split,current);
+        auto b=std::from_chars(info.data()+split+1,info.data()+info.size(),rows);
+        if(a.ec!=std::errc{} || b.ec!=std::errc{} || a.ptr!=info.data()+split ||
+           b.ptr!=info.data()+info.size() || rows>7) current=rows=0;
+      }
+    }
+    // With no count, allow hover to try the three Core Systems entries.
+    // Each subsequent step still requires a new native selection. Clicks
+    // retain their original bounds, even while a hover is in flight.
+    const int hoverRows=coreHover && current>0 && rows<3 ? 3 : rows;
+    const auto page=kind;
+    const bool evolution=page=="briefing" || GearList(page) ||
+                         page=="mission" || page=="missionDialog" || page=="missionOK";
+    // Keep one lifecycle across Evolution pages. Resolve the coordinates
+    // below against this poll, including the first poll after Back.
+    if(evolution) kind="mission";
     if(hubMovie) {
       if(lastClip==scene::Clip::Hub && kind!="mission" && kind!="missionDialog" &&
          kind!="pause") return "";
@@ -590,6 +730,20 @@ class MenuInput final : public rex::ui::IUIEventListener {
       screen=kind;
       InvalidatePointer();
     }
+    if(evolution && missionPage!=page) {
+      // A release with a press from an earlier page is not a new click.
+      if(!missionPage.empty()) {
+        down={};
+        // Opening a list or closing a modal can put a new item under the
+        // stationary cursor. Do not steer that list until the mouse moves.
+        movedAt={};
+        restX=lastX; restY=lastY;
+        if(GearList(page)) hover={};
+      }
+      if(gear.row) { gear={}; menuWheel.Clear(); }
+      missionPage.assign(page);
+      InvalidatePointer();
+    }
     if(ready!=interactive) {
       REXLOG_INFO("IronMan: KBM09 {} input {}",screen,interactive?"ready":"busy");
       ready=interactive;
@@ -609,8 +763,12 @@ class MenuInput final : public rex::ui::IUIEventListener {
       requestedLink=Item::None;
       lastPointerPoll.store(MenuMillis());
       DropHover();
-      pending.clear();
-      down={};
+      // Retain a click made during a hover scroll until the strip settles.
+      // The usual expiry and page-change guards still apply.
+      if(!Strip() || stepCheck==Clock::time_point{}) {
+        pending.clear();
+        down={};
+      }
       WakePointer(false);
       return "";
     }
@@ -635,9 +793,55 @@ class MenuInput final : public rex::ui::IUIEventListener {
       if(event.action!="back") return "listening";
       editor.Stop(); refresh=true; event={};
     }
+    if(evolution && gear.row && event.action.empty()) {
+      const auto now=Clock::now();
+      const int limit=gear.accept ? rows : hoverRows;
+      if(now>=gear.expires || !GearList(page) || current<=0 || gear.row>limit) gear={};
+      else if(!menuWheel.Active() && current!=gear.from) {
+        const auto goal=gear;
+        gear={};
+        // A controller change, wrap or disabled row must never apply the
+        // queued click to an unintended item.
+        if((goal.from<current && current<=goal.row) || (goal.from>current && current>=goal.row))
+          return NavigateGear(goal.row,current,limit,goal.accept);
+      }
+    }
     if(event.action.empty()) {
       if(Editing() && std::exchange(refresh,false)) return "refresh";
       return "";
+    }
+    if(Strip() && (event.action=="hover" || event.action=="click" || event.action=="leave"))
+      stepCheck={};
+    if(evolution && event.action=="click") {
+      const auto button=MissionHit(page,event);
+      const auto start=std::exchange(missionDown,Event{});
+      if(start.action.empty() || MissionHit(page,start)!=button) return "handled";
+      REXLOG_INFO("IronMan: KBM12 {} click {} {} {}",page,event.x,event.y,
+                  button==Prompt::Accept?"A":button==Prompt::Back?"B":button==Prompt::Upgrade?"X":"row/other");
+      if((page=="briefing" || page=="mission") && event.x>=665 &&
+         (button==Prompt::Accept || button==Prompt::Back)) {
+        // Use the same one-shot A/B pulse as the original briefing, but
+        // only after the live callback has ruled out a confirmation box.
+        menuWheel.Prompt(button==Prompt::Accept);
+        REXLOG_INFO("IronMan: KBM13 briefing pulse {}",button==Prompt::Accept?"A":"B");
+        return "handled";
+      }
+      if(button==Prompt::Upgrade) {
+        // Let the original upgrade handler check price, level and availability.
+        if(current>1 && current<=rows) {
+          menuWheel.Upgrade();
+          return "upgrade"; // notify Evolution of the pulse, never synthesize a second X
+        }
+        return "handled";
+      }
+      if(button==Prompt::Accept) return "accept";
+      if(button==Prompt::Back) return "back";
+      if(!GearList(page) || !SuitRow(event) || SuitRow(start)!=SuitRow(event)) return "handled";
+      return NavigateGear(SuitRow(event),current,rows,true);
+    }
+    if(evolution && event.action=="hover") {
+      if(!GearList(page)) return "handled";
+      return NavigateGear(SuitRow(event),current,hoverRows,false);
     }
     if(event.action=="click" || event.action=="hover")
       return event.action+" "+std::to_string(event.x)+" "+std::to_string(event.y);
@@ -734,7 +938,23 @@ class MenuInput final : public rex::ui::IUIEventListener {
       action="close";
     }
     if(screen=="movie" && (action=="root" || action=="open" || action=="pause" || action=="mission")) EndScene();
+    if(action=="aimUp" || action=="aimDown") {
+      if(!Strip() || !ready || !pending.empty() || !down.action.empty() || menuWheel.Active()) return "0";
+      // Exactly one detent. Only the next live, ready menu tick may
+      // decide to issue another, after checking the selection and cursor.
+      menuWheel.Add(action=="aimUp" ? 1 : -1);
+      stepCheck=now+std::chrono::milliseconds(270);
+      stepExpiry=now+std::chrono::milliseconds(1100);
+      return "1";
+    }
     if(action=="reflow") {
+      if(Strip() && stepCheck!=Clock::time_point{}) {
+        lastPointerPoll.store(0);
+        ready=true;
+        InvalidatePointer();
+        if(!pending.empty()) WakePointer(true);
+        return "1";
+      }
       // The menu has just turned its input on. It may not poll until the next button.
       if(screen=="main" || screen=="settings") ready=true;
       // Only refresh a hover after native layout changes if the mouse

@@ -40,6 +40,7 @@ class MenuWheel {
   // Movie loading can briefly stop pad polling. Start this one short
   // press at the first poll, or discard it if the title is still busy.
   void SkipIntro() { Pulse(0x0010, true); }
+  void Upgrade() { Pulse(0x4000); }
   void Prompt(bool accept) { Pulse(accept ? 0x1000 : 0x2000); }
  private:
   void Pulse(int button, bool defer=false) {
