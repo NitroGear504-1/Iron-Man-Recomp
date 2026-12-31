@@ -1,41 +1,69 @@
-# Iron Man Recomp v0.1.0-alpha.3 — experimental Windows x64
-This package is an unofficial, experimental launcher-compatible alpha.
+# Iron Man Recomp v0.1.0-beta.1 — experimental Windows x64
+
+🎆 **Happy New Year!** The first beta is here.
+
+This package is an unofficial, experimental launcher-compatible beta.
 It prepares the Windows runtime on your PC; it is not a precompiled game.
 Use your own **complete extraction** of the supported Xbox 360 title
 (Title ID `534507F2`, Media ID `3A8D6F4B`, version `0.0.0.1`).
 No game files, SDK binaries, generated code or guest-linked executable
 are included.
 
+## Beta 1 - New content, graphics options and mod support
 
-## Alpha 3 - Graphics, menu and control fixes
-
-This alpha is mainly a fix release for graphics, menus and controls.
+This beta adds restored content, new graphics options and custom suits.
 It contains no game files or prebuilt executables. You still need your own
 supported Xbox 360 copy, and setup builds the game on your PC.
 
-### Graphics and UI
+A huge thank you to **@Wastelander121**, our top contributor, whose work
+made much of this release possible.
 
-- Fixed shadows being cut in half.
-- Fixed old shadow shapes flickering near enemies.
-- Fixed radar compositing.
-- Fixed overlapping text and panels in mission briefings and menus.
-- Fixed the bright strip on the right side of menu panels.
-- Fixed some known crashing issues.
-- Fixed the global gamma balance and lighting adjustment on the Escape mission.
-- Fixed the flickering "Saving content" popup.
-- Fixed the blue disc appearing behind the Mission Archive image after a mission.
-- Fixed remaining loading screen, menu and in-game settings problems.
+### Gameplay and content
 
-### Controls
+- Restored cut content, including OMA Long Beach.
+- Added more playable suits, including Iron Monger, Titanium Man and Mark I.
+- The Ultimate suit is optional and needs `IronMan_Ultimate.pkg` from your own
+  PlayStation 3 copy.
+- Added custom suit slots in `Suits`, with custom previews and holograms.
+- Added cheats, including unlimited health and energy and missile reload.
 
-- A nearly full left-trigger pull (200 of 255 or more) now counts as full, so
-  uneven triggers reach full hover. Set `IRONMAN_TRIGGER_FULL_AT` to change
-  this point, or to `0` to turn it off.
-- The mouse camera now works while charging the chest beam on the ground.
-- The mouse camera now works with the grabbed missile launcher. Set
-  `IRONMAN_NATIVE_GRAB_CAMERA=0` to turn this off.
+### Graphics and performance
+
+- Added FSR 3 upscaling and FXAA, SMAA, TAA and MSAA anti-aliasing.
+- Added dynamic lighting and optional ray tracing.
+- Added 30, 60 (default), 120 and 240 FPS options.
+- Added native resolutions and 21:9 and 32:9 ultrawide support.
+- Added a performance overlay on **F1**.
+- Added level preloading to reduce stutter, plus other performance fixes.
+
+### Menus and controls
+
+- Added in-game key rebinding, mouse settings and clickable menus.
+- Added PlayStation button prompts and an Exit to Desktop option.
+- Improved mouse navigation in menus and suit configuration.
+
+### Fixes
+
+- Fixed gameplay timing and camera jitter at high frame rates.
+- Fixed a freeze after finishing the Maggia Compound level.
+- Fixed bright screen edges when rerouting arc reactor power.
+- Fixed scrolling key labels in the pause menu.
+
+### Under the hood
+
+- Moved to ReXGlue SDK v0.16.1.
 
 ### Still being verified
 
+- Ray tracing, FSR 3 and custom suits are new, so please report issues.
 - AMD graphics hardware has not been fully verified.
-- Frame rate drops can still occur in combat and some flight views, though improved in this alpha.
+- Frame rate drops can still occur, especially during enemy spawns and explosions.
+
+## Support Iron Man Recomp
+
+Iron Man Recomp began in November 2026 as a personal passion project to bring
+the 2008 Xbox 360 version of *Iron Man* to Windows. It has since grown into a
+public community project. If you'd like to support it:
+
+- [Support NitroGear504 on Ko-fi](https://ko-fi.com/NitroGear504)
+- [Support Wastelander121 on PayPal](https://paypal.me/wastelander121)

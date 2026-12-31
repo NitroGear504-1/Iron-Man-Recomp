@@ -21,7 +21,7 @@ The project is a work in progress, aiming to develop a maintainable native rende
 </div>
 
 > [!IMPORTANT]
-> This is an experimental alpha. You need a lawfully obtained compatible copy of the game and the pinned SDK. See [Known limitations](#known-limitations) before building.
+> This is an experimental beta. You need a lawfully obtained compatible copy of the game and the pinned SDK. See [Known limitations](#known-limitations) before building.
 
 <div align="center">
 
@@ -33,7 +33,7 @@ The project is a work in progress, aiming to develop a maintainable native rende
 
 </div>
 
-## Experimental alpha.3 - Graphics, menu and control fixes
+## Experimental beta.1 - New content, graphics options and mod support
 
 The Windows x64 ZIP prepares the game locally, using your complete
 supported Xbox 360 extraction and a separately installed development
@@ -74,7 +74,7 @@ Development continues with a focus on rendering accuracy, gameplay compatibility
 
 ## Features
 
-These features describe builds from `main`. For the alpha.3 package, see the [release notes](RELEASE-NOTES.md).
+These features describe builds from `main`. For the beta.1 package, see the [release notes](RELEASE-NOTES.md).
 
 **Latest on `main`** · [PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) added [extra suit slots](#custom-suits), restored suit previews, an **F1** performance overlay and ray tracing improvements. This build also fixes mouse navigation, scrolling labels in the pause menu and bright screen edges when rerouting arc reactor power.
 
