@@ -101,6 +101,7 @@ private:
   // pixels it looked at, how many agree, for how many there is something in front of it, only
   // behind it or nothing, and how many of those that agree do so closely. From 8 on are the models of the first that are in front.
   static constexpr uint32_t kCounts = 32, kFirstWrong = 8, kMostWrong = 16;
+  static constexpr uint32_t kPutIn = 24;  // What ray_depth.hlsl has put in.
   static constexpr uint64_t kKeptFrames = 600;
   static constexpr uint64_t kStructureAlign =
       D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT;
@@ -143,7 +144,7 @@ private:
     float exposure[3];
     int32_t shift;
     float ground[3], reach, sky[3], from, sun[3], fade_end, sunlight[3];
-    uint32_t apart, sun_known, unused[3];
+    uint32_t apart, sun_known, ray_count, unused[2];
   };
   static_assert(sizeof(LightConstants) == sizeof(ShineConstants));
   static constexpr uint32_t kMemoryEntries = 1u << 20;  // Of 8 bytes.
@@ -182,7 +183,7 @@ private:
   std::atomic<bool> on_{false}, occlusion_{false}, sun_{false}, shine_{false},
       light_{false};
   ComPtr<ID3D12RootSignature> model_root_, root_;
-  ComPtr<ID3D12PipelineState> places_, rays_[2], smooth_[2], apply_, rays_sun_, apply_sun_;
+  ComPtr<ID3D12PipelineState> places_, rays_[2], smooth_[2], apply_, rays_sun_, apply_sun_, rays_depth_;
   uint32_t samples_ = 0;  // Of the picture that apply_ is for.
   // Of the reflections: the pass that finds what reflects, those with rays, and the last one.
   std::vector<D3D12_ROOT_PARAMETER> title_parameters_;
@@ -205,10 +206,13 @@ private:
   std::unordered_map<uint64_t, Kept> kept_;
   uint64_t kept_bytes_ = 0;
   std::array<ComPtr<ID3D12Resource>, 2> images_, sun_images_;  // Of half and of full size.
+  ComPtr<ID3D12Resource> whole_depth_;  // See ray_depth.hlsl.
   std::array<ComPtr<ID3D12Resource>, 2> light_images_;         // Of half size.
   ComPtr<ID3D12Resource> cutouts_;
   ComPtr<ID3D12DescriptorHeap> cutouts_view_;
   uint32_t width_ = 0, height_ = 0, view_step_ = 0;
+  ID3D12Resource *surfaces_ = nullptr;
+  uint32_t quality_ = 1;
   bool other_side_ = false;  // The pictures say that `turned` is wrong.
   ComPtr<ID3D12QueryHeap> queries_;
   double frequency_ = 1;
@@ -217,6 +221,7 @@ private:
   uint32_t sun_states_ = 0;
   struct Totals {
     uint32_t frames = 0, timed = 0, models = 0, missing = 0, built = 0, bent = 0, others = 0, lost = 0, late = 0;
+    uint64_t put_in = 0;
     std::array<uint64_t, 8> seen{};  // The last two are the ground, from above and below.
     std::array<float, 4> camera{};  // Its place, and how much of depth is the near plane.
     std::map<std::pair<uint64_t, bool>, uint32_t> wrong;
@@ -235,7 +240,15 @@ private:
   } totals_;
 
 public:
+  // What surfaces.h has found, for all passes until it is given again.
+  void Take(ID3D12Resource *surfaces) { surfaces_ = surfaces; }
   bool Possible() const { return possible_; }
+  // From 0 to 3: how many rays there are for each pixel. 1 is what was there before the setting.
+  void SetQuality(uint32_t quality) { quality_ = std::min(quality, 3u); }
+  uint32_t Quality() const { return quality_; }
+  // The light of the level by place, see ray_memory.hlsli, if it is kept, and its epoch.
+  ID3D12Resource *Memory() const { return Shine() || Light() ? memory_.Get() : nullptr; }
+  uint32_t Epoch() const { return epoch_; }
   bool On() const { return on_; }
   bool Occlusion() const { return on_ && occlusion_; }
   bool Sun() const { return on_ && sun_; }
@@ -258,7 +271,7 @@ public:
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 options{};
     D3D12_FEATURE_DATA_SHADER_MODEL model{D3D_SHADER_MODEL_6_5};
     const bool built = sizeof(kRaysPlain) > 64 && sizeof(kRaysMany) > 64 &&
-                       sizeof(kRaysSun) > 64 && sizeof(kRaysLearn) > 64 &&
+                       sizeof(kRaysSun) > 64 && sizeof(kRaysDepth) > 64 && sizeof(kRaysLearn) > 64 &&
                        sizeof(kRaysLearnMany) > 64 && sizeof(kRaysShine) > 64 &&
                        sizeof(kRaysShineMany) > 64 && sizeof(kRaysLight) > 64 &&
                        sizeof(kRaysLightMany) > 64;
@@ -310,6 +323,7 @@ public:
       pipeline.Reset();
     apply_.Reset();
     rays_sun_.Reset();
+    rays_depth_.Reset();
     apply_sun_.Reset();
     apply_light_.Reset();
     for (auto *pipelines : {&learn_, &shine_rays_, &light_rays_, &light_smooth_})
@@ -419,6 +433,24 @@ public:
   }
   // The shadows of the sun, into the alpha of `mask`, a render target of the size of the
   // picture. `depth` is a texture with the depths of the scene.
+  // Puts what moves into a copy of the depth that the title has for its shadows, and returns that.
+  ID3D12Resource *RecordDepth(ID3D12GraphicsCommandList *list, Frame &f, uint32_t &view_index,
+                              const Plan &plan, const View &view, ID3D12Resource *depth) {
+    const Constants constants = ConstantsOf(view);
+    auto *to = whole_depth_.Get();
+    list->SetComputeRootSignature(root_.Get());
+    list->SetComputeRootShaderResourceView(1, plan.scene);
+    list->SetComputeRootUnorderedAccessView(3, slots_[plan.slot].counts->GetGPUVirtualAddress());
+    Barrier(list, to, kRead, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    list->SetPipelineState(rays_depth_.Get());
+    list->SetComputeRoot32BitConstants(0, sizeof(constants) / 4, &constants, 0);
+    list->SetComputeRootDescriptorTable(
+        2, Table(f, view_index, depth, DXGI_FORMAT_R32_FLOAT, 1, nullptr, to,
+                 DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R32_FLOAT));
+    list->Dispatch((width_ + 7) / 8, (height_ + 7) / 8, 1);
+    Barrier(list, to, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kRead);
+    return to;
+  }
   void RecordSun(ID3D12GraphicsCommandList *list, Frame &f, uint32_t &view_index,
                  const Plan &plan, const View &view, ID3D12Resource *depth,
                  D3D12_CPU_DESCRIPTOR_HANDLE mask) {
@@ -470,7 +502,7 @@ public:
     constants.fade_start = 60;
     constants.fade_end = 110;
     constants.strength = 1.5f;
-    constants.rays = 8;
+    constants.rays = std::array{4u, 8u, 12u, 16u}[quality_];
     list->SetComputeRootSignature(root_.Get());
     list->SetComputeRootUnorderedAccessView(3, slot.counts->GetGPUVirtualAddress());
     const auto pass = [&](ID3D12PipelineState *pipeline, uint32_t from, uint32_t to,
@@ -622,6 +654,7 @@ public:
     constants.from = Occlusion() ? 1.2f : 0.0f;
     constants.fade_end = 400;
     constants.sun_known = sun_known;
+    constants.ray_count = std::array{3u, 6u, 10u, 16u}[quality_];
     list->SetComputeRootSignature(shine_root_.Get());
     list->SetComputeRootShaderResourceView(1, plan.scene);
     list->SetComputeRootUnorderedAccessView(3, memory_->GetGPUVirtualAddress());
@@ -670,7 +703,8 @@ public:
   void RecordShine(ID3D12GraphicsCommandList *list, Frame &f, uint32_t &view_index,
                    const Plan &plan, const View &view, const std::array<float, 3> &exposure,
                    uint64_t frame, bool learn, bool any, const Mirror &mirror, ID3D12Resource *depth,
-                   uint32_t depth_samples, ID3D12Resource *single, D3D12_CPU_DESCRIPTOR_HANDLE picture) {
+                   uint32_t depth_samples, ID3D12Resource *single, D3D12_CPU_DESCRIPTOR_HANDLE picture,
+                   D3D12_GPU_VIRTUAL_ADDRESS lights) {
     Slot &slot = slots_[plan.slot];
     constexpr auto kDepthRead = D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_DEPTH_READ | kRead);
     constexpr auto kWrite = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -713,6 +747,7 @@ public:
       list->Dispatch((constants.learn_size[0] + 7) / 8, (constants.learn_size[1] + 7) / 8, 1);
     }
     if (any) {
+      list->SetComputeRootConstantBufferView(4, lights);
       D3D12_RESOURCE_BARRIER wait{};
       wait.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
       list->ResourceBarrier(1, &wait);
@@ -821,6 +856,7 @@ private:
          << ",\"left_out\":" << double(totals_.left_out) / totals_.frames
          << ",\"sun_frames\":" << totals_.sun_timed << ",\"sun\":[" << totals_.sun[0] << ","
          << totals_.sun[1] << "," << totals_.sun[2] << "]"
+         << ",\"put_in\":" << double(totals_.put_in) / totals_.frames
          << ",\"models\":" << totals_.models / totals_.frames
          << ",\"missing\":" << double(totals_.missing) / totals_.frames
          << ",\"others\":" << double(totals_.others) / totals_.frames
@@ -883,6 +919,7 @@ private:
     std::memcpy(counts.data(), slot.ticks + 8, sizeof(counts));
     for (size_t i = 0; i < totals_.seen.size(); ++i)
       totals_.seen[i] += counts[i];
+    totals_.put_in += counts[kPutIn];
     // The camera only ever sees the ground from above.
     if (totals_.seen[7] > 2000 && totals_.seen[7] > totals_.seen[6] * 4) {
       other_side_ = !other_side_;
@@ -900,6 +937,7 @@ private:
     for (auto *images : {&images_, &sun_images_, &light_images_})
       for (auto &image : *images)
         image.Reset();
+    whole_depth_.Reset();
     cutouts_.Reset();
     cutouts_view_.Reset();
     for (auto *resource : ShineImages())
@@ -940,7 +978,7 @@ private:
   }
   void MakePipelines(uint32_t samples) {
     if (!root_) {
-      D3D12_ROOT_PARAMETER parameters[4]{};
+      D3D12_ROOT_PARAMETER parameters[5]{};
       parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
       parameters[0].Constants = {0, 0, sizeof(ModelConstants) / 4};
       parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -949,8 +987,8 @@ private:
       desc.NumParameters = 3;
       desc.pParameters = parameters;
       auto model_root = Root(desc);
-      const D3D12_DESCRIPTOR_RANGE ranges[2] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 1, 0, 0},
-                                                {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 2}};
+      const D3D12_DESCRIPTOR_RANGE ranges[2] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0},
+                                                {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 3}};
       parameters[0].Constants = {0, 0, sizeof(Constants) / 4};
       parameters[2] = {};
       parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -965,6 +1003,9 @@ private:
           {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 8}};
       parameters[0].Constants = {0, 0, sizeof(ShineConstants) / 4};
       parameters[2].DescriptorTable = {2, shine_ranges};
+      parameters[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;  // The lights of lamps.h.
+      parameters[4].Descriptor.ShaderRegister = 1;
+      desc.NumParameters = 5;
       auto shine_root = Root(desc);
       auto aim_parameters = title_parameters_;
       if (aim_parameters.size() != 10)
@@ -1008,7 +1049,7 @@ private:
       light_rays_[1] = Compute(shine_root.Get(), kRaysLightMany, sizeof(kRaysLightMany));
       for (const bool many : {false, true}) {
         const auto smooth =
-            Compile(std::string(ironman::d3d12::kLightCommon) + ironman::d3d12::kRaySurface +
+            Compile(std::string(ironman::d3d12::kLightCommon) + kSurfaceRead + ironman::d3d12::kRaySurface +
                         ironman::d3d12::kLightSmoothCS,
                     "cs_5_0", many);
         light_smooth_[many] =
@@ -1019,7 +1060,7 @@ private:
       places_ = Compute(model_root.Get(), places->GetBufferPointer(), places->GetBufferSize());
       for (const bool many : {false, true}) {
         const auto smooth =
-            Compile(std::string(ironman::d3d12::kRayCommon) + ironman::d3d12::kRaySurface +
+            Compile(std::string(ironman::d3d12::kRayCommon) + kSurfaceRead + ironman::d3d12::kRaySurface +
                         ironman::d3d12::kRaySmoothCS,
                     "cs_5_0", many);
         smooth_[many] = Compute(root.Get(), smooth->GetBufferPointer(), smooth->GetBufferSize());
@@ -1027,6 +1068,7 @@ private:
       rays_[0] = Compute(root.Get(), kRaysPlain, sizeof(kRaysPlain));
       rays_[1] = Compute(root.Get(), kRaysMany, sizeof(kRaysMany));
       rays_sun_ = Compute(root.Get(), kRaysSun, sizeof(kRaysSun));
+      rays_depth_ = Compute(root.Get(), kRaysDepth, sizeof(kRaysDepth));
       const D3D12_QUERY_HEAP_DESC queries{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kSlots * 8, 0};
       Check(device_->CreateQueryHeap(&queries, IID_PPV_ARGS(&queries_)), "Ray tracing queries");
       aim_root_ = std::move(aim_root);
@@ -1037,7 +1079,7 @@ private:
     if (apply_ && samples_ == samples)
       return;
     const auto vs = Compile(ironman::d3d12::kFullScreenVS, "vs_5_0", false);
-    const auto ps = Compile(std::string(ironman::d3d12::kRayCommon) + ironman::d3d12::kRaySurface +
+    const auto ps = Compile(std::string(ironman::d3d12::kRayCommon) + kSurfaceRead + ironman::d3d12::kRaySurface +
                                 ironman::d3d12::kRayApplyPS,
                             "ps_5_0", samples > 1);
     D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
@@ -1065,7 +1107,7 @@ private:
     ComPtr<ID3D12PipelineState> apply;
     Check(device_->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&apply)), "Ray tracing apply");
     const auto sun = Compile(
-        std::string(ironman::d3d12::kRayCommon) + ironman::d3d12::kSunApplyPS, "ps_5_0", false);
+        std::string(ironman::d3d12::kRayCommon) + kSurfaceRead + ironman::d3d12::kSunApplyPS, "ps_5_0", false);
     p.PS = {sun->GetBufferPointer(), sun->GetBufferSize()};
     blend.BlendEnable = FALSE;
     blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALPHA;
@@ -1079,7 +1121,7 @@ private:
     ComPtr<ID3D12PipelineState> apply_shine;
     Check(device_->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&apply_shine)),
           "Ray tracing apply reflections");
-    const auto light = Compile(std::string(ironman::d3d12::kLightCommon) +
+    const auto light = Compile(std::string(ironman::d3d12::kLightCommon) + kSurfaceRead +
                                    ironman::d3d12::kRaySurface + ironman::d3d12::kLightApplyPS,
                                "ps_5_0", samples > 1);
     p.PS = {light->GetBufferPointer(), light->GetBufferSize()};
@@ -1119,6 +1161,8 @@ private:
         for (auto &image : *images)
           if (image)
             f.uploads.push_back(std::move(image));
+    if ((width_ != width || height_ != height) && whole_depth_)
+      f.uploads.push_back(std::move(whole_depth_));
     if (width_ != width || height_ != height)
       for (auto *image : ShineImages())
         if (*image)
@@ -1129,6 +1173,9 @@ private:
       MakePair(images_, HalfWidth(), HalfHeight());
     if (sun_) {
       MakePair(sun_images_, width_, height_);
+      std::array<ComPtr<ID3D12Resource>, 1> whole{whole_depth_};
+      MakePair(whole, width_, height_, DXGI_FORMAT_R32_FLOAT);
+      whole_depth_ = whole[0];
       MakeCutouts();
     }
     if (shine_ || light_)
@@ -1239,7 +1286,8 @@ private:
                                     cutouts_view_->GetCPUDescriptorHandleForHeapStart());
     cutouts_ = std::move(map);
   }
-  void MakePair(std::array<ComPtr<ID3D12Resource>, 2> &images, uint32_t width, uint32_t height,
+  template <size_t Count>
+  void MakePair(std::array<ComPtr<ID3D12Resource>, Count> &images, uint32_t width, uint32_t height,
                 DXGI_FORMAT format = DXGI_FORMAT_R16G16_FLOAT) {
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -1538,20 +1586,22 @@ private:
                         {picture_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM},
                         {change, kAimFormat},
                         {sun, DXGI_FORMAT_R16G16_FLOAT},
-                        kNone, kNone, kNone, kNone}},
+                        {surfaces_, Surfaces::kFormat},
+                        kNone, kNone, kNone}},
                       depth_samples, written);
   }
   D3D12_GPU_DESCRIPTOR_HANDLE Table(Frame &f, uint32_t &view_index, ID3D12Resource *depth,
                                     DXGI_FORMAT depth_format, uint32_t depth_samples,
                                     ID3D12Resource *from, ID3D12Resource *to,
-                                    DXGI_FORMAT from_format = DXGI_FORMAT_R16G16_FLOAT) {
-    if (view_index + 3 > FrameDescriptorCount)
+                                    DXGI_FORMAT from_format = DXGI_FORMAT_R16G16_FLOAT,
+                                    DXGI_FORMAT to_format = DXGI_FORMAT_R16G16_FLOAT) {
+    if (view_index + 4 > FrameDescriptorCount)
       throw std::runtime_error("Ray tracing descriptor capacity");
     auto cpu = f.views->GetCPUDescriptorHandleForHeapStart();
     auto gpu = f.views->GetGPUDescriptorHandleForHeapStart();
     cpu.ptr += SIZE_T(view_index) * view_step_;
     gpu.ptr += UINT64(view_index) * view_step_;
-    view_index += 3;
+    view_index += 4;
     D3D12_SHADER_RESOURCE_VIEW_DESC view{};
     view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     view.Format = depth_format;
@@ -1569,8 +1619,11 @@ private:
     view.Texture2D.MipLevels = 1;
     device_->CreateShaderResourceView(from, &view, cpu);
     cpu.ptr += view_step_;
+    view.Format = Surfaces::kFormat;
+    device_->CreateShaderResourceView(surfaces_, &view, cpu);
+    cpu.ptr += view_step_;
     D3D12_UNORDERED_ACCESS_VIEW_DESC written{};
-    written.Format = DXGI_FORMAT_R16G16_FLOAT;
+    written.Format = to_format;
     written.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
     device_->CreateUnorderedAccessView(to, nullptr, &written, cpu);
     return gpu;
