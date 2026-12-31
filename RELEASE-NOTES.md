@@ -15,8 +15,10 @@ This beta adds restored content, new graphics options and custom suits.
 It contains no game files or prebuilt executables. You still need your own
 supported Xbox 360 copy, and setup builds the game on your PC.
 
-A huge thank you to **@Wastelander121**, our top contributor, whose work
+A huge thank you to **@Wastelander121**, top contributor, whose work
 made much of this release possible.
+
+Here are the changes and features that we've made since the Alpha 3 release:
 
 ### Gameplay and content
 
