@@ -14,7 +14,36 @@ local function PC04_edit(action)
   return stringTable.lookup("pcvideo:edit " .. action)
 end
 
-local function PC04_keys(self, slots, action, hit)
+-- Pause settings reuse the same seven widgets. Changing ButtonName alone
+-- does not repaint the text that was installed when the menu opened.
+local function PC17_caption(item, text, previous)
+  local row = item.self
+  if row.SetText and pcall(row.SetText,row,text) then return "SetText" end
+  -- Some row scripts expose the caption child directly. Only update text
+  -- that matches this slot's old or new action name, never the value widget.
+  local function update(child)
+    local props = child and child.properties
+    if props and (props.String == previous or props.String == text) then
+      props.String = text
+      return true
+    end
+  end
+  if type(row) == "table" then
+    for name,child in pairs(row) do
+      if child ~= row.inputEntity and (type(child) == "userdata" or type(child) == "table") then
+        local ok,found = pcall(update,child)
+        if ok and found then return tostring(name) end
+      end
+    end
+  end
+  for _,name in ipairs({"text","buttonName","buttonText","label"}) do
+    local ok,found = pcall(function() return update(item:findChild(name)) end)
+    if ok and found then return name end
+  end
+  return "unresolved"
+end
+
+local function PC04_keys(self, slots, action, hit, pausedKeys)
   local first = self.pcKeyFirst or 0
   local index = self.pcKeyIndex or 0
   local repaint = self.pcKeyFirst == nil or action == "refresh"
@@ -77,6 +106,13 @@ local function PC04_keys(self, slots, action, hit)
         item.properties.ButtonName = self.__entity.properties["ButtonName" .. i]
       end
       item:SetSettingsWidget(key)
+      if pausedKeys then
+        local old = (self.pcKeyFirst or 0) + i - 1
+        local ok,via = pcall(PC17_caption,item,stringTable.lookup(label),stringTable.lookup("sPC_BIND" .. old))
+        if i == 1 and first ~= self.pcKeyFirst then
+          stringTable.lookup("pcvideo:note KBM17 first=" .. first .. " caption=" .. tostring(via))
+        end
+      end
       local toggle = item.self.inputEntity
       if toggle and toggle.self.toggleTextChild then
         toggle.self.toggleTextChild.properties.String = PC04_edit("value " .. k)
@@ -324,7 +360,7 @@ local function PC04_poll(self, kind, pad)
         action = pad:channel(_G.Keys.PS2DX) < 0 and "left" or "right"
       end
     end
-    PC04_keys(self,slots,action,hit)
+    PC04_keys(self,slots,action,hit,kind == "pauseKeys")
     return "handled",nil
   end
   if hit and (kind == "rows" or kind == "pauseRows" or kind == "pauseList") then
