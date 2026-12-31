@@ -61,6 +61,12 @@ Here are the changes and features that we've made since the Alpha 3 release:
 - AMD graphics hardware has not been fully verified.
 - Frame rate drops can still occur, especially during enemy spawns and explosions.
 
+## Mod support and ARC Mod Manager
+
+Mod support is already built in: add custom suits in their own slots without replacing the originals. See the [custom suits guide](https://github.com/NitroGear504-1/Iron-Man-Recomp#custom-suits).
+
+**Coming later:** [ARC Mod Manager](https://github.com/NitroGear504-1/ARC-Mod-Manager), a separate tool by NitroGear504 and Wastelander121, is still in development. The prototype supports package editing, texture replacement and custom suit creation.
+
 ## Support Iron Man Recomp
 
 Iron Man Recomp began in November 2026 as a personal passion project to bring
