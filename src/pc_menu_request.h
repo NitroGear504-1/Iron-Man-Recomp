@@ -97,6 +97,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
   bool initialTitle=true, resumeTitle=false;
   bool resample=true, ready=true, titleRequested=false;
   bool missionIntro=false, hubMovie=false, hudSeen=false;
+  bool levelScene=false;  // A cutscene inside or at the end of a level.
   scene::Clip lastClip=scene::Clip::None;
   int remainingTrace=0;
   Clock::time_point busySince{}, lastMove{}, nextProbe{}, briefingClosed{}, traceEnd{};
@@ -120,7 +121,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
     screen.clear();
     rootOpen=false;
     resumeTitle=false;
-    missionIntro=hubMovie=false;
+    missionIntro=hubMovie=levelScene=false;
     scene::Watch(false);
   }
   void BeginScene(bool hub,bool mission) {
@@ -130,6 +131,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
     screen="movie";
     hubMovie=hub;
     missionIntro=mission;
+    levelScene=false;
     briefingClosed={};
     sceneEnd=Clock::now()+std::chrono::minutes(3);
     scene::Watch(missionIntro && hudSeen);
@@ -148,6 +150,14 @@ class MenuInput final : public rex::ui::IUIEventListener {
                 screen=="mission" || screen=="missionDialog")) {
         BeginScene(false,true);
         REXLOG_INFO("IronMan: KBM11 level movie input");
+      } else if(clip==scene::Clip::Scene && (screen.empty() ||
+                (screen=="native" && !initialTitle))) {
+        BeginScene(false,false);
+        levelScene=true;
+        REXLOG_INFO("IronMan: KBM11 cutscene input");
+      } else if(clip==scene::Clip::None && levelScene) {
+        // No menu follows a cutscene in the middle of a level.
+        EndScene();
       } else if(clip==scene::Clip::None && (missionIntro || hubMovie)) {
         // Discard an in-flight press before the next screen can read it.
         ClearClicks();
@@ -481,7 +491,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
     if(button==Prompt::Start || button==Prompt::Skip) {
       ClearClicks();
       if(button==Prompt::Start) titleRequested=true;
-      if(missionIntro || hubMovie) menuWheel.SkipIntro();
+      if(missionIntro || hubMovie || levelScene) menuWheel.SkipIntro();
       else if(button==Prompt::Start || screen=="intro") menuWheel.Start();
       else menuWheel.Prompt(true);
       REXLOG_INFO("IronMan: KBM09 {} {} click {} {}",screen,button==Prompt::Start?"start":"skip",position.x,position.y);
@@ -530,7 +540,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
     down={};
   }
  public:
-  explicit MenuInput(Input& input):session(input) {}
+  explicit MenuInput(Input& input,GameSettings* settings=nullptr):session(input,settings) {}
   // Input events supply low-latency motion. A sample also handles the
   // stationary cursor when a page opens or its animation unlocks input.
   void SamplePointer(float x,float y) {
@@ -712,6 +722,10 @@ class MenuInput final : public rex::ui::IUIEventListener {
     if(hubMovie) {
       if(lastClip==scene::Clip::Hub && kind!="mission" && kind!="missionDialog" &&
          kind!="pause") return "";
+      EndScene();
+    }
+    if(levelScene) {
+      if(lastClip==scene::Clip::Scene && kind!="pause") return "";
       EndScene();
     }
     // Evolution's last pad callback can arrive after LaunchLevel.
@@ -923,6 +937,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
       }
       return "1";
     }
+    if(levelScene && action=="movie") return "1";
     if(action=="movie" || ((action=="loading" || action=="level") && fromBriefing)) {
       const bool hub=screen=="main" || screen=="archive" || screen=="front";
       if(!hub && !screen.empty() && screen!="movie" && screen!="native" && !briefing)
@@ -1005,7 +1020,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
       if(screen.empty()) { InvalidatePointer(); screen="native"; }
     } else if(action=="close" || action=="play") {
       if(action=="play" && (Editing() || rootOpen)) return "0";
-      rootOpen=false;
+      rootOpen=false; levelScene=false;
       editor.Stop(); ClearClicks(); screen.clear(); refresh=false;
     } else if(action=="start") {
       screen=n==1?"pauseKeys":"frontKeys";

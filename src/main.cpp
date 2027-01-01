@@ -130,7 +130,7 @@ class IronmanApp : public rex::app::TitleApp {
         ironman::native_mouse::Enable(g_input, scale,
                                       g_input->GetSettings().mnk_invert_y.Get());
       }
-      auto controls = std::make_shared<ironman::controls::MenuInput>(*g_input);
+      auto controls = std::make_shared<ironman::controls::MenuInput>(*g_input, &game_settings_);
       ironman::controls::menu_input.store(controls);
       // Startup movies precede Sidecar's first menu. Register synchronously
       // before TitleApp::OnRun starts the title. The worker owns the guard.

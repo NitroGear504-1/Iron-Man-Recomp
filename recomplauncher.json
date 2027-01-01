@@ -50,6 +50,7620 @@
       ]
     }
   ],
+  "settings": [
+    {
+      "id": "video_resolution",
+      "label": "Resolution",
+      "group": "Display",
+      "help": "What the game renders at.",
+      "choices": [
+        {
+          "label": "Match display",
+          "set": {
+            "ironman/video_resolution": "\"auto\""
+          }
+        },
+        {
+          "label": "1280 x 720",
+          "set": {
+            "ironman/video_resolution": "\"1280x720\""
+          }
+        },
+        {
+          "label": "1600 x 900",
+          "set": {
+            "ironman/video_resolution": "\"1600x900\""
+          }
+        },
+        {
+          "label": "1920 x 1080",
+          "set": {
+            "ironman/video_resolution": "\"1920x1080\""
+          }
+        },
+        {
+          "label": "2560 x 1440",
+          "set": {
+            "ironman/video_resolution": "\"2560x1440\""
+          }
+        },
+        {
+          "label": "3840 x 2160",
+          "set": {
+            "ironman/video_resolution": "\"3840x2160\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_resolution": "\"1280x720\""
+      }
+    },
+    {
+      "id": "video_shape",
+      "label": "Aspect ratio",
+      "group": "Display",
+      "help": "Shape of the picture.",
+      "choices": [
+        {
+          "label": "Match display",
+          "set": {
+            "ironman/video_shape": "\"auto\""
+          }
+        },
+        {
+          "label": "4:3",
+          "set": {
+            "ironman/video_shape": "\"4:3\""
+          }
+        },
+        {
+          "label": "16:10",
+          "set": {
+            "ironman/video_shape": "\"16:10\""
+          }
+        },
+        {
+          "label": "16:9",
+          "set": {
+            "ironman/video_shape": "\"16:9\""
+          }
+        },
+        {
+          "label": "21:9",
+          "set": {
+            "ironman/video_shape": "\"64:27\""
+          }
+        },
+        {
+          "label": "32:9",
+          "set": {
+            "ironman/video_shape": "\"32:9\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_shape": "\"16:9\""
+      }
+    },
+    {
+      "id": "video_frame_rate",
+      "label": "Frame rate",
+      "group": "Display",
+      "help": "Most frames per second.",
+      "choices": [
+        {
+          "label": "30 FPS",
+          "set": {
+            "ironman/video_frame_rate": "\"30\""
+          }
+        },
+        {
+          "label": "60 FPS",
+          "set": {
+            "ironman/video_frame_rate": "\"60\""
+          }
+        },
+        {
+          "label": "120 FPS",
+          "set": {
+            "ironman/video_frame_rate": "\"120\""
+          }
+        },
+        {
+          "label": "240 FPS",
+          "set": {
+            "ironman/video_frame_rate": "\"240\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_frame_rate": "\"60\""
+      }
+    },
+    {
+      "id": "video_vsync",
+      "label": "V-Sync",
+      "group": "Display",
+      "help": "Wait for the display when showing a frame.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/video_vsync": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "ironman/video_vsync": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_vsync": "false"
+      }
+    },
+    {
+      "id": "video_upscaling",
+      "label": "Upscaling",
+      "group": "Graphics",
+      "help": "FSR 3 renders smaller and takes the place of anti-aliasing.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/video_upscaling": "\"none\""
+          }
+        },
+        {
+          "label": "FSR 3",
+          "set": {
+            "ironman/video_upscaling": "\"fsr3\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_upscaling": "\"none\""
+      }
+    },
+    {
+      "id": "video_upscaling_quality",
+      "label": "Upscaling quality",
+      "group": "Graphics",
+      "help": "How much smaller FSR 3 renders.",
+      "choices": [
+        {
+          "label": "Native",
+          "set": {
+            "ironman/video_upscaling_quality": "\"native\""
+          }
+        },
+        {
+          "label": "Ultra Quality",
+          "set": {
+            "ironman/video_upscaling_quality": "\"ultra\""
+          }
+        },
+        {
+          "label": "Quality",
+          "set": {
+            "ironman/video_upscaling_quality": "\"quality\""
+          }
+        },
+        {
+          "label": "Balanced",
+          "set": {
+            "ironman/video_upscaling_quality": "\"balanced\""
+          }
+        },
+        {
+          "label": "Performance",
+          "set": {
+            "ironman/video_upscaling_quality": "\"performance\""
+          }
+        },
+        {
+          "label": "Ultra Performance",
+          "set": {
+            "ironman/video_upscaling_quality": "\"ultra_performance\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_upscaling_quality": "\"quality\""
+      },
+      "when": {
+        "ironman/video_upscaling": "\"fsr3\""
+      }
+    },
+    {
+      "id": "video_antialiasing",
+      "label": "Anti-aliasing",
+      "group": "Graphics",
+      "help": "Smooths edges. MSAA costs the most.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/video_antialiasing": "\"off\""
+          }
+        },
+        {
+          "label": "FXAA",
+          "set": {
+            "ironman/video_antialiasing": "\"fxaa\""
+          }
+        },
+        {
+          "label": "SMAA",
+          "set": {
+            "ironman/video_antialiasing": "\"smaa\""
+          }
+        },
+        {
+          "label": "TAA",
+          "set": {
+            "ironman/video_antialiasing": "\"taa\""
+          }
+        },
+        {
+          "label": "MSAA 2x",
+          "set": {
+            "ironman/video_antialiasing": "\"msaa2x\""
+          }
+        },
+        {
+          "label": "MSAA 4x",
+          "set": {
+            "ironman/video_antialiasing": "\"msaa4x\""
+          }
+        },
+        {
+          "label": "MSAA 8x",
+          "set": {
+            "ironman/video_antialiasing": "\"msaa8x\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_antialiasing": "\"off\""
+      }
+    },
+    {
+      "id": "video_anisotropy",
+      "label": "Anisotropic filtering",
+      "group": "Graphics",
+      "help": "Sharpens textures seen at an angle.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/video_anisotropy": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "ironman/video_anisotropy": "2"
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "ironman/video_anisotropy": "4"
+          }
+        },
+        {
+          "label": "8x",
+          "set": {
+            "ironman/video_anisotropy": "8"
+          }
+        },
+        {
+          "label": "16x",
+          "set": {
+            "ironman/video_anisotropy": "16"
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_anisotropy": "1"
+      }
+    },
+    {
+      "id": "video_shadows",
+      "label": "Shadow resolution",
+      "group": "Graphics",
+      "help": "Higher gives cleaner shadows.",
+      "choices": [
+        {
+          "label": "Standard",
+          "set": {
+            "ironman/video_shadows": "\"standard\""
+          }
+        },
+        {
+          "label": "High",
+          "set": {
+            "ironman/video_shadows": "\"high\""
+          }
+        },
+        {
+          "label": "Ultra",
+          "set": {
+            "ironman/video_shadows": "\"ultra\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_shadows": "\"standard\""
+      }
+    },
+    {
+      "id": "video_draw_distance",
+      "label": "Draw distance",
+      "group": "Graphics",
+      "help": "How far away detail is kept.",
+      "choices": [
+        {
+          "label": "Standard",
+          "set": {
+            "ironman/video_draw_distance": "\"standard\""
+          }
+        },
+        {
+          "label": "High",
+          "set": {
+            "ironman/video_draw_distance": "\"high\""
+          }
+        },
+        {
+          "label": "Ultra",
+          "set": {
+            "ironman/video_draw_distance": "\"ultra\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_draw_distance": "\"ultra\""
+      }
+    },
+    {
+      "id": "video_sharpening",
+      "label": "Sharpening",
+      "group": "Graphics",
+      "help": "Sharpens the picture.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/video_sharpening": "\"off\""
+          }
+        },
+        {
+          "label": "Low",
+          "set": {
+            "ironman/video_sharpening": "\"low\""
+          }
+        },
+        {
+          "label": "Medium",
+          "set": {
+            "ironman/video_sharpening": "\"medium\""
+          }
+        },
+        {
+          "label": "High",
+          "set": {
+            "ironman/video_sharpening": "\"high\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_sharpening": "\"off\""
+      }
+    },
+    {
+      "id": "video_enhanced_lighting",
+      "label": "Enhanced lighting",
+      "group": "Graphics",
+      "help": "Glowing effects light up what is around them.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/video_enhanced_lighting": "\"off\""
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "ironman/video_enhanced_lighting": "\"on\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_enhanced_lighting": "\"off\""
+      }
+    },
+    {
+      "id": "video_fov_degrees",
+      "label": "Field of view",
+      "group": "Graphics",
+      "help": "In degrees. 97 is the original.",
+      "slider": {
+        "key": "ironman/video_fov_degrees",
+        "min": 80,
+        "max": 120,
+        "step": 1,
+        "format": "%d"
+      },
+      "defaults": {
+        "ironman/video_fov_degrees": "97"
+      }
+    },
+    {
+      "id": "video_brightness",
+      "label": "Brightness",
+      "group": "Graphics",
+      "help": "In percent.",
+      "slider": {
+        "key": "ironman/video_brightness",
+        "min": 50,
+        "max": 200,
+        "step": 1,
+        "format": "%d"
+      },
+      "defaults": {
+        "ironman/video_brightness": "100"
+      }
+    },
+    {
+      "id": "video_ray_tracing",
+      "label": "Ambient occlusion",
+      "group": "Ray tracing",
+      "help": "Needs a graphics card with ray tracing.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/video_ray_tracing": "\"off\""
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "ironman/video_ray_tracing": "\"occlusion\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_ray_tracing": "\"off\""
+      }
+    },
+    {
+      "id": "video_sun_shadows",
+      "label": "Sun shadows",
+      "group": "Ray tracing",
+      "help": "Needs a graphics card with ray tracing.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/video_sun_shadows": "\"off\""
+          }
+        },
+        {
+          "label": "Moving objects",
+          "set": {
+            "ironman/video_sun_shadows": "\"moving\""
+          }
+        },
+        {
+          "label": "All",
+          "set": {
+            "ironman/video_sun_shadows": "\"all\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_sun_shadows": "\"off\""
+      }
+    },
+    {
+      "id": "video_reflections",
+      "label": "Reflections",
+      "group": "Ray tracing",
+      "help": "Needs a graphics card with ray tracing.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/video_reflections": "\"off\""
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "ironman/video_reflections": "\"on\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_reflections": "\"off\""
+      }
+    },
+    {
+      "id": "video_global_illumination",
+      "label": "Global illumination",
+      "group": "Ray tracing",
+      "help": "Needs a graphics card with ray tracing.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/video_global_illumination": "\"off\""
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "ironman/video_global_illumination": "\"on\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_global_illumination": "\"off\""
+      }
+    },
+    {
+      "id": "video_ray_quality",
+      "label": "Ray quality",
+      "group": "Ray tracing",
+      "help": "Rays per pixel, also used by Enhanced lighting.",
+      "choices": [
+        {
+          "label": "Low",
+          "set": {
+            "ironman/video_ray_quality": "\"low\""
+          }
+        },
+        {
+          "label": "Medium",
+          "set": {
+            "ironman/video_ray_quality": "\"medium\""
+          }
+        },
+        {
+          "label": "High",
+          "set": {
+            "ironman/video_ray_quality": "\"high\""
+          }
+        },
+        {
+          "label": "Ultra",
+          "set": {
+            "ironman/video_ray_quality": "\"ultra\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/video_ray_quality": "\"medium\""
+      }
+    },
+    {
+      "id": "button_icons",
+      "label": "Button icons",
+      "group": "Interface",
+      "help": "Button prompts in menus and the HUD.",
+      "choices": [
+        {
+          "label": "Xbox",
+          "set": {
+            "ironman/button_icons": "\"xbox\""
+          }
+        },
+        {
+          "label": "PlayStation",
+          "set": {
+            "ironman/button_icons": "\"playstation\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/button_icons": "\"xbox\""
+      }
+    },
+    {
+      "id": "pc_mouse_speed",
+      "label": "Mouse speed",
+      "group": "Mouse",
+      "help": "How fast the mouse turns the view.",
+      "choices": [
+        {
+          "label": "0.25x",
+          "set": {
+            "ironman/pc_mouse_speed": "\"0.25\""
+          }
+        },
+        {
+          "label": "0.5x",
+          "set": {
+            "ironman/pc_mouse_speed": "\"0.5\""
+          }
+        },
+        {
+          "label": "0.75x",
+          "set": {
+            "ironman/pc_mouse_speed": "\"0.75\""
+          }
+        },
+        {
+          "label": "1x",
+          "set": {
+            "ironman/pc_mouse_speed": "\"1\""
+          }
+        },
+        {
+          "label": "1.25x",
+          "set": {
+            "ironman/pc_mouse_speed": "\"1.25\""
+          }
+        },
+        {
+          "label": "1.5x",
+          "set": {
+            "ironman/pc_mouse_speed": "\"1.5\""
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "ironman/pc_mouse_speed": "\"2\""
+          }
+        },
+        {
+          "label": "2.5x",
+          "set": {
+            "ironman/pc_mouse_speed": "\"2.5\""
+          }
+        },
+        {
+          "label": "3x",
+          "set": {
+            "ironman/pc_mouse_speed": "\"3\""
+          }
+        },
+        {
+          "label": "4x",
+          "set": {
+            "ironman/pc_mouse_speed": "\"4\""
+          }
+        },
+        {
+          "label": "5x",
+          "set": {
+            "ironman/pc_mouse_speed": "\"5\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_mouse_speed": "\"1\""
+      }
+    },
+    {
+      "id": "pc_mouse_invert",
+      "label": "Invert Y axis",
+      "group": "Mouse",
+      "help": "Moving the mouse up looks down.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/pc_mouse_invert": "\"0\""
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "ironman/pc_mouse_invert": "\"1\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_mouse_invert": "\"0\""
+      }
+    },
+    {
+      "id": "pc_key_lstick_up",
+      "label": "Move forward",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_lstick_up": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_lstick_up": "\"87\""
+      }
+    },
+    {
+      "id": "pc_key_lstick_down",
+      "label": "Move back",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_lstick_down": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_lstick_down": "\"83\""
+      }
+    },
+    {
+      "id": "pc_key_lstick_left",
+      "label": "Move left",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_lstick_left": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_lstick_left": "\"65\""
+      }
+    },
+    {
+      "id": "pc_key_lstick_right",
+      "label": "Move right",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_lstick_right": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_lstick_right": "\"68\""
+      }
+    },
+    {
+      "id": "pc_key_lstick_press",
+      "label": "Left stick press",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_lstick_press": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_lstick_press": "\"70\""
+      }
+    },
+    {
+      "id": "pc_key_rstick_press",
+      "label": "Right stick press",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_rstick_press": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_rstick_press": "\"71\""
+      }
+    },
+    {
+      "id": "pc_key_dpad_up",
+      "label": "D-pad up",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_dpad_up": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_dpad_up": "\"38\""
+      }
+    },
+    {
+      "id": "pc_key_dpad_down",
+      "label": "D-pad down",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_dpad_down": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_dpad_down": "\"40\""
+      }
+    },
+    {
+      "id": "pc_key_dpad_left",
+      "label": "D-pad left",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_dpad_left": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_dpad_left": "\"37\""
+      }
+    },
+    {
+      "id": "pc_key_dpad_right",
+      "label": "D-pad right",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_dpad_right": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_dpad_right": "\"39\""
+      }
+    },
+    {
+      "id": "pc_key_a",
+      "label": "A / Select",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_a": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_a": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_a": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_a": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_a": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_a": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_a": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_a": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_a": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_a": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_a": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_a": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_a": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_a": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_a": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_a": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_a": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_a": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_a": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_a": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_a": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_a": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_a": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_a": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_a": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_a": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_a": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_a": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_a": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_a": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_a": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_a": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_a": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_a": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_a": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_a": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_a": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_a": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_a": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_a": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_a": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_a": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_a": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_a": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_a": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_a": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_a": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_a": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_a": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_a": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_a": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_a": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_a": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_a": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_a": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_a": "\"32\""
+      }
+    },
+    {
+      "id": "pc_key_b",
+      "label": "B / Cancel",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_b": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_b": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_b": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_b": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_b": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_b": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_b": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_b": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_b": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_b": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_b": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_b": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_b": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_b": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_b": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_b": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_b": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_b": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_b": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_b": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_b": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_b": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_b": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_b": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_b": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_b": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_b": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_b": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_b": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_b": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_b": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_b": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_b": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_b": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_b": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_b": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_b": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_b": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_b": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_b": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_b": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_b": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_b": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_b": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_b": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_b": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_b": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_b": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_b": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_b": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_b": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_b": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_b": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_b": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_b": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_b": "\"27\""
+      }
+    },
+    {
+      "id": "pc_key_x",
+      "label": "X button",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_x": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_x": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_x": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_x": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_x": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_x": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_x": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_x": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_x": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_x": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_x": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_x": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_x": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_x": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_x": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_x": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_x": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_x": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_x": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_x": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_x": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_x": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_x": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_x": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_x": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_x": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_x": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_x": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_x": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_x": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_x": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_x": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_x": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_x": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_x": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_x": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_x": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_x": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_x": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_x": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_x": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_x": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_x": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_x": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_x": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_x": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_x": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_x": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_x": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_x": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_x": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_x": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_x": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_x": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_x": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_x": "\"88\""
+      }
+    },
+    {
+      "id": "pc_key_y",
+      "label": "Y button",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_y": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_y": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_y": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_y": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_y": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_y": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_y": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_y": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_y": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_y": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_y": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_y": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_y": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_y": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_y": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_y": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_y": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_y": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_y": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_y": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_y": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_y": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_y": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_y": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_y": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_y": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_y": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_y": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_y": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_y": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_y": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_y": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_y": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_y": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_y": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_y": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_y": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_y": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_y": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_y": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_y": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_y": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_y": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_y": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_y": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_y": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_y": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_y": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_y": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_y": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_y": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_y": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_y": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_y": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_y": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_y": "\"89\""
+      }
+    },
+    {
+      "id": "pc_key_left_shoulder",
+      "label": "Left bumper",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_left_shoulder": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_left_shoulder": "\"81\""
+      }
+    },
+    {
+      "id": "pc_key_right_shoulder",
+      "label": "Right bumper",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_right_shoulder": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_right_shoulder": "\"69\""
+      }
+    },
+    {
+      "id": "pc_key_left_trigger",
+      "label": "LT (also right mouse)",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_left_trigger": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_left_trigger": "\"90\""
+      }
+    },
+    {
+      "id": "pc_key_right_trigger",
+      "label": "RT (also left mouse)",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_right_trigger": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_right_trigger": "\"67\""
+      }
+    },
+    {
+      "id": "pc_key_back",
+      "label": "Back",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_back": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_back": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_back": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_back": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_back": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_back": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_back": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_back": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_back": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_back": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_back": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_back": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_back": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_back": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_back": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_back": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_back": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_back": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_back": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_back": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_back": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_back": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_back": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_back": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_back": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_back": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_back": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_back": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_back": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_back": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_back": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_back": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_back": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_back": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_back": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_back": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_back": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_back": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_back": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_back": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_back": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_back": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_back": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_back": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_back": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_back": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_back": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_back": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_back": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_back": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_back": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_back": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_back": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_back": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_back": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_back": "\"9\""
+      }
+    },
+    {
+      "id": "pc_key_start",
+      "label": "Start",
+      "group": "Key bindings",
+      "help": "If another action uses the key, the two swap.",
+      "choices": [
+        {
+          "label": "A",
+          "set": {
+            "ironman/pc_key_start": "\"65\""
+          }
+        },
+        {
+          "label": "B",
+          "set": {
+            "ironman/pc_key_start": "\"66\""
+          }
+        },
+        {
+          "label": "C",
+          "set": {
+            "ironman/pc_key_start": "\"67\""
+          }
+        },
+        {
+          "label": "D",
+          "set": {
+            "ironman/pc_key_start": "\"68\""
+          }
+        },
+        {
+          "label": "E",
+          "set": {
+            "ironman/pc_key_start": "\"69\""
+          }
+        },
+        {
+          "label": "F",
+          "set": {
+            "ironman/pc_key_start": "\"70\""
+          }
+        },
+        {
+          "label": "G",
+          "set": {
+            "ironman/pc_key_start": "\"71\""
+          }
+        },
+        {
+          "label": "H",
+          "set": {
+            "ironman/pc_key_start": "\"72\""
+          }
+        },
+        {
+          "label": "I",
+          "set": {
+            "ironman/pc_key_start": "\"73\""
+          }
+        },
+        {
+          "label": "J",
+          "set": {
+            "ironman/pc_key_start": "\"74\""
+          }
+        },
+        {
+          "label": "K",
+          "set": {
+            "ironman/pc_key_start": "\"75\""
+          }
+        },
+        {
+          "label": "L",
+          "set": {
+            "ironman/pc_key_start": "\"76\""
+          }
+        },
+        {
+          "label": "M",
+          "set": {
+            "ironman/pc_key_start": "\"77\""
+          }
+        },
+        {
+          "label": "N",
+          "set": {
+            "ironman/pc_key_start": "\"78\""
+          }
+        },
+        {
+          "label": "O",
+          "set": {
+            "ironman/pc_key_start": "\"79\""
+          }
+        },
+        {
+          "label": "P",
+          "set": {
+            "ironman/pc_key_start": "\"80\""
+          }
+        },
+        {
+          "label": "Q",
+          "set": {
+            "ironman/pc_key_start": "\"81\""
+          }
+        },
+        {
+          "label": "R",
+          "set": {
+            "ironman/pc_key_start": "\"82\""
+          }
+        },
+        {
+          "label": "S",
+          "set": {
+            "ironman/pc_key_start": "\"83\""
+          }
+        },
+        {
+          "label": "T",
+          "set": {
+            "ironman/pc_key_start": "\"84\""
+          }
+        },
+        {
+          "label": "U",
+          "set": {
+            "ironman/pc_key_start": "\"85\""
+          }
+        },
+        {
+          "label": "V",
+          "set": {
+            "ironman/pc_key_start": "\"86\""
+          }
+        },
+        {
+          "label": "W",
+          "set": {
+            "ironman/pc_key_start": "\"87\""
+          }
+        },
+        {
+          "label": "X",
+          "set": {
+            "ironman/pc_key_start": "\"88\""
+          }
+        },
+        {
+          "label": "Y",
+          "set": {
+            "ironman/pc_key_start": "\"89\""
+          }
+        },
+        {
+          "label": "Z",
+          "set": {
+            "ironman/pc_key_start": "\"90\""
+          }
+        },
+        {
+          "label": "0",
+          "set": {
+            "ironman/pc_key_start": "\"48\""
+          }
+        },
+        {
+          "label": "1",
+          "set": {
+            "ironman/pc_key_start": "\"49\""
+          }
+        },
+        {
+          "label": "2",
+          "set": {
+            "ironman/pc_key_start": "\"50\""
+          }
+        },
+        {
+          "label": "3",
+          "set": {
+            "ironman/pc_key_start": "\"51\""
+          }
+        },
+        {
+          "label": "4",
+          "set": {
+            "ironman/pc_key_start": "\"52\""
+          }
+        },
+        {
+          "label": "5",
+          "set": {
+            "ironman/pc_key_start": "\"53\""
+          }
+        },
+        {
+          "label": "6",
+          "set": {
+            "ironman/pc_key_start": "\"54\""
+          }
+        },
+        {
+          "label": "7",
+          "set": {
+            "ironman/pc_key_start": "\"55\""
+          }
+        },
+        {
+          "label": "8",
+          "set": {
+            "ironman/pc_key_start": "\"56\""
+          }
+        },
+        {
+          "label": "9",
+          "set": {
+            "ironman/pc_key_start": "\"57\""
+          }
+        },
+        {
+          "label": "Space",
+          "set": {
+            "ironman/pc_key_start": "\"32\""
+          }
+        },
+        {
+          "label": "Enter",
+          "set": {
+            "ironman/pc_key_start": "\"13\""
+          }
+        },
+        {
+          "label": "Esc",
+          "set": {
+            "ironman/pc_key_start": "\"27\""
+          }
+        },
+        {
+          "label": "Tab",
+          "set": {
+            "ironman/pc_key_start": "\"9\""
+          }
+        },
+        {
+          "label": "Backspace",
+          "set": {
+            "ironman/pc_key_start": "\"8\""
+          }
+        },
+        {
+          "label": "Left arrow",
+          "set": {
+            "ironman/pc_key_start": "\"37\""
+          }
+        },
+        {
+          "label": "Up arrow",
+          "set": {
+            "ironman/pc_key_start": "\"38\""
+          }
+        },
+        {
+          "label": "Right arrow",
+          "set": {
+            "ironman/pc_key_start": "\"39\""
+          }
+        },
+        {
+          "label": "Down arrow",
+          "set": {
+            "ironman/pc_key_start": "\"40\""
+          }
+        },
+        {
+          "label": "Left Shift",
+          "set": {
+            "ironman/pc_key_start": "\"160\""
+          }
+        },
+        {
+          "label": "Right Shift",
+          "set": {
+            "ironman/pc_key_start": "\"161\""
+          }
+        },
+        {
+          "label": "Left Ctrl",
+          "set": {
+            "ironman/pc_key_start": "\"162\""
+          }
+        },
+        {
+          "label": "Right Ctrl",
+          "set": {
+            "ironman/pc_key_start": "\"163\""
+          }
+        },
+        {
+          "label": "Home",
+          "set": {
+            "ironman/pc_key_start": "\"36\""
+          }
+        },
+        {
+          "label": "End",
+          "set": {
+            "ironman/pc_key_start": "\"35\""
+          }
+        },
+        {
+          "label": "Page Up",
+          "set": {
+            "ironman/pc_key_start": "\"33\""
+          }
+        },
+        {
+          "label": "Page Down",
+          "set": {
+            "ironman/pc_key_start": "\"34\""
+          }
+        },
+        {
+          "label": "Insert",
+          "set": {
+            "ironman/pc_key_start": "\"45\""
+          }
+        },
+        {
+          "label": "Delete",
+          "set": {
+            "ironman/pc_key_start": "\"46\""
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/pc_key_start": "\"13\""
+      }
+    },
+    {
+      "id": "cheat_health",
+      "label": "Unlimited health",
+      "group": "Cheats",
+      "help": "Hits take no health.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/cheat_health": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "ironman/cheat_health": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/cheat_health": "false"
+      }
+    },
+    {
+      "id": "cheat_energy",
+      "label": "Unlimited energy",
+      "group": "Cheats",
+      "help": "Energy is always full.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/cheat_energy": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "ironman/cheat_energy": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/cheat_energy": "false"
+      }
+    },
+    {
+      "id": "cheat_reload",
+      "label": "Instant missile reload",
+      "group": "Cheats",
+      "help": "Missiles need no time to reload.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "ironman/cheat_reload": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "ironman/cheat_reload": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "ironman/cheat_reload": "false"
+      }
+    }
+  ],
   "folders": {
     "game": [
       {
@@ -72,5 +7686,11 @@
         "d3d12": "12_0"
       }
     }
-  }
+  },
+  "groups": [
+    {
+      "id": "Key bindings",
+      "advanced": true
+    }
+  ]
 }

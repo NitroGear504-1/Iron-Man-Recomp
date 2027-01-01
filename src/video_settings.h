@@ -72,6 +72,29 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(bool, cheat_health, false, "Settings > Cheats: hits take no health");
   REX_SETTING(bool, cheat_energy, false, "Settings > Cheats: energy is always full");
   REX_SETTING(bool, cheat_reload, false, "Settings > Cheats: missiles need no time to reload");
+  // Empty: IronMan.controls or the default. Also set from RecompLauncher.
+  REX_SETTING(std::string, pc_mouse_speed, "", "Mouse look speed, 1 is normal");
+  REX_SETTING(std::string, pc_mouse_invert, "", "1 inverts the mouse Y axis");
+  REX_SETTING(std::string, pc_key_lstick_up, "", "Virtual key code for lstick_up");
+  REX_SETTING(std::string, pc_key_lstick_down, "", "Virtual key code for lstick_down");
+  REX_SETTING(std::string, pc_key_lstick_left, "", "Virtual key code for lstick_left");
+  REX_SETTING(std::string, pc_key_lstick_right, "", "Virtual key code for lstick_right");
+  REX_SETTING(std::string, pc_key_lstick_press, "", "Virtual key code for lstick_press");
+  REX_SETTING(std::string, pc_key_rstick_press, "", "Virtual key code for rstick_press");
+  REX_SETTING(std::string, pc_key_dpad_up, "", "Virtual key code for dpad_up");
+  REX_SETTING(std::string, pc_key_dpad_down, "", "Virtual key code for dpad_down");
+  REX_SETTING(std::string, pc_key_dpad_left, "", "Virtual key code for dpad_left");
+  REX_SETTING(std::string, pc_key_dpad_right, "", "Virtual key code for dpad_right");
+  REX_SETTING(std::string, pc_key_a, "", "Virtual key code for a");
+  REX_SETTING(std::string, pc_key_b, "", "Virtual key code for b");
+  REX_SETTING(std::string, pc_key_x, "", "Virtual key code for x");
+  REX_SETTING(std::string, pc_key_y, "", "Virtual key code for y");
+  REX_SETTING(std::string, pc_key_left_shoulder, "", "Virtual key code for left_shoulder");
+  REX_SETTING(std::string, pc_key_right_shoulder, "", "Virtual key code for right_shoulder");
+  REX_SETTING(std::string, pc_key_left_trigger, "", "Virtual key code for left_trigger");
+  REX_SETTING(std::string, pc_key_right_trigger, "", "Virtual key code for right_trigger");
+  REX_SETTING(std::string, pc_key_back, "", "Virtual key code for back");
+  REX_SETTING(std::string, pc_key_start, "", "Virtual key code for start");
   // The save game of the title has no place for these.
   REX_SETTING(std::string, suit, "none",
               "The boss suit that is worn in place of the suit that the save game names",

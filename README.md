@@ -194,6 +194,8 @@ To disable a suit, prefix its folder name with `_` and restart. If a save used t
 
 Open **Settings** from the main menu or pause menu.
 
+In RecompLauncher, the video, graphics, ray tracing button icon, mouse, key binding and cheat settings are also on the game's page. Key bindings are under the advanced options.
+
 | Menu | Options |
 | --- | --- |
 | **Video** | Resolution, aspect ratio, frame rate, V-Sync, field of view, sharpening and brightness |
@@ -210,6 +212,7 @@ For **AMD FSR 3**, set **Upscaling** to **FSR3** and choose an **Upscaling Quali
 
 Open **Settings → Keyboard & Mouse** from the main menu or pause menu to change the 20 bindings, mouse speed and Y-axis inversion.
 
+- **Skip a cutscene** by clicking during a level intro, boss scene or ending.
 - **Navigate menus** by moving the pointer over a row or scrolling the wheel. The main menu selection bar follows the pointer vertically. In the pause menu, action names scroll with their assigned keys.
 - **Choose a suit** by hovering over its row to update the preview, then clicking to select it. In Suit Configuration, click **A** to select, **X** to upgrade or **B** to go back. When a dialog opens, click its visible **OK**, **Yes** or **No** prompt.
 

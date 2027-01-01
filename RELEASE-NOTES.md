@@ -43,6 +43,8 @@ Here are the changes and features that we've made since the Alpha 3 release:
 - Added in-game key rebinding, mouse settings and clickable menus.
 - Added PlayStation button prompts and an Exit to Desktop option.
 - Improved mouse navigation in menus and suit configuration.
+- Added video, graphics, mouse, key binding and cheat settings to the game's
+  page in RecompLauncher.
 
 ### Fixes
 
@@ -50,6 +52,7 @@ Here are the changes and features that we've made since the Alpha 3 release:
 - Fixed a freeze after finishing the Maggia Compound level.
 - Fixed bright screen edges when rerouting arc reactor power.
 - Fixed scrolling key labels in the pause menu.
+- Fixed boss and ending cutscenes not skipping on a mouse click.
 
 ### Under the hood
 
@@ -57,6 +60,8 @@ Here are the changes and features that we've made since the Alpha 3 release:
 
 ### Still being verified
 
+- The save prompt shown when there is no save data may not respond to mouse
+  clicks. Use a controller or the keyboard there.
 - Ray tracing, FSR 3 and custom suits are new, so please report issues.
 - AMD graphics hardware has not been fully verified.
 - Frame rate drops can still occur, especially during enemy spawns and explosions.

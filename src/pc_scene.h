@@ -6,9 +6,9 @@
 
 namespace ironman::controls::scene {
 // The front end stays alive under HUB movies. In the level, ui_hud can
-// already exist while an intro is still playing. Only track these two
-// families of title streams. Menu backgrounds and suit previews also use SFD.
-enum class Clip : uint32_t { None, Hub, Intro };
+// already exist while an intro is still playing. Only track the HUB movies,
+// level intros and the cutscenes inside and at the end of a level. Menu backgrounds and suit previews also use SFD.
+enum class Clip : uint32_t { None, Hub, Intro, Scene };
 inline Clip Classify(std::string_view path) {
   const auto slash=path.find_last_of("/\\");
   if(slash!=path.npos) path.remove_prefix(slash+1);
@@ -21,13 +21,24 @@ inline Clip Classify(std::string_view path) {
   std::string_view name(lower,path.size());
   if(name=="hub_09and10.sfd") return Clip::Hub;
   const bool hub=name.starts_with("hub_") && name.ends_with(".sfd");
-  const bool intro=name.starts_with("igcscene") && name.ends_with("_intro.sfd");
-  if(!hub && !intro) return Clip::None;
+  const bool level=name.starts_with("igcscene") && name.ends_with(".sfd");
+  if(!hub && !level) return Clip::None;
   name.remove_prefix(hub ? 4 : 8);
-  name.remove_suffix(hub ? 4 : 10);
+  name.remove_suffix(4);
+  std::string_view kind;
+  if(level) {
+    const auto split=name.find('_');
+    if(split==name.npos) return Clip::None;
+    kind=name.substr(split+1);
+    name=name.substr(0,split);
+  }
   if(name.empty() || name.size()>2 || name.find_first_not_of("0123456789")!=name.npos)
     return Clip::None;
-  return hub ? Clip::Hub : Clip::Intro;
+  if(hub) return Clip::Hub;
+  if(kind=="intro") return Clip::Intro;
+  if(kind=="boss" || kind=="outro" || kind=="hero" || kind=="outro_hero" ||
+     kind=="lasertower") return Clip::Scene;
+  return Clip::None;
 }
 
 // One foreground clip. The guest handle and phase travel together so
