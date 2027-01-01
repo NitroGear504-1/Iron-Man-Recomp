@@ -4,6 +4,14 @@
 
 </div>
 
+## Regarding the Beta.1 Release
+
+The current build still has a few bugs that need to be addressed, along with settings that haven't been integrated into RecompLauncher's settings tab yet.
+
+The public release is expected to be uploaded in around 5 hours, assuming no major issues arise during testing.
+
+Thank you for your patience, and Happy New Year!
+
 # Iron Man Recomp
 
 **Recompiling the 2008 Xbox 360 title for Windows, with a native Direct3D 12 renderer and PC-focused controls.**
