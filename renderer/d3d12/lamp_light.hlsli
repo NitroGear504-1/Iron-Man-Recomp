@@ -1,23 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// How a light of lamp_list.hlsli gets to a place, and which way that faces. For shaders with
+// Which way a place faces that gets the lights of lamp_list.hlsli. For shaders with
 // surface_read.hlsli.
-float3 LightFrom(Lamp lamp, float3 place, out float3 to_light) {
-  float3 along = lamp.to - lamp.from;
-  float part = saturate(dot(place - lamp.from, along) / max(dot(along, along), 1e-6));
-  to_light = lamp.from + along * part - place;
-  float off = length(to_light);
-  float strength = saturate(1 - off / lamp.radius);
-  strength *= strength;
-  if (lamp.narrow > -1)
-    strength *= smoothstep(lamp.narrow, 1, dot(-to_light / max(off, 1e-4), lamp.way));
-  return lamp.color * strength;
-}
-// What is right at the light is lit from all sides, as by the glow around it.
-float Facing(float3 normal, float3 to_light) {
-  float off = length(to_light);
-  return saturate(lerp(dot(normal, to_light / max(off, 1e-4)), 1,
-                       0.15 + 0.35 * saturate(1 - off * 2)));
-}
 // The step to the neighbor that is on the same surface: the one with the smaller change.
 float3 StepOf(int2 pixel, int2 way, float3 middle) {
   float ahead = DepthAt(pixel + way), behind = DepthAt(pixel - way);

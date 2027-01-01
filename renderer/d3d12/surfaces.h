@@ -22,10 +22,12 @@ public:
       return false;
     try {
       MakePipelines(rays_possible);
-      if (width_ != width || height_ != height)
+      if (room_width_ != RoomWidth() || room_height_ != RoomHeight())
         for (auto &image : images_)
           if (image)
             f.uploads.push_back(std::move(image));
+      room_width_ = RoomWidth();
+      room_height_ = RoomHeight();
       width_ = width;
       height_ = height;
       for (auto &image : images_)
@@ -105,16 +107,14 @@ private:
       return;
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    desc.Width = (width_ + 1) / 2;
-    desc.Height = (height_ + 1) / 2;
+    desc.Width = (room_width_ + 1) / 2;
+    desc.Height = (room_height_ + 1) / 2;
     desc.DepthOrArraySize = 1;
     desc.MipLevels = 1;
     desc.SampleDesc.Count = 1;
     desc.Format = kFormat;
     desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-    const auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
-    Check(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, kRead, nullptr,
-                                           IID_PPV_ARGS(&image)),
+    Check(MakeTarget(device_.Get(), desc, kRead, nullptr, IID_PPV_ARGS(&image)),
           "Image for surfaces");
   }
   // The depth and the image from before, and the one that is written.
@@ -208,5 +208,6 @@ private:
   std::array<ComPtr<ID3D12PipelineState>, 4> smooth_;
   std::array<ComPtr<ID3D12Resource>, 2> images_;
   uint32_t width_ = 0, height_ = 0, view_step_ = 0;
+  uint32_t room_width_ = 0, room_height_ = 0;  // See RoomWidth.
   bool failed_ = false;
 };

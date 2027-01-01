@@ -14,7 +14,7 @@ float3 ExactPlaceOf(int2 pixel, float z) {
   ray.TMin = max(away * 0.94 - 0.02, 0);
   ray.TMax = away * 1.06 + 0.02;
   RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
-  query.TraceRayInline(world, RAY_FLAG_NONE, 0xff, ray);
+  query.TraceRayInline(world, RAY_FLAG_NONE, 3, ray);
   float rounding = 0.003 * away + 0.01;
   float least = 0.015 * away + 0.05, found = away;
   exact_kind = 3;

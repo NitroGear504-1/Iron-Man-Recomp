@@ -12,6 +12,8 @@ namespace ironman::held_direction {
 
 inline std::atomic<int64_t> allowed_until{0};  // In milliseconds of the steady clock.
 
+inline std::atomic<int64_t> held_since{0};     // The same, or 0 while none is held.
+
 inline int64_t Now() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::steady_clock::now().time_since_epoch())
@@ -20,6 +22,12 @@ inline int64_t Now() {
 
 // Each step of the slider allows the next ones, so this ends by itself when it is left.
 inline void Allow() { allowed_until.store(Now() + 700, std::memory_order_relaxed); }
+
+// How far a step of a long slider goes. By one, until left or right was held for a while.
+inline int Stride() {
+  const int64_t since = held_since.load(std::memory_order_relaxed);
+  return since && Now() - since > 1500 ? 5 : 1;
+}
 
 // Changes what the title is told of a controller. `user` is 0 to 3.
 inline void Apply(uint32_t user, rex::xam::X_INPUT_STATE& state, int64_t now) {
@@ -45,6 +53,7 @@ inline void Apply(uint32_t user, rex::xam::X_INPUT_STATE& state, int64_t now) {
   if (direction != held.direction) {
     held.direction = direction;
     held.since = now;
+    held_since.store(direction ? now : 0, std::memory_order_relaxed);
   }
   bool released = false;
   if (repeats && now - held.since >= kWait) {

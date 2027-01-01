@@ -11,6 +11,8 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <map>
+#include <memory>
 #include <charconv>
 #include <cstddef>
 #include <cstdlib>
@@ -19,6 +21,8 @@
 #include <fstream>
 #include <unordered_map>
 #include <unordered_set>
+#include <mutex>
+#include <thread>
 
 #include <imgui.h>
 #include <rex/settings_registry.h>
@@ -34,6 +38,7 @@
 #include "gpu_draw.h"
 #include "index_range.h"
 #include "repeated_draw.h"
+#include "shader_library.h"
 #include "shader_constants.h"
 #include "uniform_depth_shader.h"
 
@@ -41,6 +46,7 @@ namespace rex::gpu::null {
 namespace {
 // One of Settings > Ray Tracing.
 std::atomic<bool> rays_on{false};
+std::atomic<bool> unlit_on{false};  // Settings > Ray Tracing > Path Tracing.
 std::atomic<bool> glows_on{false};  // Settings > Graphics > Enhanced Lighting.
 // Of the constants that bend an object: terrainMorph in c63, instanceParams in c91,
 // terrainScale in c95 and the bones from c110. 0 if its shader has none of them.
@@ -73,6 +79,245 @@ struct CaptureShader final : DXBCShader {
   }
   std::optional<bool> depth_position_passthrough;
 };
+// A name for a shader of the title in the form that a draw needs.
+uint64_t ShaderKey(uint64_t hash, uint64_t modification) {
+  return hash ^ (modification * 0x9e3779b97f4a7c15ull);
+}
+// The translator of all shaders, so that those made ahead are the same.
+struct GuestTranslator : DXBCShaderTranslator {
+  explicit GuestTranslator(const XenosSettings &settings)
+      : DXBCShaderTranslator(
+            settings, kOptions, GraphicsProvider::GPUVendorID::kNvidia, false, false, true, true,
+            // Keeps the title's pixel coordinates in guest pixels at any size. With a factor over
+            // 1 the shaders have code for that, and Prepare-Runtime lets it read the real ones.
+            2, 2) {}
+  static inline const DXBCOptions kOptions{};
+};
+
+// A shader as the folder `known` has it, see pipeline_cache.h: this and the microcode.
+struct KeptShader {
+  uint64_t modification = 0, hash = 0;
+  uint32_t vertex = 0, words = 0;
+};
+void KeepShader(const Shader &shader, uint64_t modification) {
+  const auto &code = shader.GetUcodeData();
+  const KeptShader kept{modification, shader.GetUcodeDataHash(),
+                        shader.GetType() == xenos::ShaderType::kVertex, uint32_t(code.size())};
+  std::vector<uint8_t> bytes(sizeof(kept) + code.size() * 4);
+  std::memcpy(bytes.data(), &kept, sizeof(kept));
+  std::memcpy(bytes.data() + sizeof(kept), code.data(), code.size() * 4);
+  IronManKeepShader(ShaderKey(kept.hash, modification), bytes.data(), bytes.size());
+}
+// One that is to be translated.
+struct PlannedShader {
+  std::vector<u32> code;  // As this computer has its numbers.
+  uint64_t hash = 0, modification = 0;
+  bool vertex = false;
+  uint64_t Key() const { return ShaderKey(hash, modification); }
+};
+bool ReadKept(uint64_t key, PlannedShader &to) {
+  std::vector<uint8_t> bytes(IronManKeptShader(key, nullptr, 0));
+  KeptShader kept;
+  if (bytes.size() <= sizeof(kept) ||
+      IronManKeptShader(key, bytes.data(), bytes.size()) != bytes.size())
+    return false;
+  std::memcpy(&kept, bytes.data(), sizeof(kept));
+  if (bytes.size() != sizeof(kept) + size_t(kept.words) * 4)
+    return false;
+  to.code.resize(kept.words);
+  std::memcpy(to.code.data(), bytes.data() + sizeof(kept), size_t(kept.words) * 4);
+  to.hash = kept.hash;
+  to.modification = kept.modification;
+  to.vertex = kept.vertex != 0;
+  return to.Key() == key;
+}
+std::vector<uint8_t> ReadStart(const std::filesystem::path &path, size_t most) {
+  std::ifstream file(path, std::ios::binary | std::ios::ate);
+  std::vector<uint8_t> bytes;
+  if (!file || file.tellg() <= 0)
+    return bytes;
+  bytes.resize(std::min(most, size_t(file.tellg())));
+  file.seekg(0);
+  if (!file.read(reinterpret_cast<char *>(bytes.data()), std::streamsize(bytes.size())))
+    bytes.clear();
+  return bytes;
+}
+// Makes the pipelines of all levels before the first frame. Otherwise each costs a pause of up to
+// a fifth of a second where something is first drawn with it. What the title drew with in earlier
+// runs is known. The rest comes from its packages, with a guess at how it will draw. All of it
+// stays on disk, so this has nothing to do from the second start on.
+void PrepareShaders(const XenosSettings &settings) {
+  const auto option = rex::platform::GetEnvironmentValue("IRONMAN_PREPARE_SHADERS");
+  if (option && *option == "0")
+    return;
+  using Clock = std::chrono::steady_clock;
+  const auto start = Clock::now();
+  struct Job {
+    IronManPipeline pipeline;
+    std::shared_ptr<const PlannedShader> vertex, pixel;
+  };
+  std::vector<Job> jobs;
+  std::unordered_set<uint64_t> planned;
+  std::vector<IronManPipeline> missing(IronManMissingPipelines(nullptr, 0));
+  missing.resize(std::min(missing.size(),
+                          size_t(IronManMissingPipelines(missing.data(), uint32_t(missing.size())))));
+  size_t unknown = 0;
+  for (const auto &pipeline : missing) {
+    auto vertex = std::make_shared<PlannedShader>(), pixel = std::make_shared<PlannedShader>();
+    if (!ReadKept(pipeline.vs_key, *vertex) || !vertex->vertex ||
+        (pipeline.ps_key && (!ReadKept(pipeline.ps_key, *pixel) || pixel->vertex))) {
+      ++unknown;
+      continue;
+    }
+    if (!pipeline.ps_key)
+      pixel.reset();
+    planned.insert(pipeline.name);
+    jobs.push_back({pipeline, std::move(vertex), std::move(pixel)});
+  }
+  const size_t remembered = jobs.size();
+  const auto game = rex::platform::GetEnvironmentValue("IRONMAN_GAME_FILES");
+  uint64_t files = 0;
+  bool complete = false;
+  if (game && !game->empty()) {
+    const std::filesystem::path folder(
+        std::u8string(reinterpret_cast<const char8_t *>(game->data()), game->size()));
+    std::error_code error;
+    const auto library = folder / "Shaders.pkg";
+    const auto size = std::filesystem::file_size(library, error);
+    if (!error) {
+      files = (uint64_t(size) * 31 +
+               uint64_t(std::filesystem::last_write_time(library, error).time_since_epoch().count())) *
+                  31 + 1;  // The last is the version of StatesOf.
+      if (!IronManPrepared(files)) {
+        const auto shaders = ironman::d3d12::ReadShaderLibrary(ReadStart(library, 64 << 20));
+        std::unordered_set<std::string> names;
+        for (std::filesystem::directory_iterator entry(folder, error), end;
+             !error && entry != end; entry.increment(error))
+          if (entry->path().extension() == ".pkg" && entry->path().filename() != "Shaders.pkg") {
+            const auto bytes = ReadStart(entry->path(), ironman::d3d12::kPackageNames);
+            ironman::d3d12::FindShaderNames(
+                {reinterpret_cast<const char *>(bytes.data()), bytes.size()}, names);
+          }
+        complete = !shaders.empty();
+        const GuestTranslator translator(settings);
+        for (const auto &shader : shaders) {
+          if (shader.vertex.empty() || shader.pixel.empty() ||
+              (!names.contains(shader.name) && !ironman::d3d12::AlwaysUsed(shader.name)))
+            continue;
+          const auto plan = [&](const std::vector<uint8_t> &code, bool vertex, uint32_t registers) {
+            auto to = std::make_shared<PlannedShader>();
+            to->hash = HashXXH3(std::span<const uint8_t>(code));
+            to->vertex = vertex;
+            CaptureShader analyzed(vertex ? xenos::ShaderType::kVertex : xenos::ShaderType::kPixel,
+                                   to->hash, reinterpret_cast<const u32 *>(code.data()),
+                                   code.size() / 4);
+            string::StringBuffer text;
+            analyzed.AnalyzeUcode(text, "", false);
+            to->code = analyzed.GetUcodeData();
+            const u32 used = analyzed.GetDynamicAddressableRegisterCount(registers);
+            to->modification = vertex ? translator.GetDefaultVertexShaderModification(used)
+                                      : translator.GetDefaultPixelShaderModification(used);
+            return to;
+          };
+          const auto vertex = plan(shader.vertex, true, shader.vertex_registers);
+          const auto pixel = plan(shader.pixel, false, shader.pixel_registers);
+          if (shader.pixel_place != UINT32_MAX) {
+            DXBCShaderTranslator::Modification modification(pixel->modification);
+            modification.pixel.param_gen_enable = shader.pixel_place < 16;
+            modification.pixel.param_gen_interpolator =
+                shader.pixel_place < 16 ? shader.pixel_place : 0;
+            pixel->modification = modification.value;
+          }
+          for (const auto &state : ironman::d3d12::StatesOf(shader.name)) {
+            auto own = pixel;
+            if (state.full_size) {
+              own = std::make_shared<PlannedShader>(*pixel);
+              own->modification |= uint64_t(1) << 63;
+            }
+            Job job{{}, vertex, own};
+            job.pipeline.vs_key = vertex->Key();
+            job.pipeline.ps_key = own->Key();
+            IronManPipelineState setup;
+            setup.blend = uint32_t(state.blend);
+            setup.mask = state.mask;
+            setup.cull_back = state.cull_back;
+            setup.counter_clockwise = state.counter_clockwise;
+            setup.depth_test = state.depth_test;
+            setup.depth_write = state.depth_write;
+            setup.depth_target = state.depth_target;
+            setup.not_twice = state.not_twice;
+            if (IronManPlanPipeline(&job.pipeline, &setup) &&
+                planned.insert(job.pipeline.name).second)
+              jobs.push_back(std::move(job));
+          }
+        }
+      }
+    }
+  }
+  if (jobs.empty()) {
+    if (complete)
+      IronManSetPrepared(files);
+    return;
+  }
+  std::atomic<uint32_t> next{0}, done{0}, failed{0};
+  const auto work = [&] {
+    try {
+      GuestTranslator translator(settings);
+      string::StringBuffer text;
+      for (uint32_t i; (i = next.fetch_add(1)) < jobs.size(); ++done) {
+        const Job &job = jobs[i];
+        try {
+          const auto translate = [&](const PlannedShader &from) {
+            CaptureShader shader(
+                from.vertex ? xenos::ShaderType::kVertex : xenos::ShaderType::kPixel, from.hash,
+                from.code.data(), from.code.size(), std::endian::native);
+            shader.AnalyzeUcode(text, "", false);
+            auto *translation = shader.GetOrCreateTranslation(from.modification);
+            translator.TranslateAnalyzedShader(*translation);
+            translation->MarkTranslated();
+            return translation->IsValid() ? translation->GetTranslatedBinary()
+                                          : std::vector<uint8_t>{};
+          };
+          const auto vertex = translate(*job.vertex);
+          const auto pixel = job.pixel ? translate(*job.pixel) : std::vector<uint8_t>{};
+          if (vertex.empty() || (job.pixel && pixel.empty()) ||
+              !IronManMakePipeline(&job.pipeline, vertex.data(), vertex.size(),
+                                   pixel.empty() ? nullptr : pixel.data(), pixel.size()))
+            ++failed;
+        } catch (const std::exception &) {
+          ++failed;
+        }
+      }
+    } catch (const std::exception &) {
+      // The others do its part.
+    }
+  };
+  {
+    std::vector<std::jthread> threads;
+    const size_t count = std::clamp<size_t>(std::thread::hardware_concurrency(), 2, 17) - 1;
+    for (size_t i = 0; i < std::min(count, jobs.size()); ++i)
+      threads.emplace_back(work);
+    std::atomic<bool> over{false};
+    std::jthread waiting([&] {
+      for (auto &thread : threads)
+        thread.join();
+      over = true;
+    });
+    while (!over) {
+      // A few are done before one could read it.
+      if (jobs.size() > 8)
+        IronManShowProgress(done, uint32_t(jobs.size()));
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+  }
+  IronManPipelinesMade();
+  if (complete)
+    IronManSetPrepared(files);
+  IronManShowProgress(0, 0);
+  REXGPU_INFO("IRONMAN_SHADERS made={} failed={} of_earlier_runs={} without_shader={} seconds={:.2f}",
+              jobs.size() - failed, failed.load(), remembered, unknown,
+              std::chrono::duration<double>(Clock::now() - start).count());
+}
 class CaptureProcessor final : public CommandProcessor {
 public:
   CaptureProcessor(XenosGraphicsDriverBase *g, const TitleInfo &t,
@@ -533,6 +778,8 @@ protected:
         translator_.TranslateAnalyzedShader(*t);
         // ReXGlue 0.16.1 leaves publication to the caller, including failures.
         t->MarkTranslated();
+        if (t->IsValid())
+          KeepShader(*shader, modification.value);
         translation_ms += std::chrono::duration<double, std::milli>(
                               std::chrono::steady_clock::now() - start)
                               .count();
@@ -583,9 +830,9 @@ protected:
                          ? ShapeKey(vs->GetConstantRegisterMap().float_bitmap, regs)
                          : 0;
     draw.vs_key =
-        info.vs_hash ^ (tv->GetModification() * 0x9e3779b97f4a7c15ull);
+        ShaderKey(info.vs_hash, tv->GetModification());
     draw.ps_key =
-        tp ? info.ps_hash ^ (tp->GetModification() * 0x9e3779b97f4a7c15ull) : 0;
+        tp ? ShaderKey(info.ps_hash, tp->GetModification()) : 0;
     const auto depth = draw_state::GetNormalizedDepthControl(regs);
     // Direct3D takes viewports up to 32767. The renderer enlarges them to its own size,
     // and those of direct particles by two more.
@@ -1098,6 +1345,9 @@ protected:
         draw.textures.push_back(texture);
       }
     }
+    draw.unlit = unlit_on.load(std::memory_order_relaxed) && ps && !screen_space && !point && !rect
+                     ? UnlitOf(*vs, *ps)
+                     : nullptr;
     draw.glows.clear();
     if (glows_on.load(std::memory_order_relaxed) && ps && !screen_space && !point && !rect) {
       const auto &used = ps->GetConstantRegisterMap().float_bitmap;
@@ -1844,6 +2094,127 @@ private:
                 register_file_->Get<xenos::reg::RB_BLENDCONTROL>().value, draw.indices.size(),
                 formats, what);
   }
+  // See unlit.h. The registers are those of the title's own shaders, and all but a few of them,
+  // which are for what is far away, have cloudMap or the light of a figure in SHCoeffsR to B.
+  const UnlitShader *UnlitOf(const CaptureShader &vs, const CaptureShader &ps) {
+    const auto [known, fresh] = unlit_shaders_.try_emplace({&vs, &ps});
+    if (!fresh)
+      return known->second.get();
+    const auto &used = ps.GetConstantRegisterMap().float_bitmap;
+    const auto has = [&](uint32_t c) { return (used[c / 64] >> (c % 64) & 1) != 0; };
+    // worldSunHueSat, exposureAndWhiteBalance, groundEmission and skyEmission. Water has them
+    // too, but no color of its own.
+    const auto &vertex = vs.GetConstantRegisterMap().float_bitmap;
+    const auto vertex_has = [&](uint32_t c) { return (vertex[c / 64] >> (c % 64) & 1) != 0; };
+    // Grass has its light in the vertex shader: worldSunHueSat, worldSunIntensity and
+    // skyEmission there, and instanceParams in c91.
+    const bool grass = !has(23) && has(25) && has(29) && !has(40) && vertex_has(23) &&
+                       vertex_has(33) && vertex_has(41) && vertex_has(91);
+    if (!grass && (!has(23) || !has(25) || !has(40) || !has(41)))
+      return nullptr;
+    const bool all = used[0] == ~0ull && used[1] == ~0ull;  // The ground.
+    const bool figure = !all && has(100) && has(101) && has(102);
+    uint32_t textures = 0;
+    for (const auto &binding : ps.GetTextureBindings())
+      textures |= 1u << binding.fetch_constant;
+    if (!all && !figure && has(70) && has(71) && has(73) && has(74) && has(75) && has(76))
+      return nullptr;
+    auto unlit = std::make_unique<UnlitShader>();
+    // The light of the level, which each thing in it has a texture of its own for.
+    if (!all && !figure)
+      unlit->lit_by = textures & ((has(92) ? 1u : 0) | (has(93) ? 0x402u : 0));
+    const auto put = [](std::vector<UnlitShader::Value> &to, const auto &map, uint32_t c,
+                        std::array<float, 4> value) {
+      if (!(map[c / 64] >> (c % 64) & 1))
+        return;
+      uint32_t before = uint32_t(std::popcount(map[c / 64] & ((1ull << (c % 64)) - 1)));
+      for (uint32_t word = 0; word < c / 64; ++word)
+        before += uint32_t(std::popcount(map[word]));
+      to.push_back({before, value});
+    };
+    const auto set = [&](uint32_t c, std::array<float, 4> value) {
+      put(unlit->pixel, used, c, value);
+    };
+    // fogParams: so far away that there is none. Or fogColor.
+    put(unlit->no_fog, vertex, 28, {0, 1e30f, 1, 0});
+    put(unlit->black_fog, used, 29, {});
+    if (grass) {
+      for (const uint32_t c : {23, 33})
+        put(unlit->vertex, vertex, c, {});
+      put(unlit->vertex, vertex, 41, {1, 1, 1, 1});
+      put(unlit->dark_vertex, vertex, 41, {});
+      set(25, {1, 1, 1, 1});
+      std::vector<UnlitShader::Value> repeats;
+      put(repeats, vertex, 91, {});
+      if (!repeats.empty())
+        unlit->repeats_at = repeats[0].place;
+      known->second = std::move(unlit);
+      return known->second.get();
+    }
+    // The sun.
+    for (const uint32_t c : {23, 30, 33})
+      set(c, {});
+    // These are for effects that depend on where the camera is, and for things that glow.
+    if (!all)
+      for (const uint32_t c : {72, 74, 75, 76, 79, 81, 82, 83, 84, 86})
+        if (c != 72 || !figure || !has(32))  // A suit that hides divides by StealthFactor.
+          set(c, {});
+    const float eighth = 1 / std::sqrt(8.0f);
+    std::array<float, 4> exposure{eighth, eighth, eighth, eighth};
+    if (figure) {
+      // Next to nothing from the sky, as the shader takes the logarithm of its reflection.
+      for (const uint32_t c : {40, 41})
+        set(c, {1e-6f, 1e-6f, 1e-6f, 1e-6f});
+      for (const uint32_t c : {100, 101, 102})
+        set(c, {0, 0, 0, 1});
+    } else if (!all && !has(21)) {
+      // Leaves: they do not have objectSpaceUpVectorHalf, and get the same from above and below.
+      for (const uint32_t c : {40, 41})
+        set(c, {1, 1, 1, 1});
+      exposure = {1, 1, 1, 1};
+      unlit->white = textures & ((has(92) ? 1u : 0) | (has(93) ? 0x402u : 0));
+    } else if (has(42)) {  // frameDimensions, for the place in cloudMap.
+      for (const uint32_t c : {40, 41})
+        set(c, {});
+      // It has the first slot that nothing else of the shader has: the light of the level, the
+      // two images for baseTexture and normalTexture, the blend of an impostor and what glows.
+      uint32_t taken = 0xc;
+      if (all)
+        taken = 0;
+      else
+        taken |= (has(92) ? 1u : 0) | (has(93) ? 0x402u : 0) | (has(88) ? 0x10u : 0) |
+                 (has(74) ? 0x20u : 0);
+      const uint32_t left = textures & ~taken;
+      if (!left)
+        return nullptr;
+      unlit->white = left & (~left + 1);
+    } else {
+      // As much light from below as the sky takes away, so that nothing shines.
+      set(21, {0, 0, 0, 1});
+      set(40, {-1, -1, -1, -1});
+      set(41, {1, 1, 1, 1});
+      exposure = {1, 1, 1, 1};
+      unlit->white = textures & ((has(92) ? 1u : 0) | (has(93) ? 0x402u : 0));
+    }
+    set(25, exposure);
+    // groundEmission, skyEmission and the light that the level gives to itself.
+    for (const uint32_t c : {33, 40, 41})
+      if (c != 33 || !all)  // The ground has its sun in that.
+        put(unlit->dark_pixel, used, c, figure ? std::array{1e-6f, 1e-6f, 1e-6f, 1e-6f}
+                                               : std::array<float, 4>{});
+    if (figure)
+      for (const uint32_t c : {100, 101, 102})
+        put(unlit->dark_pixel, used, c, {});
+    // LightEmissionTextureMultiplier. Suits have other things there.
+    if (!all && !figure && has(74)) {
+      unlit->glows = true;
+      for (const uint32_t c : {23, 30, 33, 40, 41})
+        put(unlit->glow_pixel, used, c, {});
+      put(unlit->glow_pixel, used, 25, {0.25f, 0.25f, 0.25f, 0.25f});
+    }
+    known->second = std::move(unlit);
+    return known->second.get();
+  }
   // What has the form of a missile. Whether it flies is for missiles.h to say.
   void FindLongShapeOf(const CaptureShader &vs, NativeIronManDraw &draw) {
     if (vs.Bindings().empty() || draw.streams.empty() || draw.indices.size() < 24 ||
@@ -1969,19 +2340,14 @@ private:
   std::unordered_set<uint64_t> noted_effects_;
   std::unordered_map<uint64_t, ironman::d3d12::SuitLights> suit_lights_;
   std::unordered_map<uint64_t, ironman::d3d12::LongShape> long_shapes_;
+  std::map<std::pair<const void *, const void *>, std::unique_ptr<UnlitShader>> unlit_shaders_;
   NativeIronManDraw scratch_draw_;
   // The last draw, whose results are still in scratch_draw_.
   ironman::d3d12::RepeatedDraw last_draw_;
   CaptureShader *last_vs_ = nullptr, *last_ps_ = nullptr;
   IronManDrawInfo last_info_{};
   const XenosSettings &settings_ = GetXenosSettings();
-  DXBCOptions options_;
-  DXBCShaderTranslator translator_{
-      settings_, options_, GraphicsProvider::GPUVendorID::kNvidia,
-      false,     false,    true, true,
-      // Keeps the title's pixel coordinates in guest pixels at any size. With a factor over
-      // 1 the shaders have code for that, and Prepare-Runtime lets it read the real ones.
-      2, 2};
+  GuestTranslator translator_{settings_};
   std::unordered_map<u64, std::unique_ptr<CaptureShader>> shaders_;
   std::unordered_map<u64, ironman::d3d12::ConvertedIndices> converted_indices_;
   struct TextureMetadata {
@@ -2049,6 +2415,12 @@ void IronManGraphicsDriver::ApplyVideoSettings() {
                         : quality == "performance" ? 2.0f
                         : quality == "ultra_performance" ? 3.0f
                                                    : 1.5f;
+    if (quality == "auto") {
+      // As SetFrameRate in graphics_menu.cpp has it.
+      const int most = int(IronManDisplayRate());
+      options.upscaling_rate = float(
+          std::clamp(number("ironman.video_frame_rate", 60), 30, most >= 30 ? most : 1000));
+    }
   }
   const std::string sharpening = ReadSetting("ironman.video_sharpening");
   options.sharpening = sharpening == "high"     ? 2.6f
@@ -2069,7 +2441,17 @@ void IronManGraphicsDriver::ApplyVideoSettings() {
   rays_on.store(options.rays || options.ray_shadows || options.ray_reflections ||
                     options.ray_light,
                 std::memory_order_relaxed);
-  options.lamps = ReadSetting("ironman.video_enhanced_lighting") == "on";
+  options.paths = ReadSetting("ironman.video_path_tracing") == "on";
+  if (options.paths) {
+    // It has all of these in it, or needs what they find.
+    options.rays = false;
+    options.ray_shadows = options.ray_level_shadows = true;
+    options.ray_reflections = options.ray_light = true;
+    rays_on.store(true, std::memory_order_relaxed);
+  }
+  unlit_on.store(options.paths, std::memory_order_relaxed);
+  // All light is a part of path tracing.
+  options.lamps = options.paths || ReadSetting("ironman.video_enhanced_lighting") == "on";
   glows_on.store(options.lamps, std::memory_order_relaxed);
   IronManSetVideoOptions(&options);
   if (!ready_)
@@ -2100,6 +2482,7 @@ Result<void> IronManGraphicsDriver::SetSurface(const NativeWindow &w) {
   REXGPU_INFO("IRONMAN_VIDEO setting={} shape={} render={}x{} output={}x{}", resolution, shape,
               status.render_width, status.render_height, status.output_width,
               status.output_height);
+  PrepareShaders(*this);
   ready_ = true;
   return Ok();
 }

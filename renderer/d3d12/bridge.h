@@ -21,6 +21,9 @@ struct IronManVideoOptions {
   // times less wide and high. MSAA is `samples`: 1, 2, 4 or 8.
   uint32_t smoothing = 0, samples = 1;
   float upscaling = 1;
+  // With FSR 3, `upscaling` changes by itself for so many frames per second, see auto_scale.h.
+  // 0 is off.
+  float upscaling_rate = 0;
   // How much the scene is sharpened, see kSharpenPS. 0 is off.
   float sharpening = 0;
   // Ray-traced ambient occlusion, and shadows of the sun, see ray_tracing.h.
@@ -33,6 +36,8 @@ struct IronManVideoOptions {
   bool ray_light = false;
   // How many rays all of these have for each pixel, from 0 to 3.
   uint32_t ray_quality = 1;
+  // All but the light straight from the sun comes from paths of rays, see path_tracing.h.
+  bool paths = false;
   // Repulsors, eyes and other things that glow light up what is around them, see lamps.h.
   bool lamps = false;
 };
@@ -42,6 +47,7 @@ struct IronManDisplayMode {
 struct IronManVideoStatus {
   uint32_t render_width = 0, render_height = 0, output_width = 0,
            output_height = 0;
+  uint32_t scene_width = 0, scene_height = 0;  // Before upscaling.
 };
 // One frame of the in-game menus. Pointers are only read during the call.
 struct IronManOverlayVertex {
@@ -69,7 +75,39 @@ struct IronManOverlayFrame {
       destroyed_count;
   float width, height;
 };
+// A pipeline that can be made before the title draws with it, see PrepareShaders.
+struct IronManPipeline {
+  uint64_t name = 0, vs_key = 0, ps_key = 0;
+  uint32_t geometry = 0;
+  alignas(8) uint8_t setup[704]{};  // For the renderer.
+};
+// How a draw is set up, see LibraryState.
+struct IronManPipelineState {
+  uint32_t blend = 0, mask = 15;
+  bool cull_back = false, counter_clockwise = false, depth_test = false, depth_write = false,
+       depth_target = false, not_twice = false;
+};
 extern "C" {
+// Those that the title drew with in an earlier run and that have to be made again. Returns how
+// many there are. After IronManInitialize, as all of these.
+IRONMAN_BACKEND_API uint32_t IronManMissingPipelines(IronManPipeline *pipelines, uint32_t capacity);
+// Fills in the rest from the keys. False if it is there already.
+IRONMAN_BACKEND_API bool IronManPlanPipeline(IronManPipeline *pipeline,
+                                             const IronManPipelineState *state);
+// Makes and stores one. From any thread.
+IRONMAN_BACKEND_API bool IronManMakePipeline(const IronManPipeline *pipeline, const uint8_t *vertex,
+                                             size_t vertex_size, const uint8_t *pixel,
+                                             size_t pixel_size);
+// Returns once all of them are on disk.
+IRONMAN_BACKEND_API void IronManPipelinesMade();
+// Whether the shaders of the title were all made already with `key`, which names its files.
+IRONMAN_BACKEND_API bool IronManPrepared(uint64_t key);
+IRONMAN_BACKEND_API void IronManSetPrepared(uint64_t key);
+// Shows how many of them are made, and keeps the window of the game alive. Nothing with 0 of 0.
+IRONMAN_BACKEND_API void IronManShowProgress(uint32_t done, uint32_t total);
+// Keeps the microcode of a shader for the next time, and reads it. Returns its size.
+IRONMAN_BACKEND_API void IronManKeepShader(uint64_t key, const uint8_t *data, size_t size);
+IRONMAN_BACKEND_API size_t IronManKeptShader(uint64_t key, uint8_t *data, size_t capacity);
 // Chooses the size to render with and the shape of the picture, as width over height. The
 // picture is as large as fits in that size. 0 takes those of the display that the window is
 // on. Call before IronManInitialize.
@@ -92,6 +130,7 @@ IRONMAN_BACKEND_API bool IronManRayEye(float *place);
 // How high the water in view is, if there is any and rays look for what it reflects.
 IRONMAN_BACKEND_API bool IronManRayWater(float *height);
 // The sizes that the display can show, from small to large. Returns how many there are.
+IRONMAN_BACKEND_API uint32_t IronManDisplayRate();  // How often it shows a picture in a second, or 0.
 IRONMAN_BACKEND_API uint32_t IronManDisplayModes(IronManDisplayMode *modes, uint32_t capacity);
 // The mean color, 0 to 1, of the image the title measures its exposure from.
 // False until a frame has one.
