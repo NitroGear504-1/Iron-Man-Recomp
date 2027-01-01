@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "pose_smoothing.h"
 
-#include <array>
 #include <bit>
 #include <cstdint>
 #include <cmath>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <vector>
 
 #include <rex/logging/log_category.h>
-#include <rex/platform/process.h>
 #include <rex/ppc/hook.h>
 
 #include "runtime/frame_rate.h"
@@ -52,76 +48,6 @@ struct Hero {
   uint32_t loop_pose = 0, loop_animation = 0;
   ironman::SmoothLoop loop;
 } hero;
-
-// How the hero stands in each frame, to find out where a loop of his animations halts or jumps:
-// how far all of his bones turned and moved since the frame before, and some of them alone.
-struct PoseLog {
-  static constexpr std::array<uint32_t, 8> kBones = {0, 7, 8, 10, 12, 26, 45, 73};
-  static constexpr int kMostRows = 20000;
-  std::ofstream file;
-  std::vector<std::array<float, 12>> last;
-  uint32_t pose = 0, animation = 0;
-  double turned = 0, moved = 0;
-  int bones = 0, rows = 0;
-  std::array<std::array<float, 12>, kBones.size()> some{};
-
-  void Begin(uint32_t its_animation, uint32_t its_pose) {
-    pose = rows < kMostRows ? its_pose : 0;
-    if (animation != its_animation) last.clear();
-    animation = its_animation;
-    turned = moved = 0;
-    bones = 0;
-  }
-  void Bone(uint32_t bone, const ironman::Rows& its_turn, const ironman::Offset& its_place) {
-    std::array<float, 12> now;
-    for (uint32_t c = 0; c < 3; ++c) {
-      for (uint32_t r = 0; r < 3; ++r) now[r * 3 + c] = its_turn[r][c];
-      now[9 + c] = its_place[c];
-    }
-    if (last.size() <= bone) last.resize(bone + 1, now);
-    double turn = 0, way = 0;
-    for (size_t k = 0; k < 12; ++k) {
-      const double change = double(now[k]) - last[bone][k];
-      (k < 9 ? turn : way) += change * change;
-    }
-    turned += std::sqrt(turn);
-    moved += std::sqrt(way);
-    last[bone] = now;
-    ++bones;
-    for (size_t k = 0; k < kBones.size(); ++k)
-      if (kBones[k] == bone) some[k] = now;
-  }
-  void End(const uint8_t* base, uint64_t frame, float step, bool smoothed) {
-    if (!pose) return;
-    // Both kinds of matrices of a pose: the title draws with those in the world, which it keeps for
-    // this frame and the one before.
-    std::array<std::array<float, 3>, 3> world{};
-    if (const uint32_t frames = LoadU32(base, 0x8282B924u); frames && bones)
-      if (const uint32_t matrices = LoadU32(base, pose + 4 * (LoadU32(base, frames) % 2 + 3)))
-        for (size_t k = 0; k < 3; ++k)
-          for (uint32_t c = 0; c < 3; ++c)
-            world[k][c] = LoadFloat(base, matrices + 64 * std::array{7u, 12u, 26u}[k] + 48 + 4 * c);
-    pose = 0;
-    if (!file.is_open()) {
-      file.open(std::filesystem::path(
-                    rex::platform::GetEnvironmentValue("IRONMAN_NATIVE_OUTPUT").value_or(".")) /
-                "hero-pose.csv");
-      file << "frame,animation,step_ms,smoothed,bones,turned,moved";
-      for (const uint32_t bone : kBones)
-        for (const char* part : {"ax", "ay", "az", "bx", "by", "bz", "x", "y", "z"})
-          file << ',' << bone << part;
-      file << ",root_x,root_y,root_z,left_x,left_y,left_z,right_x,right_y,right_z\n";
-    }
-    file << frame << ',' << animation << ',' << step * 1000 << ',' << smoothed << ',' << bones << ',' << turned << ','
-         << moved;
-    for (const auto& bone : some)
-      for (const size_t k : {0, 1, 2, 3, 4, 5, 9, 10, 11}) file << ',' << bone[k];
-    for (const auto& place : world)
-      for (const float value : place) file << ',' << value;
-    file << '\n';
-    ++rows;
-  }
-} pose_log;
 
 uint64_t Frame() { return ironman_tick::sequence.load(std::memory_order_relaxed) / 2; }
 
@@ -180,16 +106,13 @@ REX_HOOK_RAW(sub_82102C50) {
     const bool smoothed = hero.loop.End(step, hero.looped > 0);
     if (hero.loop.Started()) hero.looped = 0;
     if (hero.looped > 0) --hero.looped;
-    pose_log.Begin(animation, pose);
     const PPCContext saved = ctx;
     // Below what the title has on its stack.
     const uint32_t matrix = (ctx.r1.u32 - 512) & ~15u;
-    for (uint32_t bone = 0; bone < hero.loop.Count(); ++bone) {
+    for (uint32_t bone = 0; smoothed && bone < hero.loop.Count(); ++bone) {
       if (!hero.loop.Has(bone)) continue;
       const ironman::Rows& turn = hero.loop.Turn(bone);
       const ironman::Offset& place = hero.loop.Place(bone);
-      pose_log.Bone(bone, turn, place);
-      if (!smoothed) continue;
       for (uint32_t c = 0; c < 3; ++c) {
         for (uint32_t r = 0; r < 3; ++r) StoreFloat(base, matrix + 16 * r + 4 * c, turn[r][c]);
         StoreFloat(base, matrix + 48 + 4 * c, place[c]);
@@ -202,7 +125,6 @@ REX_HOOK_RAW(sub_82102C50) {
       SetBone(ctx, base);
     }
     ctx = saved;
-    pose_log.End(base, frame, step, smoothed);
   }
   if (hero.pose && hero.jumped && ++hero.lines <= kMostLines)
     REXLOG_INFO("IronMan: smoothed {} bones in the air, most bone {} by {:.2f} degrees, step {:.2f} ms",

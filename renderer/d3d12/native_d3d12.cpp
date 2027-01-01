@@ -7903,34 +7903,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
   }
   static constexpr uint64_t kMostGrass = 240000;  // Vertices in a frame.
   uint32_t grass_notes = 0;
-  // Where the camera of each frame is, and how far the middle of the picture is said to have moved
-  // since the last one, in pixels: what is needed to find out why a picture jumps.
-  void LogPicture(const ScenePlan &scene, bool known, bool lost, float milliseconds) {
-    if (!picture_log.is_open()) {
-      picture_log.open(output / "picture.csv");
-      picture_log << "frame,wide,high,jitter_x,jitter_y,eye_x,eye_y,eye_z,near_x,near_y,far_x,far_y,"
-                     "angle,known,lost,objects,ms\n";
-    }
-    std::array<double, 4> moved{};
-    if (scene.motion)
-      for (size_t i = 0; i < 2; ++i) {
-        const double from[4] = {scene_width * 0.5, scene_height * 0.5, i ? 0.0005 : 0.02, 1};
-        double to[4]{};
-        for (size_t row = 0; row < 4; ++row)
-          for (size_t k = 0; k < 4; ++k)
-            to[k] += from[row] * (*scene.motion)[row * 4 + k];
-        for (size_t k = 0; k < 2; ++k)
-          moved[i * 2 + k] = to[k] / to[3] - from[k] + job.jitter[k];
-      }
-    picture_log << job.number << ',' << scene_width << ',' << scene_height << ',' << job.jitter[0]
-                << ',' << job.jitter[1] << ',' << std::setprecision(9) << scene.view.camera[0] << ','
-                << scene.view.camera[1] << ',' << scene.view.camera[2] << std::setprecision(6);
-    for (const double value : moved)
-      picture_log << ',' << value;
-    picture_log << ',' << scene.lens.angle << ',' << known << ',' << lost << ','
-                << scene.objects.size() << ',' << milliseconds << '\n';
-  }
-  std::ofstream picture_log;
   // Finds the end of the scene in a frame, and for TAA what moved in it.
   ScenePlan PlanScene(const DrawList &draws, const std::vector<Command> &commands) {
     ScenePlan plan;
@@ -10868,7 +10840,6 @@ void main(uint3 thread : SV_DispatchThreadID) {
                           job.upscaled->image.Get(), known ? antialiasing.Velocity() : nullptr,
                           job.jitter.data(), scene.lens, milliseconds, scene_width,
                           scene_height);
-          LogPicture(scene, known, upscaler.Lost(), milliseconds);
         }
         if (finishing.Sharpens()) {
           const SceneSize size((*large)->scene_size);
