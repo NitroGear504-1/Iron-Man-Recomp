@@ -135,6 +135,9 @@ IRONMAN_BACKEND_API bool IronManCanTraceRays();
 IRONMAN_BACKEND_API void IronManGetHdrStatus(IronManHdrStatus *status);
 // Where the sun is, if its shadows are made with rays. From any thread.
 IRONMAN_BACKEND_API bool IronManRaySun(float *direction);
+// For how many frames in a row rays made the shadows of the sun, and nothing was left of those
+// from the title's shadow maps. Frames without such shadows do not count. From any thread.
+IRONMAN_BACKEND_API uint32_t IronManSunTraced();
 // Where the camera is, if rays look for what suits reflect, or for light. From any thread.
 IRONMAN_BACKEND_API bool IronManRayEye(float *place);
 // How high the water in view is, if there is any and rays look for what it reflects.

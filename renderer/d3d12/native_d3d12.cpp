@@ -173,6 +173,7 @@ struct VideoOptions {
   std::atomic<uint32_t> rays{0};
   std::atomic<bool> lamps{false};
   std::atomic<bool> sun_known{false};
+  std::atomic<uint32_t> sun_traced{0};  // See IronManSunTraced.
   std::array<std::atomic<float>, 3> sun{}, eye{};
   std::atomic<bool> eye_known{false}, water_known{false};
   std::atomic<float> water{0};
@@ -8587,6 +8588,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
     const double tracing_ms =
         std::chrono::duration<double, std::milli>(Clock::now() - tracing_start).count();
     const bool trace_sun = trace && scene.sun_at < commands.size();
+    // The title can go without its shadow maps while this goes on, see shadow_maps.cpp.
+    if (trace_sun)
+      video_options.sun_traced.fetch_add(1, std::memory_order_relaxed);
+    else if (!ray_tracing.Sun() ||
+             std::ranges::any_of(draws, [](const Draw &d) { return d.mask_depth != UINT32_MAX; }))
+      video_options.sun_traced.store(0, std::memory_order_relaxed);
     const bool light_lamps = with_surfaces && lamps.Any() && scene.reference && scene.view.lit &&
                              scene.exposure[0] > 0 && scene.rays_at < commands.size();
     if (light_lamps || (trace && ray_tracing.Shine()))
@@ -12177,6 +12184,12 @@ extern "C" bool IronManRaySun(float *direction) {
   for (size_t i = 0; i < 3; ++i)
     direction[i] = video_options.sun[i].load(std::memory_order_relaxed);
   return true;
+}
+extern "C" uint32_t IronManSunTraced() {
+  if (!(video_options.rays.load(std::memory_order_relaxed) & 2) ||
+      !video_options.rays_possible.load(std::memory_order_relaxed))
+    return 0;
+  return video_options.sun_traced.load(std::memory_order_relaxed);
 }
 extern "C" bool IronManRayEye(float *place) {
   if (!(video_options.rays.load(std::memory_order_relaxed) & 24) ||
