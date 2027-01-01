@@ -503,6 +503,7 @@ protected:
       ironman::d3d12::PackShaderConstants(
           regs, &last_vs_->GetConstantRegisterMap(), xenos::ShaderType::kVertex,
           draw.vs_constants);
+      SetGrassFade(*last_vs_, regs, draw.vs_constants);
       ironman::d3d12::PackShaderConstants(
           regs, last_ps_ ? &last_ps_->GetConstantRegisterMap() : nullptr,
           xenos::ShaderType::kPixel, draw.ps_constants);
@@ -1105,6 +1106,7 @@ protected:
     ironman::d3d12::PackShaderConstants(
         regs, &vs->GetConstantRegisterMap(), xenos::ShaderType::kVertex,
         draw.vs_constants);
+    SetGrassFade(*vs, regs, draw.vs_constants);
     // Scale lighting constants for the desert lighting PS at draw time.
     // This ensures we scale the constants after the guest has set them for this draw.
     if (ps && ps->GetUcodeDataHash() == 5464427714671139248ull &&
@@ -2095,6 +2097,29 @@ private:
                 draw.vs_key, draw.ps_key,
                 register_file_->Get<xenos::reg::RB_BLENDCONTROL>().value, draw.indices.size(),
                 formats, what);
+  }
+  // The shaders of grass make plants smaller from 90 m on, by 0.05 for each meter. Both numbers
+  // are in c254 and c255, each in another place. src/grass_lod.cpp has others for each draw, and
+  // puts them in the part of instanceParams, c91, that the shaders do not read.
+  static void SetGrassFade(const CaptureShader &vs, const xenos::RegisterFile &regs,
+                           std::vector<float> &constants) {
+    const auto &map = vs.GetConstantRegisterMap().float_bitmap;
+    const auto has = [&](uint32_t c) { return (map[c / 64] >> (c % 64) & 1) != 0; };
+    if (!has(91) || !has(254) || !has(255) || !has(17))
+      return;
+    float params[4];
+    std::memcpy(params, &regs.values[uint32_t(xenos::Register::SHADER_CONSTANT_000_X) + 91 * 4],
+                sizeof(params));
+    if (!(params[1] > 0) || !(params[2] > 0) || constants.size() < 8)
+      return;
+    // They are the last two that a shader can have.
+    const auto last = constants.end() - 8;
+    const auto start = std::find(last, constants.end(), -90.0f);
+    const auto slope = std::find(last, constants.end(), 0.05f);
+    if (start == constants.end() || slope == constants.end())
+      return;
+    *start = -params[1];
+    *slope = params[2];
   }
   // See unlit.h. The registers are those of the title's own shaders, and all but a few of them,
   // which are for what is far away, have cloudMap or the light of a figure in SHCoeffsR to B.

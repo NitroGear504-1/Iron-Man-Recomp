@@ -4607,6 +4607,17 @@ void main(uint3 thread : SV_DispatchThreadID) {
       mesh = Mix(mesh, (uint64_t(stream.address) << 32) | stream.size);
     return mesh;
   }
+  static constexpr uint32_t kPlaceSlot = 93;  // The third stream of the title.
+  // How many vertices each plant has in a draw of grass, or 0 when that is not clear.
+  static uint32_t PlantOf(const UnlitShader &unlit, std::span<const float> constants,
+                          uint32_t vertices) {
+    const size_t at = size_t(unlit.repeats_at) * 4;
+    if (unlit.repeats_at == UINT32_MAX || at + 4 > constants.size())
+      return 0;
+    const float each = constants[at];
+    const uint32_t count = each >= 3 && each <= 60000 ? uint32_t(each + 0.5f) : 0;
+    return count && count % 3 == 0 && vertices % count == 0 ? count : 0;
+  }
   // What paint.h needs of a draw that rays can hit.
   void PreparePaint(const NativeIronManDraw &in, Draw &d) {
     if (!paint.On() || !d.unlit || in.impostor || in.point)
@@ -4616,6 +4627,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
     } catch (const std::exception &e) {
       std::ofstream(output / "path-tracing.txt", std::ios::app) << e.what() << '\n';
       paint.Stop();
+      return;
+    }
+    // All plants of a kind look the same and share one, whatever patch of ground they are in and
+    // however many of them are drawn. The last stream only has where each of them is.
+    if (d.grass && PlantOf(*d.unlit, in.vs_constants, uint32_t(in.indices.size()))) {
+      d.look = Mix(0x506c616e74ull, in.vs_key);
+      for (const auto &stream : in.streams)
+        if (stream.fetch != kPlaceSlot)
+          d.look = Mix(d.look, (uint64_t(stream.address) << 32) | stream.size);
       return;
     }
     // Where its vertices keep changing, it is still the same mesh.
@@ -7876,30 +7896,51 @@ void main(uint3 thread : SV_DispatchThreadID) {
     if (!paint.On())
       return;
     // It moves with the wind, so it is new in each frame. Seen from the camera it is in its place.
-    uint64_t vertices = 0;
+    // There can be more than rays should have. Then it is that which is far away that they do not
+    // find, and not what happens to be drawn last, or shadows come and go with each turn of the
+    // camera. How far away it is comes from src/grass_lod.cpp, after the number of vertices.
+    const auto params_of = [&](const Draw &d) {
+      std::array<float, 4> params{};
+      if (const size_t at = size_t(d.unlit->repeats_at) * 16;
+          d.unlit->repeats_at != UINT32_MAX && at + 16 <= d.constants[1].size())
+        std::memcpy(params.data(), d.constants[1].data() + at, sizeof(params));
+      return params;
+    };
+    std::vector<std::pair<float, size_t>> by_distance;
+    by_distance.reserve(grass.size());
+    uint64_t vertices = 0, wanted = 0;
     for (const size_t index : grass) {
+      const float away = params_of(draws[index])[3];
+      by_distance.emplace_back(away >= 0 ? away : 0.0f, index);
+      wanted += draws[index].index_count;
+    }
+    std::ranges::stable_sort(by_distance, {}, &std::pair<float, size_t>::first);
+    for (const auto &[away, index] : by_distance) {
       const auto &d = draws[index];
       RayTracing::Model model;
-      if (vertices + d.index_count > kMostGrass || !from_screen(d, from_camera, model))
+      if (vertices >= kMostGrass)
+        break;
+      if (!from_screen(d, from_camera, model))
         continue;
-      vertices += d.index_count;
+      const auto params = params_of(d);
+      const uint32_t each = PlantOf({.repeats_at = 0}, params, d.index_count);
+      // As many of its plants as there is room for.
+      if (const uint64_t room = kMostGrass - vertices; model.vertices > room)
+        model.vertices = each ? uint32_t(room / each) * each : 0;
+      if (!model.vertices)
+        break;
+      vertices += model.vertices;
       model.place = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
       model.draw = index;
       model.shape = Mix(Mix(0x4772617373ull, index), d.mesh);
       model.bends = model.holed = model.grass = true;
-      if (const size_t at = size_t(d.unlit->repeats_at) * 16;
-          d.unlit->repeats_at != UINT32_MAX && at + 4 <= d.constants[1].size()) {
-        float each = 0;
-        std::memcpy(&each, d.constants[1].data() + at, 4);
-        const uint32_t count = each >= 3 && each <= 60000 ? uint32_t(each + 0.5f) : 0;
-        if (count && count % 3 == 0 && d.index_count % count == 0)
-          model.repeats = count / 3;
-      }
-      if (++grass_notes == 200)  // Once there is some, for the log.
-        std::ofstream(output / "path-tracing.txt", std::ios::app)
-            << "grass vertices " << d.index_count << " repeats " << model.repeats << '\n';
+      model.repeats = each / 3;
       plan.models.push_back(model);
     }
+    if (wanted && ++grass_notes % 600 == 60)  // For the log.
+      std::ofstream(output / "path-tracing.txt", std::ios::app)
+          << "grass draws " << grass.size() << " vertices " << wanted << " for rays " << vertices
+          << " farthest " << by_distance.back().first << '\n';
   }
   static constexpr uint64_t kMostGrass = 240000;  // Vertices in a frame.
   uint32_t grass_notes = 0;

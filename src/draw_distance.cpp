@@ -53,12 +53,18 @@ std::atomic<bool> ground_chosen{false};
 std::atomic<bool> ground_far{false};
 bool large_points = false, large_indices = false;
 thread_local bool loading_ground = false;
+std::atomic<uint32_t> ground_trees{0};
 
 bool HasRoom(uint8_t* base, uint32_t pool, uint32_t wanted) {
   return REX_LOAD_U32(pool + 108) - REX_LOAD_U32(pool + 112) >= wanted;
 }
 
 }  // namespace
+
+// For grass_lod.cpp.
+bool GroundIsFar() { return ground_far; }
+uint32_t GroundTrees() { return ground_trees; }
+
 }  // namespace ironman
 
 // Returns how large an object looks, in degrees. The title compares this with
@@ -142,6 +148,7 @@ REX_HOOK_RAW(sub_82284138) {
 // Makes the root of a new tree of patches. f3 is the points along one side.
 extern "C" REX_FUNC(__imp__sub_82283408);
 REX_HOOK_RAW(sub_82283408) {
+  ++ironman::ground_trees;
   if (!ironman::ground_chosen) {
     const auto grid = uint32_t(ctx.f3.f64);
     ironman::ground_far =
