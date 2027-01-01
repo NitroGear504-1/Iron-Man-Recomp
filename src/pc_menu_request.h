@@ -58,6 +58,9 @@ class MenuInput final : public rex::ui::IUIEventListener {
   std::mutex mutex;
   Editor editor;
   std::string screen;
+  void WakePointer(bool pending) const {
+    ::ironman::controls::WakePointer(pending,screen=="settings");
+  }
   std::deque<Event> pending;
   Event down, hover;
   // Evolution's next callback owns both ends of a click. The last layout
@@ -222,6 +225,15 @@ class MenuInput final : public rex::ui::IUIEventListener {
   // Only one layout owns a click. In particular, X / Reset sits between
   // A and B on settings pages, and the underlying footer is inert in dialogs.
   enum class Prompt { None, Accept, Back, Reset, Start, Skip, Upgrade };
+  // A candidate is only consumed by a live popup's native input checks.
+  // These coordinates overlap the scrolling Settings list.
+  static char StorageButton(const Event& pos) {
+    if((pos.action!="click" && pos.action!="popupOnly") || pos.y<421 || pos.y>463) return 0;
+    if(pos.x>=316 && pos.x<=439) return 'A';
+    if(pos.x>=452 && pos.x<=570) return 'B';
+    if(pos.x>=584 && pos.x<=893) return 'Y';
+    return 0;
+  }
   bool Modal() const {
     return (screen=="mission" && (missionPage=="missionDialog" || missionPage=="missionOK")) ||
            screen=="frontExit" || screen=="frontPopup" || screen=="returnDialog" ||
@@ -261,6 +273,12 @@ class MenuInput final : public rex::ui::IUIEventListener {
     const int x=pos.x, y=pos.y;
     if(pos.action.empty()) return Prompt::None;
     if(Movie()) return Prompt::Skip;
+    if(screen=="results") {
+      // Mission Complete and the shorter New Movie Available card.
+      if(x>=672 && x<=829 && y>=591 && y<=665) return Prompt::Accept;
+      if(x>=565 && x<=724 && y>=482 && y<=552) return Prompt::Accept;
+      return Prompt::None;
+    }
     if(screen=="native" && rootOpen && initialTitle) {
       // The title screen precedes the first main menu poll. The label
       // sits at the bottom center of the 1280 x 720 reference frame.
@@ -457,11 +475,21 @@ class MenuInput final : public rex::ui::IUIEventListener {
     return true;
   }
   void Back() {
+    if(screen=="results") return;
     if(ClosePanel()) return;
     if(Editing()) Queue({"back"});
     else menuWheel.Prompt(false);
   }
   void Click(Event position) {
+    if(screen=="results") {
+      if(Hit(position)==Prompt::Accept && Hit(down)==Prompt::Accept) {
+        REXLOG_INFO("IronMan: KBM21 Proceed {} {}",position.x,position.y);
+        menuWheel.Prompt(true);
+      } else {
+        REXLOG_INFO("IronMan: KBM21 results miss {} {}",position.x,position.y);
+      }
+      return;
+    }
     const auto item=PanelHit(position);
     if(item!=Item::None || PanelHit(down)!=Item::None) {
       if(item==Item::None || item!=PanelHit(down)) return;
@@ -513,7 +541,13 @@ class MenuInput final : public rex::ui::IUIEventListener {
     }
     if(Modal() || screen=="archive") return;
     const int band=Band(position);
-    if(!band || Band(down)!=band) return;
+    if(screen=="settings" && StorageButton(position)) {
+      if(StorageButton(position)!=StorageButton(down)) return;
+      REXLOG_INFO("IronMan: KBM21 popup candidate {} {}",position.x,position.y);
+      // Give the popup a chance to read the click, even left of the list.
+      // The parent still requires a matching list band below.
+      if(!band || Band(down)!=band) position.action="popupOnly";
+    } else if(!band || Band(down)!=band) return;
     if(!Editing()) {
       pending.clear();
       clickTime=Clock::now();
@@ -653,7 +687,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
       // through so a trigger held before pause can return to neutral.
       if(press) e.button=rex::MouseButton::kNone;
       e.handled=true;
-    } else if(e.type==Type::kWheel && e.scroll_y!=0) {
+    } else if(e.type==Type::kWheel && e.scroll_y!=0 && screen!="results") {
       // ReXGlue reports detents, including fractions on smooth wheels.
       wheel+=std::clamp(e.scroll_y,-23.f,23.f);
       const int steps=int(wheel);
@@ -693,6 +727,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
   std::string Poll(std::string_view kind,bool interactive=true) {
     std::lock_guard lock(mutex);
     SyncScene();
+    if(screen=="results") return "";
     // Lua supplies the actual visible row and count on the same poll.
     const bool coreHover=kind.starts_with("components/") && kind.ends_with("/core");
     if(coreHover) kind.remove_suffix(5);
@@ -857,6 +892,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
       if(!GearList(page)) return "handled";
       return NavigateGear(SuitRow(event),current,hoverRows,false);
     }
+    if(event.action=="popupOnly") return "";
     if(event.action=="click" || event.action=="hover")
       return event.action+" "+std::to_string(event.x)+" "+std::to_string(event.y);
     return event.action;
@@ -864,6 +900,40 @@ class MenuInput final : public rex::ui::IUIEventListener {
   std::string Edit(std::string_view action,int n) {
     std::unique_lock lock(mutex);
     SyncScene();
+    if(action=="results") {
+      EndScene();
+      ClearClicks();
+      rootOpen=false;
+      screen="results";
+      REXLOG_INFO("IronMan: KBM21 results opened");
+      return "1";
+    }
+    if(action=="resultsEnd") {
+      if(screen=="results") { ClearClicks(); screen.clear(); }
+      return "1";
+    }
+    if(screen=="results") {
+      if(action=="play") return "0";
+      if(action=="root" || action=="open" || action=="hud" || action=="movie" ||
+         action=="level" || action=="loading" || action=="loadMenu" ||
+         action=="mission" || action=="pause") {
+        ClearClicks();
+        screen.clear();
+      }
+    }
+    if(action=="arrowLeft" || action=="arrowRight") {
+      if(screen!="pauseRows" && screen!="rows") return "0";
+      menuWheel.Horizontal(action=="arrowRight");
+      return "1";
+    }
+    if(action=="storageA" || action=="storageB" || action=="storageY") {
+      if(screen!="settings" || pending.empty() || StorageButton(pending.front())!=action.back() ||
+         Clock::now()-clickTime>std::chrono::milliseconds(250)) return "0";
+      pending.clear();
+      DropHover();
+      REXLOG_INFO("IronMan: KBM21 popup consumed {}",action);
+      return "1";
+    }
     if(action=="root" || action=="pause" || action=="loadMenu" ||
        ((action=="mission" || action=="briefing") && lastClip==scene::Clip::Hub)) {
       scene::Retire(lastClip);

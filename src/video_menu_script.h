@@ -716,7 +716,12 @@ inline constexpr std::array kPages = {
 	local screens = entity.self and entity.self.SCREENS
 	local name = string.lower(tostring(entity.properties.Name))
 	stringTable.lookup("pcvideo:note KBM09 UI " .. name)
-	if name == "ui_hud" or name == "hud" then
+	if name == "ui_missionsuccess" then
+		-- The report and its reward cards share this root. Loading the
+		-- package alone does not mean that the report has been shown.
+		self.pcResults = entity
+		stringTable.lookup("pcvideo:edit results")
+	elseif name == "ui_hud" or name == "hud" then
 		stringTable.lookup("pcvideo:edit hud")
 	elseif name == "ui_movie" or name == "ui_cutscene" or name == "ui_cinematic" or name == "ui_intro" or
 	       name == "movie" or name == "cutscene" or name == "cinematic" or name == "ui_movieplayer" then
@@ -750,6 +755,10 @@ function SidecarMgr:PC_PlaceActiveUI()
 end
 
 function SidecarMgr:RemoveActiveUI( UIEntity, destroy )
+	if self.pcResults and self.pcResults == UIEntity then
+		self.pcResults = nil
+		stringTable.lookup("pcvideo:edit resultsEnd")
+	end
 	if self.pcMovieRoot and self.pcMovieRoot == UIEntity then
 		self.pcMovieRoot = nil
 		stringTable.lookup("pcvideo:edit movieEnd")

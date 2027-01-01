@@ -368,6 +368,20 @@ local function PC04_poll(self, kind, pad)
     if hover or action == "select" then return "handled",nil end
     if kind == "pauseList" then return action,hit end
     local row = self["menuItem" .. hit .. "Child"].self
+    if not row.pcSetting and (action == "left" or action == "right") then
+      -- Stock controls use the title's own toggle or meter. Let it handle
+      -- limits, notifications and the pending Confirm/Cancel transaction.
+      local widget = row.inputEntity and row.inputEntity.self
+      if widget and widget.UpdateSetting then
+        widget:UpdateSetting(action == "left" and -1 or 1)
+        stringTable.lookup("pcvideo:note KBM21 native arrow " .. hit .. " " .. action)
+        return "handled",nil
+      end
+      -- Some widgets route changes through the parent pad listener.
+      PC04_edit(action == "left" and "arrowLeft" or "arrowRight")
+      stringTable.lookup("pcvideo:note KBM21 pad arrow " .. hit .. " " .. action)
+      return "handled",nil
+    end
     if row.pcSetting and row.numOptions > 1 and (action == "left" or action == "right") then
       local toggle = row.inputEntity
       if row.pcSlider then
@@ -730,9 +744,47 @@ inline void ObserveGearButtons(std::string& source) {
   }
 }
 
+// Only synthesize the requested edge where the active popup actually
+// reads that button. Keep native guards and all physical input intact.
+inline int AttachStorageInput(std::string_view name,std::string& source) {
+  const std::string tag="function "+std::string(name)+":";
+  const auto fn=source.find(tag+"HandleInput");
+  if(fn==source.npos) return 0;
+  const auto next=source.find(tag,fn+tag.size());
+  auto body=source.substr(fn,next-fn);
+  int mask=0;
+  constexpr std::string_view read=":binaryChannelChanged";
+  for(size_t at=0;(at=body.find(read,at))!=body.npos;) {
+    auto begin=body.find_last_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.",at-1)+1;
+    const auto receiver=body.substr(begin,at-begin);
+    const auto open=body.find_first_not_of(" \t",at+read.size());
+    const auto end=body.find(')',at);
+    if(end==body.npos) break;
+    at+=read.size();
+    if(receiver.empty() || receiver.front()=='.' || open>=end ||
+       body[open]!='(' || body.find('(',open+1)<end ||
+       body.find("--",body.rfind('\n',begin)+1)<begin) continue;
+    const auto key=body.substr(open+1,end-open-1);
+    int bit=key.find("AcceptKey")!=key.npos?1:key.find("CancelKey")!=key.npos?2:
+            key.find("PS2TRIANGLE")!=key.npos?4:0;
+    if(!bit) continue;
+    const auto call=body.substr(begin,end+1-begin);
+    const std::string replacement=std::string("(stringTable.lookup(\"pcvideo:edit storage")+
+        (bit==1?"A":bit==2?"B":"Y")+"\") == \"1\" and 1 or "+call+")";
+    body.replace(begin,call.size(),replacement);
+    at=begin+replacement.size();
+    mask|=bit;
+  }
+  if(mask!=7) return 0;
+  source.replace(fn,next-fn,body);
+  return 1;
+}
+
 // Keep the original pad expressions as the fallback, including popup handling.
 // Adapt whitespace in the released scripts without depending on a line number.
 inline int AttachMenuInput(std::string_view start,std::string& source) {
+  if(start=="local UI_Global_popup ") return AttachStorageInput("UI_Global_popup",source);
+  if(start=="local UI_FrontEnd_popup ") return AttachStorageInput("UI_FrontEnd_popup",source);
   if(start=="local Evolution_popup = {") return AttachMissionDialog(source);
   using Pair=std::pair<std::string_view,std::string_view>;
   constexpr Pair handlers[]={{"menu","front"},{"PauseMenu","pause"},{"Evolution","mission"},

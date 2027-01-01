@@ -40,6 +40,7 @@ class MenuWheel {
   // Movie loading can briefly stop pad polling. Start this one short
   // press at the first poll, or discard it if the title is still busy.
   void SkipIntro() { Pulse(0x0010, true); }
+  void Horizontal(bool right) { Pulse(right ? 0x0008 : 0x0004); }
   void Upgrade() { Pulse(0x4000); }
   void Prompt(bool accept) { Pulse(accept ? 0x1000 : 0x2000); }
  private:
@@ -95,8 +96,12 @@ inline MenuWheel menuWheel;
 // confirmation button. Stop as soon as Lua retrieves the pointer event.
 // A short release between edges matters if a click follows a hover quickly.
 inline std::atomic<std::int64_t> pointerWake{0}, lastPointerPoll{0};
-inline void WakePointer(bool pending) {
+// Settings can be covered by a system dialog which binds Y to device
+// selection. Use a thumb click there, never the dialog's A, B or Y.
+inline std::atomic<bool> settingsWake{false};
+inline void WakePointer(bool pending, bool settings=false) {
   if(!pending) { pointerWake.store(0); return; }
+  settingsWake.store(settings);
   pointerWake.store(MenuMillis());
 }
 
@@ -116,7 +121,7 @@ template<class State> inline void PollEditorWake(State& state) {
     // A single sample can go to a secondary GetState caller. Keep the
     // edge stable across polls until consumed, with a real release gap.
     if(now<since || ((now-since)/35)%2) return;
-    state.gamepad.buttons=std::uint16_t(0x8000); // Y, consumed by the menu handler
+    state.gamepad.buttons=std::uint16_t(settingsWake.load() ? 0x0040 : 0x8000);
     state.packet_number=std::uint32_t(state.packet_number)^0x80000000u;
     return;
   }

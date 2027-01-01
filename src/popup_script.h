@@ -23,7 +23,9 @@ inline constexpr std::array kBox = {
 )lua"},
 };
 
-inline constexpr std::array<Script, 1> kScripts = {{
+inline constexpr std::array<Script, 3> kScripts = {{
+    {"local UI_Global_popup ", {}},
+    {"local UI_FrontEnd_popup ", {}},
     {"local Evolution_popup = {", kBox},
 }};
 
