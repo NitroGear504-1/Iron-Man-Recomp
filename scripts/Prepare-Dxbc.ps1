@@ -86,6 +86,49 @@ $after = @'
 '@
 $fetch = Edit-DxbcSite $fetch 'weight coordinate' $before $after
 
+# With Upscaling Quality > Auto an image of the scene is only in a part of its texture, from the
+# left and the top. SetParts in native_d3d12.cpp has the size of each such texture in constants
+# that are otherwise only for rasterizer ordered views, and how much of it there is.
+$before = @'
+      ClampTextureCoordinatesToBorder(instr, coord_and_sampler_temp, size_and_is_3d_temp);
+
+      // Whether the depth filter
+'@
+$after = @'
+      ClampTextureCoordinatesToBorder(instr, coord_and_sampler_temp, size_and_is_3d_temp);
+
+      if (instr.dimension == xenos::FetchOpDimension::k2D) {
+        const u32 part_temp = PushSystemTemp();
+        const size_t texture_size_offset =
+            tfetch_index < 20
+                ? offsetof(SystemConstants, edram_poly_offset_front) + tfetch_index * sizeof(u32)
+                : offsetof(SystemConstants, edram_rt_keep_mask) +
+                      (tfetch_index - 20) * sizeof(u32);
+        const dxbc::Src texture_size_src(
+            LoadSystemConstant(tfetch_index < 20 ? SystemConstants::Index::kEDRAMStencil
+                                                 : SystemConstants::Index::kEDRAMRTKeepMask,
+                               texture_size_offset, dxbc::Src::kXXXX));
+        const dxbc::Src part_src(LoadSystemConstant(
+            SystemConstants::Index::kEDRAMBlendConstant,
+            offsetof(SystemConstants, edram_blend_constant), dxbc::Src::kXYZW));
+        const dxbc::Dest part_dest(dxbc::Dest::R(part_temp, 0b0011));
+        const dxbc::Dest coord_dest(dxbc::Dest::R(coord_and_sampler_temp, 0b0011));
+        a_.OpIf(true, texture_size_src);
+        // Up to the middle of the last texel, so that none beside it are read.
+        a_.OpUBFE(part_dest, dxbc::Src::LU(16), dxbc::Src::LU(0, 16, 0, 0), texture_size_src);
+        a_.OpUToF(part_dest, dxbc::Src::R(part_temp));
+        a_.OpDiv(part_dest, dxbc::Src::LF(-0.5f), dxbc::Src::R(part_temp));
+        a_.OpAdd(part_dest, part_src, dxbc::Src::R(part_temp));
+        a_.OpMul(coord_dest, dxbc::Src::R(coord_and_sampler_temp), part_src);
+        a_.OpMin(coord_dest, dxbc::Src::R(coord_and_sampler_temp), dxbc::Src::R(part_temp));
+        a_.OpEndIf();
+        PopSystemTemp();
+      }
+
+      // Whether the depth filter
+'@
+$fetch = Edit-DxbcSite $fetch 'part of a texture' $before $after
+
 $before = @'
 void DXBCShaderTranslator::LoadTextureWeights(const ParsedTextureFetchInstruction& instr, u32 axes,
 '@

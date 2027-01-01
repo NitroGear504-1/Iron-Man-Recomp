@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // How open each second pixel is: short rays from its place into the half of space above its
 // surface. What they hit makes it darker, the more the closer it is.
-// With SUN, whether the sun shines on each pixel instead: one ray to a point of it.
+// With SUN, whether the sun shines on each pixel instead: one ray to a point of it. With PAINTED
+// too, for path tracing, some rays, which also find grass. Fences and leaves are in the maps as
+// without it: the wire of a fence is thinner than what paint.h has of it.
 #include "ray_tracing_common.hlsli"
 RaytracingAccelerationStructure world : register(t0);
 RWTexture2D<float2> result : register(u0);
@@ -52,6 +54,10 @@ float CutoutLight(float3 place, float3 side, float3 up, float2 spread) {
 #define SURFACE_AT t3
 #include "surface_read.hlsli"
 #include "ray_places.hlsli"
+#ifdef PAINTED
+#define PAINT_AT t4
+#include "ray_hits.hlsli"
+#endif
 // Whether the picture agrees that there is something at a place. The title also draws what does
 // not come to be seen: the backs of surfaces, and cutouts. Such a thing would be in front of
 // what the picture has there. What is out of the picture or behind something can not be told.
@@ -80,7 +86,7 @@ void Compare(float3 place, float away) {
   ray.TMin = 0.01;
   ray.TMax = away * 2 + 1;
   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
-  query.TraceRayInline(world, RAY_FLAG_NONE, 0xff, ray);
+  query.TraceRayInline(world, RAY_FLAG_NONE, 3, ray);
   query.Proceed();
   if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT) {
     counts.InterlockedAdd(16, 1, old);
@@ -153,6 +159,30 @@ void main(uint3 id : SV_DispatchThreadID) {
   float3 side = normalize(abs(sun.z) < 0.9 ? cross(sun, float3(0, 0, 1))
                                            : cross(sun, float3(1, 0, 0)));
   float turn = 2.3999632 * float(own), out_by = softness * sqrt((float(own) + 0.5) / 16);
+  // What faces away from the sun is in its own way. No ray has to find that.
+  if (sure >= 0.2 && (own_surface.kind == 1 || own_surface.kind == 2) &&
+      dot(flat_normal, sun) < -0.05 && dot(normal, sun) < -0.05) {
+    result[id.xy] = float2(0, min(away, 60000));
+    return;
+  }
+#ifdef PAINTED
+  float open = 0;
+  for (uint i = 0; i < rays; ++i) {
+    uint spot = i * 16 + own;
+    float around = 2.3999632 * float(spot);
+    float wide = softness * sqrt((float(spot) + 0.5) / float(rays * 16));
+    float3 to_sun = normalize(sun + side * (cos(around) * wide) +
+                              cross(sun, side) * (sin(around) * wide));
+    if (Open(place + flat_normal * (0.02 + 0.002 * away), to_sun,
+             StepOver(own_surface, to_sun, pixel, z), reach, 3 | kGrass))
+      open += 1;
+  }
+  open /= float(rays);
+  if (open > 0)
+    open *= CutoutLight(place, side, cross(sun, side),
+                        float2(cos(turn), sin(turn)) * sqrt((float(own) + 0.5) / 16));
+  result[id.xy] = float2(open, min(away, 60000));
+#else
   ray.Origin = place + flat_normal * (0.02 + 0.002 * away);
   ray.Direction = normalize(sun + side * (cos(turn) * out_by) +
                             cross(sun, side) * (sin(turn) * out_by));
@@ -162,13 +192,14 @@ void main(uint3 id : SV_DispatchThreadID) {
   // has left out, or the place itself, a little too low. All else counts from both sides.
   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES |
            RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
-  query.TraceRayInline(world, RAY_FLAG_NONE, 0xff, ray);
+  query.TraceRayInline(world, RAY_FLAG_NONE, 3, ray);
   query.Proceed();
   float light = 0;
   if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
     light = CutoutLight(ray.Origin, side, cross(sun, side),
                         float2(cos(turn), sin(turn)) * sqrt((float(own) + 0.5) / 16));
   result[id.xy] = float2(light, min(away, 60000));
+#endif
 #else
   uint count = rays * 16;
   ray.Origin = place + flat_normal * (0.01 + 0.002 * away);
@@ -186,7 +217,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // Not into its own triangle.
     ray.Direction -= 2 * min(dot(ray.Direction, flat_normal), 0) * flat_normal;
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
-    query.TraceRayInline(world, RAY_FLAG_NONE, 0xff, ray);
+    query.TraceRayInline(world, RAY_FLAG_NONE, 3, ray);
     while (query.Proceed()) {
       if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
           IsThere(ray.Origin + ray.Direction * query.CandidateTriangleRayT()))

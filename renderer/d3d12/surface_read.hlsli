@@ -2,6 +2,10 @@
 // What surface.hlsl has found for each second pixel: which way its surface faces, and what it is
 // a part of. For shaders with DepthAt, to_place and full_size, after a define of SURFACE_AT.
 // kSurfaceRead in the program is this file.
+// path_tracing.hlsl can have them for each pixel, and says so in SURFACE_STEP.
+#ifndef SURFACE_STEP
+#define SURFACE_STEP 2
+#endif
 Texture2D<uint2> surfaces : register(SURFACE_AT);
 
 struct Surface {
@@ -33,7 +37,7 @@ uint2 PackSurface(Surface found) {
                flat_one.x | flat_one.y << 15 | found.kind << 30);
 }
 Surface ReadSurface(int2 half_pixel) {
-  int2 last = int2(full_size + 1) / 2 - 1;
+  int2 last = (int2(full_size) + SURFACE_STEP - 1) / SURFACE_STEP - 1;
   uint2 packed = surfaces.Load(int3(clamp(half_pixel, int2(0, 0), last), 0));
   Surface found;
   found.normal = WayOf(uint2(packed.x & 65535, packed.x >> 16), 65535);
@@ -42,7 +46,7 @@ Surface ReadSurface(int2 half_pixel) {
   return found;
 }
 int2 FullPixel(int2 half_pixel) {
-  return clamp(half_pixel * 2, int2(0, 0), int2(full_size) - 1);
+  return clamp(half_pixel * SURFACE_STEP, int2(0, 0), int2(full_size) - 1);
 }
 // Close to 1 for something in the plane of a surface, and next to nothing a little beside it.
 float Fits(float off, float away) {
@@ -62,8 +66,8 @@ float SamePart(Surface middle, float3 place, Surface other, float3 other_place) 
 // How much each of the four pixels of half size around a pixel counts for it. `corner` is the
 // first of them. `sure` is how well the best one fits.
 float4 CornersOf(int2 pixel, float3 place, out int2 corner, out float sure) {
-  corner = pixel >> 1;
-  float2 part = float2(pixel & 1) * 0.5;
+  corner = pixel / SURFACE_STEP;
+  float2 part = float2(pixel - corner * SURFACE_STEP) / float(SURFACE_STEP);
   float away = length(place);
   float4 weights = float4(0, 0, 0, 0);
   sure = 0;

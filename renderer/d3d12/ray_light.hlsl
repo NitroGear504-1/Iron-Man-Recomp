@@ -90,8 +90,15 @@ void main(uint3 id : SV_DispatchThreadID) {
     } else {
       // Where nothing is known, all stays as the title has it.
       float3 found;
-      if ((at < 8 && Recall(int3(floor(hit / kSmall)), 0, found)) ||
-          Recall(int3(floor(hit / kLarge)), 1, found) || Recall(int3(floor(hit / kHuge)), 3, found))
+      // Some compilers look at all parts of an or, and the last would take the others away.
+      bool is_known = false;
+      if (at < 8)
+        is_known = Recall(int3(floor(hit / kSmall)), 0, found);
+      if (!is_known)
+        is_known = Recall(int3(floor(hit / kLarge)), 1, found);
+      if (!is_known)
+        is_known = Recall(int3(floor(hit / kHuge)), 3, found);
+      if (is_known)
         light = min(found, 2);
     }
     // Softly out at the end, so that nothing comes in at once.

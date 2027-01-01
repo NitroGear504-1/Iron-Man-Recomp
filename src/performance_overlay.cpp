@@ -314,6 +314,14 @@ class PerformanceOverlay final : public rex::ui::DialogBase {
       std::snprintf(text, sizeof(text), "FPS   %.1f   %.2f ms  (worst %.1f)", rate_->first,
                     1000 / rate_->first, rate_->second);
     lines.emplace_back(text);
+    IronManVideoStatus status;
+    IronManGetVideoStatus(&status);
+    if (status.scene_width != status.render_width || status.scene_height != status.render_height)
+      std::snprintf(text, sizeof(text), "RES   %ux%u  to %ux%u", status.scene_width,
+                    status.scene_height, status.render_width, status.render_height);
+    else
+      std::snprintf(text, sizeof(text), "RES   %ux%u", status.render_width, status.render_height);
+    lines.emplace_back(text);
     lines.push_back("CPU   " + percent(use.cpu) + "  (game " + percent(use.cpu_game) + ")");
     lines.push_back("RAM   " + size(use.ram_game) + " GB  (PC " + size(use.ram) + " / " +
                     size(use.ram_all) + " GB)");

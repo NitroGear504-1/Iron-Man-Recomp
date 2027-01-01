@@ -87,7 +87,7 @@ These features describe builds from `main`. For the beta.1 package, see the [rel
 | **Runtime integration** | Host scaffold, guest selectors, telemetry and staging implemented |
 | **Validation** | Automated input, guest selector and targeted renderer regression checks completed in the development workspace |
 | **[Graphics settings](#graphics-settings)** | Separate Video and Graphics menus, motion vectors, temporal anti-aliasing, AMD FSR 3 upscaling, dynamic lighting and optional ray tracing. |
-| **Frame rate** | Choose 30, 60, 120 or 240 FPS in Settings → Video. The default is 60 FPS. The game uses elapsed time to keep movement and combat at normal speed when the frame rate drops. |
+| **Frame rate** | Set **Max Frame Rate** in Settings → Video, from 30 FPS up to your display's refresh rate. The default is 60 FPS. The game uses elapsed time to keep movement and combat at normal speed when the frame rate drops. |
 | **Campaign compatibility** | Not fully validated |
 
 ## Getting started
@@ -194,7 +194,7 @@ Open **Settings** from the main menu or pause menu.
 
 For **standalone anti-aliasing**, set **Upscaling** to **None**. Choose Off, FXAA, SMAA, TAA or MSAA (2×, 4× or 8×).
 
-For **AMD FSR 3**, set **Upscaling** to **FSR3** and choose an **Upscaling Quality** preset. Native keeps the output resolution for rendering. Ultra Quality, Quality, Balanced, Performance and Ultra Performance use progressively lower internal resolutions. FSR 3 handles anti-aliasing while active. Switching back to None restores your previous anti-aliasing choice.
+For **AMD FSR 3**, set **Upscaling** to **FSR3** and choose an **Upscaling Quality** preset. Auto changes the internal resolution while you play, so that the graphics card can keep up with Max Frame Rate. It does not lower the resolution when the processor is the limit. Native keeps the output resolution for rendering. Ultra Quality, Quality, Balanced, Performance and Ultra Performance use progressively lower internal resolutions. FSR 3 handles anti-aliasing while active. Switching back to None restores your previous anti-aliasing choice.
 
 **Enhanced Lighting** lets explosions and missiles in flight illuminate nearby surfaces. If performance drops during combat, try disabling this option first.
 

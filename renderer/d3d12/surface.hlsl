@@ -78,13 +78,15 @@ float3 StepOf(int2 pixel, int2 way, float3 middle) {
   float ahead = DepthAt(pixel + way), behind = DepthAt(pixel - way);
   if (ahead <= 0 && behind <= 0)
     return float3(0, 0, 0);
-  if (ahead <= 0)
-    return middle - ExactPlaceOf(pixel - way, behind);
-  if (behind <= 0)
+  bool forward = ahead > 0;
+  if (ahead > 0 && behind > 0) {
+    // Which of them it is shows without rays, so only that one needs its exact place.
+    float3 first = PlaceOf(pixel + way, ahead) - middle, second = middle - PlaceOf(pixel - way, behind);
+    forward = dot(first, first) < dot(second, second);
+  }
+  if (forward)
     return ExactPlaceOf(pixel + way, ahead) - middle;
-  float3 forward = ExactPlaceOf(pixel + way, ahead) - middle;
-  float3 back = middle - ExactPlaceOf(pixel - way, behind);
-  return dot(forward, forward) < dot(back, back) ? forward : back;
+  return middle - ExactPlaceOf(pixel - way, behind);
 }
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {

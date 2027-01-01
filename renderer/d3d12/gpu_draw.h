@@ -70,6 +70,28 @@ struct NativeGlow {
   GlowKind kind = GlowKind::kPiece;
   uint64_t name = 0;
 };
+// What a pair of shaders has to be given for the color of a surface without any light, see
+// unlit.h: other values for some places in vs_constants and ps_constants, and textures by their
+// fetch constant that are all white then.
+struct UnlitShader {
+  struct Value {
+    uint32_t place;  // Of four floats.
+    std::array<float, 4> value;
+  };
+  std::vector<Value> vertex, pixel;
+  uint32_t white = 0;
+  uint32_t lit_by = 0;  // Textures that only have light, also by their fetch constant.
+  // Takes the fog away, or leaves it and makes it black.
+  std::vector<Value> no_fog, black_fog;
+  // For path tracing, see path_tracing.h: what takes the light of the sky and of the level away
+  // but leaves that of the sun, and what leaves only that which glows, if anything does. The
+  // textures in `white` are black for that.
+  std::vector<Value> dark_vertex, dark_pixel, glow_pixel;
+  bool glows = false;
+  // Grass draws one small mesh many times, and this place in vs_constants has how many vertices
+  // that has: instanceParams.
+  uint32_t repeats_at = UINT32_MAX;
+};
 struct NativeIronManDraw {
   uint64_t vs_key = 0, ps_key = 0, vs_hash = 0;
   const std::vector<uint8_t> *vs = nullptr;
@@ -116,6 +138,8 @@ struct NativeIronManDraw {
   bool lit = false;
   std::array<uint32_t, 5> light_constants{};
   std::vector<NativeGlow> glows;
+  // Of a material that has light, or null. It stays where it is.
+  const UnlitShader *unlit = nullptr;
   // Makes the shadows of what moves, for all materials.
   bool shadow_mask = false;
   // Puts the finished scene on the screen. Only the HUD comes after it.

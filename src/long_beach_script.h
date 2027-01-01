@@ -107,6 +107,91 @@ function UnitMgr:_CreateUnit( spawner, m, unitID )
          R"lua(function UnitMgr:OnTimer( event )
 	self:PC_NoteTrucks()
 )lua"},
+    Edit{R"lua(function UnitMgr:OnUnitDestroyed( event )
+)lua",
+         R"lua(function UnitMgr:OnUnitDestroyed( event )
+	stringTable.lookup( "pcvideo:note lost " .. tostring(_G.Enum.Enemy[event.Unit.self.type]) .. " of " .. tostring(event.Unit.self.group) )
+)lua"},
+    // The title creates one waiting unit on each of its steps. After a long frame it makes
+    // up for the lost steps at once, and then creates several in one frame, which makes that
+    // one long too. Here each waits for its turn, see AnswerSpawn in graphics_menu.cpp. The
+    // queue stays as it is, and the mission is still told when the last one is there.
+    Edit{R"lua(function UnitMgr:OnUnitMgrSpawnCachedUnit( event )
+)lua",
+         R"lua(function UnitMgr:OnUnitMgrSpawnCachedUnit( event )
+	if not self.serializedSpawningQueue.self:empty() and stringTable.lookup( "pcvideo:spawn next" ) == "0" then
+		return
+	end
+)lua"},
+    Edit{"\n\t\tspawnRecord.spawner.self:CachedUnitHasSpawned(newUnit, spawnRecord.index)\n",
+         "\n\t\tspawnRecord.spawner.self:CachedUnitHasSpawned(newUnit, spawnRecord.index)\n"
+         "\t\tstringTable.lookup( \"pcvideo:spawn done\" )\n"},
+};
+
+// For the log: when a mission goes on to its next state and how long each part of that
+// takes, and when a line of dialogue starts.
+inline constexpr std::array kState = {
+    Edit{R"lua(function BasicState:OnBasicState_EntryEnter( event )
+	if (self:BasicState_EntryEnterPreSpawn()) then
+		self.waitingForSpawns = true
+	else
+		self:BasicState_EntryEnterPostSpawn()
+	end
+)lua",
+         R"lua(function BasicState:OnBasicState_EntryEnter( event )
+	local pcName = tostring( _G.director.self.mission.self.hsm.currentStateName )
+	stringTable.lookup( "pcvideo:note state " .. pcName .. " begins" )
+	if (self:BasicState_EntryEnterPreSpawn()) then
+		self.waitingForSpawns = true
+		stringTable.lookup( "pcvideo:note state " .. pcName .. " waits for units" )
+	else
+		self:BasicState_EntryEnterPostSpawn()
+		stringTable.lookup( "pcvideo:note state " .. pcName .. " entered" )
+	end
+)lua"},
+    Edit{R"lua(function BasicState:OnBasicState_EntryExit( event )
+)lua",
+         R"lua(function BasicState:OnBasicState_EntryExit( event )
+	stringTable.lookup( "pcvideo:note state left, waiting for units " .. tostring( self.waitingForSpawns ) )
+)lua"},
+};
+
+// The steps before a film, and after it.
+inline constexpr std::array kFilm = {
+    Edit{R"lua(	if _G.director.self.sidecarMgr.self.flow then
+		_G.director.self.sidecarMgr.self.flow:FlowMovieStart( )
+	end
+)lua",
+         R"lua(	stringTable.lookup( "pcvideo:note film " .. tostring( self.__entity.properties.MovieName ) )
+	if _G.director.self.sidecarMgr.self.flow then
+		_G.director.self.sidecarMgr.self.flow:FlowMovieStart( )
+	end
+	stringTable.lookup( "pcvideo:note film has the game paused" )
+)lua"},
+    Edit{R"lua(		_G.director.self.mission.self:NotifyMissionOfStateChange( _G.HSMStateType_Movie )
+	end
+)lua",
+         R"lua(		_G.director.self.mission.self:NotifyMissionOfStateChange( _G.HSMStateType_Movie )
+	end
+	stringTable.lookup( "pcvideo:note film asked for" )
+)lua"},
+    Edit{R"lua(function MovieState:MovieDone( )
+)lua",
+         R"lua(function MovieState:MovieDone( )
+	stringTable.lookup( "pcvideo:note film over" )
+)lua"},
+};
+
+inline constexpr std::array kDialogue = {
+    Edit{R"lua(		if self.audioHook:playDialog( self.audio.bankName, self.audio.cueName ) then
+			_G.director.self.HUDMgr.self:ShowDialogue( self.cineRegTree )
+)lua",
+         R"lua(		stringTable.lookup( "pcvideo:note line " .. tostring( self.CinematicName ) )
+		if self.audioHook:playDialog( self.audio.bankName, self.audio.cueName ) then
+			stringTable.lookup( "pcvideo:note line has its sound" )
+			_G.director.self.HUDMgr.self:ShowDialogue( self.cineRegTree )
+			stringTable.lookup( "pcvideo:note line has its picture" )
+)lua"},
 };
 
 inline constexpr std::array kSpawner = {
@@ -280,13 +365,16 @@ inline constexpr std::array kArchive = {
 )lua"},
 };
 
-inline constexpr std::array<Script, 9> kScripts = {{
+inline constexpr std::array<Script, 12> kScripts = {{
     {"local LevelMgr = {", kLevelMgr},
     {"local Mission = {", kMission},
     {"local MissionObjective = {", kObjective},
     {"local MaggiaBattleOMA1 = {", kMaggiaMission},
     {"local UnitSpawner = {", kSpawner},
     {"local UnitMgr = {", kUnits},
+    {"local BasicState = {", kState},
+    {"local AudioCinematic = {", kDialogue},
+    {"local MovieState = {", kFilm},
     {"local UI_Reward_Movie = {", kReward},
     {"local menu = {", kMainMenu},
     {"local MissionArchive_callout = {", kArchive},

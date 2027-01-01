@@ -21,8 +21,8 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, video_shape, "16:9",
               "Aspect ratio of the picture. auto takes that of the display",
               rex::Allowed("auto", "4:3", "16:10", "16:9", "64:27", "32:9"));
-  REX_SETTING(std::string, video_frame_rate, "60", "Most frames per second",
-              rex::Allowed("30", "60", "120", "240"));
+  REX_SETTING(std::string, video_frame_rate, "60",
+              "Most frames per second, from 30 to what the display can show");
   REX_SETTING(bool, video_vsync, false, "Wait for the display when presenting");
   REX_SETTING(std::string, video_aspect, "16:9", "Picture shape in the window",
               rex::Allowed("16:9", "stretch"));
@@ -33,8 +33,8 @@ class GameSettings final : public rex::SettingOwner {
               "fsr3 renders the scene smaller and makes it large with AMD FSR 3. It takes the place of anti-aliasing",
               rex::Allowed("none", "fsr3"));
   REX_SETTING(std::string, video_upscaling_quality, "quality",
-              "How much smaller: native not at all, ultra 1.3, quality 1.5, balanced 1.7, performance 2 and ultra_performance 3 times",
-              rex::Allowed("native", "ultra", "quality", "balanced", "performance",
+              "How much smaller: auto as much as video_frame_rate needs, native not at all, ultra 1.3, quality 1.5, balanced 1.7, performance 2 and ultra_performance 3 times",
+              rex::Allowed("auto", "native", "ultra", "quality", "balanced", "performance",
                            "ultra_performance"));
   REX_SETTING(rex::i32, video_anisotropy, 1, "Anisotropic filtering of world textures, 1 is off",
               rex::Range{1, 16});
@@ -64,6 +64,9 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, video_ray_quality, "medium",
               "How many rays all of Ray Tracing has for each pixel, and the lights of Enhanced Lighting",
               rex::Allowed("low", "medium", "high", "ultra"));
+  REX_SETTING(std::string, video_path_tracing, "off",
+              "All light of the sky, and what surfaces give to each other, with paths of rays",
+              rex::Allowed("off", "on"));
   REX_SETTING(rex::i32, video_fov_degrees, 97,
               "Field of view in degrees from side to side at 16:9. 97 is the title's own",
               rex::Range{80, 120});

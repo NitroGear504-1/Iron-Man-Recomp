@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <future>
 // Compile first-use pipelines while the PM4 thread prepares the rest of the
 // frame. Draws retain a future; recording waits if compilation is unfinished,
@@ -12,6 +13,7 @@ private:
   struct Task {
     uint64_t key;
     bool store;
+    uint64_t name;  // In the cache on disk.
     D3D12_GRAPHICS_PIPELINE_STATE_DESC desc;
     std::vector<uint8_t> vs, ps, gs;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
@@ -20,9 +22,9 @@ private:
   std::mutex mutex;
   std::condition_variable ready;
   std::deque<std::unique_ptr<Task>> tasks;
-  std::array<std::thread, 2> threads;
+  std::array<std::thread, 4> threads;
   bool stop = false;
-  std::atomic<uint64_t> count{0}, nanoseconds{0}, failures{0},
+  std::atomic<uint64_t> count{0}, loads{0}, nanoseconds{0}, failures{0},
       cache_failures{0};
 
 public:
@@ -51,8 +53,17 @@ public:
             p.pRootSignature = task->root.Get();
             Pipeline result;
             const auto begin = std::chrono::steady_clock::now();
-            const auto hr =
-                device->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&result));
+            std::vector<uint8_t> blob;
+            HRESULT hr = E_FAIL;
+            if (task->store && cache->Has(task->name) &&
+                !(blob = cache->Load(task->name)).empty()) {
+              p.CachedPSO = {blob.data(), blob.size()};
+              hr = device->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&result));
+              p.CachedPSO = {};
+            }
+            const bool loaded = SUCCEEDED(hr);
+            if (!loaded)
+              hr = device->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&result));
             nanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(
                                std::chrono::steady_clock::now() - begin)
                                .count();
@@ -61,13 +72,13 @@ public:
                            task->key, uint32_t(hr));
               throw std::runtime_error("Background native PSO creation failed");
             }
-            ++count;
+            ++(loaded ? loads : count);
             // Recording needs the PSO, not its serialized cache blob. Publish
             // before optional driver blob extraction and disk-cache enqueue.
             task->result.set_value(result);
             try {
-              if (task->store)
-                cache->Store(task->key, p, result.Get());
+              if (task->store && !loaded)
+                cache->Store(task->name, result.Get());
             } catch (...) {
               ++cache_failures;
               std::fprintf(stderr, "NATIVE_PSO_CACHE_WRITE_FAILED key=%llx\n",
@@ -83,10 +94,11 @@ public:
   // The cache on disk has no place for stream output, so those are not stored. What they
   // point at has to last.
   Future Enqueue(uint64_t key, const D3D12_GRAPHICS_PIPELINE_STATE_DESC &p,
-                 bool store = true) {
+                 bool store = true, uint64_t name = 0) {
     auto task = std::make_unique<Task>();
     task->key = key;
     task->store = store;
+    task->name = name;
     task->desc = p;
     task->root = p.pRootSignature;
     auto copy = [](std::vector<uint8_t> &to, D3D12_SHADER_BYTECODE from) {
@@ -101,7 +113,12 @@ public:
     auto future = task->result.get_future().share();
     {
       std::lock_guard lock(mutex);
-      tasks.push_back(std::move(task));
+      // A draw waits for its own. Those for the passes of the renderer are left out until then.
+      if (store)
+        tasks.insert(std::ranges::find(tasks, false, [](const auto &other) { return other->store; }),
+                     std::move(task));
+      else
+        tasks.push_back(std::move(task));
     }
     ready.notify_one();
     return future;
@@ -118,8 +135,8 @@ public:
   }
   void Report(const std::filesystem::path &path) {
     std::ofstream out(path / "pso-workers.json");
-    out << "{\"workers\":2,\"created\":" << count.load()
-        << ",\"compile_ms\":" << nanoseconds.load() * 1e-6
+    out << "{\"workers\":4,\"created\":" << count.load()
+        << ",\"loaded\":" << loads.load() << ",\"compile_ms\":" << nanoseconds.load() * 1e-6
         << ",\"failures\":" << failures.load()
         << ",\"cache_failures\":" << cache_failures.load()
         << ",\"first_use_may_wait\":true}";

@@ -23,11 +23,11 @@ inline constexpr std::string_view kRequest = "pcvideo:";
 
 // Display strings the title does not have. The scripts name them by id, like
 // every other string of the title.
-inline constexpr std::array<Label, 46> kLabels = {{
+inline constexpr std::array<Label, 47> kLabels = {{
     {"sPC_GRAPHICS", "GRAPHICS"},
     {"sPC_VIDEO_RESOLUTION", "RESOLUTION"},
     {"sPC_VIDEO_ASPECT", "ASPECT RATIO"},
-    {"sPC_VIDEO_FRAMERATE", "FRAME RATE"},
+    {"sPC_VIDEO_FRAMERATE", "MAX FRAME RATE"},
     {"sPC_VIDEO_VSYNC", "V-SYNC"},
     {"sPC_VIDEO_FOV", "FIELD OF VIEW"},
     {"sPC_VIDEO_SHARPENING", "SHARPENING"},
@@ -37,6 +37,7 @@ inline constexpr std::array<Label, 46> kLabels = {{
     {"sPC_RAYS_REFLECTIONS", "REFLECTIONS"},
     {"sPC_RAYS_LIGHT", "GLOBAL ILLUMINATION"},
     {"sPC_RAYS_QUALITY", "RAY TRACING QUALITY"},
+    {"sPC_RAYS_PATHS", "PATH TRACING"},
     {"sPC_VIDEO_DISTANCE", "DRAW DISTANCE"},
     {"sPC_VIDEO_UPSCALING", "UPSCALING"},
     {"sPC_VIDEO_UPSCALING_QUALITY", "UPSCALING QUALITY"},
@@ -74,7 +75,7 @@ inline constexpr std::array<Label, 46> kLabels = {{
 
 // The settings row of both menus. A row with a "PC/" key gets its values from
 // the host and not from the save game.
-// Field of View has the title's own meter, which goes from 0 to 100, for the degrees, and the
+// Field of View and Max Frame Rate have the title's own meter, which goes from 0 to 100, and the
 // text of the toggle beside it. The rows are shared by pages, so all that is undone for the
 // next setting.
 inline constexpr std::string_view kRowOpen = R"lua(	self.settingKeyName = event.settingKeyName
@@ -97,14 +98,21 @@ inline constexpr std::string_view kRowOpen = R"lua(	self.settingKeyName = event.
 		if on then
 			self.pcTextX, self.pcTextY = text.properties.Position.x, text.properties.Position.y
 			text.properties.Position = vector2.new(-95, self.pcTextY)
+			-- The step can be smaller than what the meter can show, so the number is kept here too.
+			self.PC_SetStep = function(row, value)
+				meter.properties.SettingValue = value * row.pcStep
+				row.pcIndex, row.pcShown = value, meter.properties.SettingValue
+			end
 			meter.self.GetSetting = function(this)
+				if self.pcIndex and this.__entity.properties.SettingValue == self.pcShown then
+					return self.pcIndex
+				end
 				return math.floor(this.__entity.properties.SettingValue / self.pcStep + 0.5)
 			end
 			meter.self.UpdateSetting = function(this, direction)
-				local value = this:GetSetting() + direction
-				if value >= 0 and value < self.numOptions then
-					this.__entity.properties.SettingValue = value * self.pcStep
-				end
+				local stride = tonumber(stringTable.lookup("pcvideo:stride " .. self.pcSetting)) or 1
+				local value = this:GetSetting() + direction * stride
+				self:PC_SetStep(math.max(0, math.min(self.numOptions - 1, value)))
 				self:SendEventToFlowMgr()
 			end
 		else
@@ -115,7 +123,7 @@ inline constexpr std::string_view kRowOpen = R"lua(	self.settingKeyName = event.
 	end
 	self.PC_ShowDegrees = function(self)
 		local toggle = self.__entity:findChild("toggle").self
-		toggle.toggleTextChild.properties.String = toggle.togglers[self.inputEntity.self:GetSetting()]
+		toggle.toggleTextChild.properties.String = stringTable.lookup("pcvideo:label " .. self.pcSetting .. " " .. self.inputEntity.self:GetSetting())
 	end
 	-- With an upscaler, Anti-Aliasing has the name of that. What the player chose for it stays
 	-- as it is below that, for when there is none again.
@@ -145,7 +153,7 @@ inline constexpr std::string_view kRowOpen = R"lua(	self.settingKeyName = event.
 	if _G.PC_upscalerRow == self then
 		_G.PC_upscalerRow = nil
 	end
-	self:PC_ShowSlider(self.settingKeyName == "PC/FieldOfView")
+	self:PC_ShowSlider(self.settingKeyName == "PC/FieldOfView" or self.settingKeyName == "PC/FrameRate")
 	self.pcSetting = nil
 	if string.sub(self.settingKeyName, 1, 3) == "PC/" then
 		local name = string.sub(self.settingKeyName, 4)
@@ -155,7 +163,8 @@ inline constexpr std::string_view kRowOpen = R"lua(	self.settingKeyName = event.
 		self.numOptions = tonumber(stringTable.lookup("pcvideo:count " .. name))
 		self.inputEntity = self.__entity:findChild("toggle")
 		self.inputEntity.self:ClearToggleItems()
-		for i = 0, self.numOptions - 1 do
+		-- A slider has too many for that, and looks up the one it shows.
+		for i = 0, self.pcSlider and -1 or self.numOptions - 1 do
 			self.inputEntity.self:AddToggleItem(stringTable.lookup("pcvideo:label " .. name .. " " .. i))
 		end
 		self.inputEntity.properties.Color = SidecarUI_VISIBLE
@@ -163,9 +172,9 @@ inline constexpr std::string_view kRowOpen = R"lua(	self.settingKeyName = event.
 			self.inputEntity = self.__entity:findChild("meter")
 			self.inputEntity.properties.Color = SidecarUI_VISIBLE
 			self.pcStep = 100 / (self.numOptions - 1)
+			self:PC_SetStep(self.originalValue)
 			self.originalValue = self.originalValue * self.pcStep
 			self.defaultValue = self.defaultValue * self.pcStep
-			self.inputEntity.properties.SettingValue = self.originalValue
 			self:PC_ShowDegrees()
 			return
 		end
@@ -231,6 +240,8 @@ inline constexpr std::string_view kRowDefault =
            "		if self.pcSetting == \"FieldOfView\" then\n"                                       \
            "			self:PC_ShowDegrees()\n"                                                          \
            "			self:PC_WidenCamera()\n"                                                          \
+           "		elseif self.pcSetting == \"FrameRate\" then\n"                                    \
+           "			self:PC_ShowDegrees()\n"                                                          \
            "		end\n"                                                                             \
            "		return\n"                                                                           \
            "	end\n"}
@@ -249,6 +260,7 @@ inline constexpr std::array kFrontEndVideo = {
 				end
 )lua",
          R"lua(				self.settingsCalloutChild.self:SetPCList(_G.PC_page == "RayTracing" and {
+					{"sPC_RAYS_PATHS", "PC/PathTracing"},
 					{"sPC_RAYS_OCCLUSION", "PC/RayTracing"},
 					{"sPC_RAYS_SHADOWS", "PC/RayShadows"},
 					{"sPC_RAYS_REFLECTIONS", "PC/RayReflections"},
@@ -386,6 +398,7 @@ inline constexpr std::array kPauseVideo = {
 		elseif _G.PC_page == "RayTracing" then
 			self.settingsMenu.properties.MenuName = "sPC_RAY_TRACING"
 			rows = {
+				{"sPC_RAYS_PATHS", "PC/PathTracing"},
 				{"sPC_RAYS_OCCLUSION", "PC/RayTracing"},
 				{"sPC_RAYS_SHADOWS", "PC/RayShadows"},
 				{"sPC_RAYS_REFLECTIONS", "PC/RayReflections"},

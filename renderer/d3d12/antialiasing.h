@@ -31,7 +31,8 @@ class Antialiasing {
 
   ID3D12Device *device_ = nullptr;
   SmoothingMode mode_ = SmoothingMode::kNone;
-  uint32_t width_ = 0, height_ = 0;
+  uint32_t width_ = 0, height_ = 0;            // What is in use of the images,
+  uint32_t room_width_ = 0, room_height_ = 0;  // and their size. See RoomWidth.
   std::array<Image, kViews> images_;
   ComPtr<ID3D12DescriptorHeap> targets_;
   uint32_t target_step_ = 0, view_step_ = 0;
@@ -140,7 +141,7 @@ public:
     for (auto &stream : streams_)
       stream.Reset();
     stream_size_ = 0;
-    width_ = height_ = 0;
+    room_width_ = room_height_ = 0;
     kept_frame_ = 0;
     lookups_ready_ = false;
   }
@@ -207,7 +208,7 @@ public:
                     const std::vector<Object> &objects,
                     D3D12_GPU_VIRTUAL_ADDRESS zeros, ID3D12Resource *zero_buffer,
                     Bind &&bind) {
-    MakeImages(depth->GetDesc());
+    MakeImages(depth->GetDesc(), f);
     uint64_t vertices = 0;
     for (const auto &object : objects)
       vertices += object.vertices;
@@ -280,7 +281,7 @@ public:
   void Record(ID3D12GraphicsCommandList *list, Frame &f, uint32_t &view_index,
               ID3D12Resource *picture, D3D12_CPU_DESCRIPTOR_HANDLE picture_target,
               uint64_t frame, const float jitter[2]) {
-    MakeImages(picture->GetDesc());
+    MakeImages(picture->GetDesc(), f);
     if (mode_ == SmoothingMode::kSmaa)
       UploadLookups(list, f);
     CopyPicture(list, picture);
@@ -336,7 +337,7 @@ public:
   // after, into `target`. That can be the same or one with more samples.
   void RecordSharpening(ID3D12GraphicsCommandList *list, Frame &f, uint32_t &view_index,
                         ID3D12Resource *picture, D3D12_CPU_DESCRIPTOR_HANDLE target) {
-    MakeImages(picture->GetDesc());
+    MakeImages(picture->GetDesc(), f);
     CopyPicture(list, picture);
     Begin(list);
     const float still[2]{};
@@ -457,21 +458,27 @@ private:
       desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     D3D12_CLEAR_VALUE clear{};
     clear.Format = format;
-    auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
     auto &image = images_[view];
     image.format = format;
-    Check(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, kRest,
-                                           target ? &clear : nullptr,
-                                           IID_PPV_ARGS(&image.texture)),
+    Check(MakeTarget(device_, desc, kRest, target ? &clear : nullptr,
+                     IID_PPV_ARGS(&image.texture)),
           "Anti-aliasing image");
     if (target)
       device_->CreateRenderTargetView(image.texture.Get(), nullptr, Target(view));
   }
-  void MakeImages(const D3D12_RESOURCE_DESC &like) {
-    if (width_ == like.Width && height_ == like.Height)
+  void MakeImages(const D3D12_RESOURCE_DESC &like, Frame &f) {
+    const bool of_scene = like.Width == RoomWidth() && like.Height == RoomHeight();
+    width_ = of_scene ? RenderWidth() : uint32_t(like.Width);
+    height_ = of_scene ? RenderHeight() : like.Height;
+    if (room_width_ == like.Width && room_height_ == like.Height)
       return;
-    // A new size comes with nothing in flight, see ChangeSize.
-    ReleaseImages();
+    // Frames before this one can still use the old ones. This frame ends after them.
+    for (auto &image : images_)
+      if (image.texture)
+        f.uploads.push_back(std::move(image.texture));
+    images_ = {};
+    kept_frame_ = 0;
+    lookups_ready_ = false;
     D3D12_DESCRIPTOR_HEAP_DESC hd{};
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
     hd.NumDescriptors = kViews;
@@ -490,8 +497,8 @@ private:
       MakeImage(kKept0, DXGI_FORMAT_R10G10B10A2_UNORM, width, height, true);
       MakeImage(kKept1, DXGI_FORMAT_R10G10B10A2_UNORM, width, height, true);
     }
-    width_ = width;
-    height_ = height;
+    room_width_ = width;
+    room_height_ = height;
   }
   void MakeStreams(uint64_t bytes, Frame &f) {
     if (!counters_)

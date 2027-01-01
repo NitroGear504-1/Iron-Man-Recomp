@@ -13,18 +13,33 @@ cbuffer ModelSettings : register(b0) {
   row_major float4x4 to_model;
   uint first;    // Vertex of the model in both buffers.
   uint count;
-  uint2 unused;
+  uint facing;   // Where the first of its triangles is in normals, or 0xffffffff.
+  uint unused;
 };
 ByteAddressBuffer on_screen : register(t0);
 RWByteAddressBuffer places : register(u0);
+RWByteAddressBuffer normals : register(u1);  // As OutOf in ray_hits.hlsli has it.
+float3 PlaceAt(uint index) {
+  float4 seen = asfloat(on_screen.Load4(index * 16));
+  return mul(float4(seen.xy, 1, seen.w), to_model).xyz;
+}
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
   if (id.x >= count)
     return;
   uint index = first + id.x;
-  float4 seen = asfloat(on_screen.Load4(index * 16));
-  float4 place = mul(float4(seen.xy, 1, seen.w), to_model);
-  places.Store3(index * 12, asuint(place.xyz));
+  float3 place = PlaceAt(index);
+  places.Store3(index * 12, asuint(place));
+  if (id.x % 3 != 0 || facing == 0xffffffff)
+    return;
+  float3 way = cross(PlaceAt(index + 1) - place, PlaceAt(index + 2) - place);
+  float size = abs(way.x) + abs(way.y) + abs(way.z);
+  way = size > 1e-20 ? way / size : float3(0, 1, 0);
+  float2 at = way.xy;
+  if (way.z < 0)
+    at = (1 - abs(way.yx)) * float2(way.x >= 0 ? 1 : -1, way.y >= 0 ? 1 : -1);
+  uint2 packed = uint2(saturate(at * 0.5 + 0.5) * 65535 + 0.5);
+  normals.Store((facing + id.x / 3) * 4, packed.x | packed.y << 16);
 }
 )hlsl";
 
@@ -304,7 +319,7 @@ cbuffer ShineSettings : register(b0) {
   float less;
   float water_at;
   uint mirrored;
-  uint unused;
+  uint sky_taken;
 };
 Texture2D<float4> picture : register(t2);
 Texture2D<float4> aim : register(t3);
@@ -318,8 +333,10 @@ float4 main(float4 position : SV_Position) : SV_Target {
     discard;
   float3 scale = max(exposure, 0.001);
   float3 color = picture.Load(pixel).rgb / scale;
-  color = color * color +
-          (light.rgb * tint.Load(pixel).rgb * aim.Load(pixel).w - own.Load(pixel).rgb) * light.w;
+  float4 look = tint.Load(pixel);
+  // With path tracing the title has not drawn its own, but for water.
+  float3 before = sky_taken && look.a <= 0.98 ? float3(0, 0, 0) : own.Load(pixel).rgb;
+  color = color * color + (light.rgb * look.rgb * aim.Load(pixel).w - before) * light.w;
   return float4(saturate(sqrt(max(color, 0)) * scale), 1);
 }
 )hlsl";

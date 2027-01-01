@@ -13,6 +13,7 @@
 #include <array>
 #include <atomic>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -114,9 +115,27 @@ constexpr std::array kShapes = {
     Choice{"4:3", "4:3"},     Choice{"16:10", "16:10"}, Choice{"16:9", "16:9"},
     Choice{"64:27", "21:9"}, Choice{"32:9", "32:9"},   Choice{"auto", "MATCH DISPLAY"},
 };
-constexpr std::array kFrameRates = {
-    Choice{"30", "30 FPS"}, Choice{"60", "60 FPS"}, Choice{"120", "120 FPS"},
-    Choice{"240", "240 FPS"},
+// Every fifth one from 30 up to what the display can show, and that.
+struct FrameRates {
+  FrameRates() {
+    const int shown = int(IronManDisplayRate());
+    const int most = shown >= 30 ? shown : 240;
+    for (int rate = 30; rate < most; ++rate) rates.push_back(rate);
+    rates.push_back(most);
+    for (const int rate : rates) values.push_back(std::to_string(rate));
+    for (const std::string& value : values) labels.push_back(value + " FPS");
+    for (size_t i = 0; i < values.size(); ++i) choices.push_back({values[i], labels[i]});
+  }
+  // The file can have any other one. Then it is the one below that.
+  int IndexOf(std::string_view text) const {
+    int rate = 60;
+    std::from_chars(text.data(), text.data() + text.size(), rate);
+    const auto after = std::ranges::upper_bound(rates, rate);
+    return std::max(0, int(after - rates.begin()) - 1);
+  }
+  std::vector<int> rates;
+  std::vector<std::string> values, labels;
+  std::vector<Choice> choices;
 };
 constexpr std::array kAntialiasing = {
     Choice{"off", "OFF"},        Choice{"fxaa", "FXAA"},      Choice{"smaa", "SMAA"},
@@ -167,10 +186,12 @@ constexpr std::array kRayQualities = {
     Choice{"ultra", "ULTRA"},
 };
 
+
 constexpr std::array kIconSets = {Choice{"xbox", "XBOX"}, Choice{"playstation", "PLAYSTATION"}};
 
 constexpr std::array kUpscalers = {Choice{"none", "NONE"}, Choice{"fsr3", "FSR3"}};
 constexpr std::array kUpscalingQualities = {
+    Choice{"auto", "AUTO"},
     Choice{"native", "NATIVE"},           Choice{"ultra", "ULTRA QUALITY"},
     Choice{"quality", "QUALITY"},         Choice{"balanced", "BALANCED"},
     Choice{"performance", "PERFORMANCE"}, Choice{"ultra_performance", "ULTRA PERFORMANCE"},
@@ -215,6 +236,8 @@ void Save() {
 void SetFrameRate(std::string_view value) {
   int rate = 60;
   std::from_chars(value.data(), value.data() + value.size(), rate);
+  const int shown = int(IronManDisplayRate());
+  rate = std::clamp(rate, 30, shown >= 30 ? shown : 1000);
   if (!graphics_settings) return;
   constexpr auto kLayer = rex::SettingLayer::kCommandLine;
   const auto blanks = graphics_settings->vblank_rate.Set(kLayer, double(rate));
@@ -350,6 +373,29 @@ std::string AnswerSuit(GameSettings& settings, std::string_view request) {
   return made(name) ? "1" : "0";
 }
 
+// "spawn next" answers whether a unit that waits may be created now: not twice in a frame,
+// and after one that took long, such as a transport with its soldiers, only after some quick
+// frames. "spawn done" follows each one.
+std::string AnswerSpawn(std::string_view what) {
+  using Clock = std::chrono::steady_clock;
+  static thread_local Clock::time_point begun, ended;
+  static thread_local uint64_t frame = UINT64_MAX;
+  const auto now = Clock::now();
+  if (what == "done") {
+    ended = now;
+    return "1";
+  }
+  const uint64_t frames = IronManFramesEnded();
+  const auto took = ended > begun ? ended - begun : Clock::duration::zero();
+  const auto pause = std::min<Clock::duration>(3 * took, std::chrono::milliseconds(50));
+  // The second limit is for a loading screen that shows no frames.
+  if (now < ended + pause || (frames == frame && now < begun + std::chrono::milliseconds(50)))
+    return "0";
+  begun = now;
+  frame = frames;
+  return "1";
+}
+
 // Answers "get|default|count <row>", "label|set|preview <row> <index>",
 // "cheat Health|Energy|Reload", "notice", "flat", "quit", "ultimate", "ultimatefilm", "mod ..." and "suit ...". "note <text>" writes to the log.
 std::string Answer(std::string_view request) {
@@ -388,6 +434,7 @@ std::string Answer(std::string_view request) {
     }
     return "1";
   }
+  if (verb == "spawn") return AnswerSpawn(NextWord(request));
   if (verb == "flat") return FlatScaleText();
   if (verb == "quit") {
     REXLOG_INFO("IronMan: exit to desktop");
@@ -417,7 +464,7 @@ std::string Answer(std::string_view request) {
              shape = row == "Aspect", smoothing = row == "Antialiasing",
              vsync = row == "VSync", view = row == "FieldOfView", sharpening = row == "Sharpening",
              rays = row == "RayTracing", ray_shadows = row == "RayShadows",
-             reflections = row == "RayReflections", ray_light = row == "RayLight", ray_quality = row == "RayQuality", lighting = row == "Lighting",
+             reflections = row == "RayReflections", ray_light = row == "RayLight", ray_quality = row == "RayQuality", path_tracing = row == "PathTracing", lighting = row == "Lighting",
              upscaler = row == "Upscaling", upscaling = row == "UpscalingQuality";
   if (verb == "cheat") {
     const bool on = settings && ((health && settings->cheat_health.Get()) ||
@@ -427,12 +474,13 @@ std::string Answer(std::string_view request) {
   }
   const bool when_set = resolution || shadows || shape || smoothing || upscaler || upscaling;
   if (!settings || (!when_set && !distance && !health && !energy && !reload && !icons && !rate &&
-                    !vsync && !view && !sharpening && !rays && !ray_shadows && !reflections && !ray_light && !ray_quality && !lighting &&
+                    !vsync && !view && !sharpening && !rays && !ray_shadows && !reflections && !ray_light && !ray_quality && !path_tracing && !lighting &&
                     row != "Anisotropy"))
     return "0";
   // The display is known by the time that a menu asks.
   static const Resolutions resolutions(settings->video_resolution.GetText());
   static const FieldsOfView fields_of_view;
+  static const FrameRates frame_rates;
   const std::span<const Choice> choices = resolution ? std::span<const Choice>(resolutions.choices)
                                           : shape    ? std::span<const Choice>(kShapes)
                                           : shadows || distance
@@ -445,13 +493,13 @@ std::string Answer(std::string_view request) {
                                               ? std::span<const Choice>(kUpscalers)
                                                     .first(IronManCanUpscale() ? 2 : 1)
                                           : upscaling ? std::span<const Choice>(kUpscalingQualities)
-                                          : rate  ? std::span<const Choice>(kFrameRates)
+                                          : rate  ? std::span<const Choice>(frame_rates.choices)
                                           : view  ? std::span<const Choice>(fields_of_view.choices)
                                           : sharpening ? std::span<const Choice>(kSharpenings)
                                           : rays  ? std::span<const Choice>(kRayTracings)
                                           : ray_shadows ? std::span<const Choice>(kSunShadows)
                                           : ray_quality ? std::span<const Choice>(kRayQualities)
-                                          : reflections || ray_light || lighting ? std::span<const Choice>(kReflections)
+                                          : reflections || ray_light || path_tracing || lighting ? std::span<const Choice>(kReflections)
                                               : std::span<const Choice>(kAnisotropy);
   rex::SettingBase& setting =
       resolution ? static_cast<rex::SettingBase&>(settings->video_resolution)
@@ -474,12 +522,16 @@ std::string Answer(std::string_view request) {
       : lighting  ? static_cast<rex::SettingBase&>(settings->video_enhanced_lighting)
       : ray_light ? static_cast<rex::SettingBase&>(settings->video_global_illumination)
       : ray_quality ? static_cast<rex::SettingBase&>(settings->video_ray_quality)
+      : path_tracing ? static_cast<rex::SettingBase&>(settings->video_path_tracing)
       : rays      ? static_cast<rex::SettingBase&>(settings->video_ray_tracing)
                  : static_cast<rex::SettingBase&>(settings->video_anisotropy);
   const auto index_of = [&](std::string_view text) {
-    return resolution ? resolutions.IndexOf(text) : IndexOf(choices, text);
+    return resolution ? resolutions.IndexOf(text)
+           : rate     ? frame_rates.IndexOf(text)
+                      : IndexOf(choices, text);
   };
   if (verb == "count") return std::to_string(choices.size());
+  if (verb == "stride") return std::to_string(rate ? held_direction::Stride() : 1);
   if (verb == "get") return std::to_string(index_of(setting.GetText()));
   if (verb == "default") return std::to_string(index_of(setting.GetDefaultText()));
 
@@ -491,7 +543,7 @@ std::string Answer(std::string_view request) {
   if (verb == "label") return std::string(choice.label);
 
   // Holding left or right moves on, see held_direction.h.
-  if (view && verb == "preview") held_direction::Allow();
+  if ((view || rate) && verb == "preview") held_direction::Allow();
 
   // Most change at once, so the player sees them while choosing. These change without a
   // restart too, but only when they are set, because each change takes a moment.
@@ -520,6 +572,7 @@ std::string Answer(std::string_view request) {
           : lighting  ? settings->video_enhanced_lighting.Set(rex::SettingLayer::kRuntime, text)
           : ray_light ? settings->video_global_illumination.Set(rex::SettingLayer::kRuntime, text)
           : ray_quality ? settings->video_ray_quality.Set(rex::SettingLayer::kRuntime, text)
+          : path_tracing ? settings->video_path_tracing.Set(rex::SettingLayer::kRuntime, text)
           : rays      ? settings->video_ray_tracing.Set(rex::SettingLayer::kRuntime, text)
                      : settings->video_anisotropy.Set(rex::SettingLayer::kRuntime,
                                                       rex::i32(std::stoi(text)));

@@ -39,6 +39,8 @@ class Upscaler {
   uint32_t view_step_ = 0;
   bool possible_ = false, ready_ = false, reset_ = true, failed_ = false;
   uint32_t from_width_ = 0, from_height_ = 0, width_ = 0, height_ = 0;
+  bool changes_ = false;
+  size_t depth_index_ = 0;
   ComPtr<ID3D12RootSignature> root_;
   std::vector<ComPtr<ID3D12PipelineState>> pipelines_;
   ComPtr<ID3D12PipelineState> stretch_;
@@ -69,16 +71,30 @@ public:
                                                       sizeof(model))) &&
                 model.HighestShaderModel >= D3D_SHADER_MODEL_6_2;
   }
-  // Only with nothing in flight. From one size to another.
-  void Make(uint32_t from_width, uint32_t from_height, uint32_t width, uint32_t height) {
-    if (ready_ && from_width == from_width_ && from_height == from_height_ && width == width_ &&
-        height == height_)
-      return;
+  // Only with nothing in flight. From images of one size to another. With `changes` the scene can
+  // be in any part of those, see Record, and the first size can be another one later without
+  // losing the picture.
+  void Make(uint32_t from_width, uint32_t from_height, uint32_t width, uint32_t height,
+            bool changes) {
+    if (ready_ && changes == changes_ && width == width_ && height == height_) {
+      if (from_width == from_width_ && from_height == from_height_)
+        return;
+      if (changes) {
+        const size_t index = MakeDepth(from_width, from_height);
+        std::swap(images_[depth_index_], images_[index]);
+        images_.pop_back();
+        scene_depth_ = Outside(depth_index_);
+        from_width_ = from_width;
+        from_height_ = from_height;
+        return;
+      }
+    }
     Drop();
     if (!possible_)
       throw std::runtime_error("FSR 3 is not possible here");
     from_width_ = from_width;
     from_height_ = from_height;
+    changes_ = changes;
     width_ = width;
     height_ = height;
     try {
@@ -88,6 +104,10 @@ public:
       FfxFsr3UpscalerContextDescription description{};
       description.flags = FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED;
       description.maxRenderSize = {from_width, from_height};
+      if (changes) {
+        description.flags |= FFX_FSR3UPSCALER_ENABLE_DYNAMIC_RESOLUTION;
+        description.maxRenderSize = {width, height};
+      }
       description.maxUpscaleSize = {width, height};
       description.backendInterface = Interface();
       context_ = std::make_unique<FfxFsr3UpscalerContext>();
@@ -102,7 +122,8 @@ public:
       motion_ = Outside(MakeImage(shared.dilatedMotionVectors));
       nearest_ = Outside(MakeImage(shared.reconstructedPrevNearestDepth));
       result_ = Outside(MakeImage(Describe(FFX_SURFACE_FORMAT_R8G8B8A8_UNORM, width, height)));
-      scene_depth_ = Outside(MakeDepth(from_width, from_height));
+      depth_index_ = MakeDepth(from_width, from_height);
+      scene_depth_ = Outside(depth_index_);
       own_ = images_.size();
       ready_ = reset_ = true;
     } catch (...) {
@@ -157,7 +178,8 @@ public:
   // Without it, the picture is only stretched.
   void Record(ID3D12GraphicsCommandList *list, Frame &f, uint32_t &view_index,
               ID3D12Resource *scene, ID3D12Resource *large, ID3D12Resource *velocity,
-              const float jitter[2], const ironman::d3d12::Lens &lens, float milliseconds) {
+              const float jitter[2], const ironman::d3d12::Lens &lens, float milliseconds,
+              uint32_t scene_wide, uint32_t scene_high) {
     list_ = list;
     frame_ = &f;
     view_index_ = &view_index;
@@ -177,7 +199,7 @@ public:
       d.output = result_;
       d.jitterOffset = {jitter[0], jitter[1]};
       d.motionVectorScale = {-1, -1};  // It asks for the way back.
-      d.renderSize = {from_width_, from_height_};
+      d.renderSize = {scene_wide, scene_high};
       d.upscaleSize = {width_, height_};
       d.frameTimeDelta = milliseconds;
       d.preExposure = 1;
@@ -194,7 +216,7 @@ public:
       reset_ = true;
     }
     if (reset_)
-      Stretch(scene);
+      Stretch(scene, float(scene_wide) / from_width_, float(scene_high) / from_height_);
     for (auto &image : images_)
       To(image, kRest);
     Barrier(list, scene, kRest, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -256,14 +278,14 @@ private:
     return passes;
   }
   static constexpr char kStretchCS[] = R"hlsl(
-cbuffer Settings : register(b0) { float2 size; };
+cbuffer Settings : register(b0) { float2 size; float2 part; };
 Texture2D<float4> scene : register(t0);
 SamplerState linear_clamp : register(s1);
 RWTexture2D<float4> result : register(u0);
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
   if (all(float2(id.xy) < size))
-    result[id.xy] = float4(scene.SampleLevel(linear_clamp, (float2(id.xy) + 0.5) / size, 0).rgb, 1);
+    result[id.xy] = float4(scene.SampleLevel(linear_clamp, (float2(id.xy) + 0.5) / size * part, 0).rgb, 1);
 }
 )hlsl";
 
@@ -373,10 +395,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     desc.DepthOrArraySize = desc.MipLevels = 1;
     desc.SampleDesc.Count = 1;
     desc.Format = DXGI_FORMAT_R32G8X24_TYPELESS;
-    const auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
-    Check(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, kRest, nullptr,
-                                           IID_PPV_ARGS(&image.owned)),
-          "FSR 3 depth");
+    Check(MakeTarget(device_, desc, kRest, nullptr, IID_PPV_ARGS(&image.owned)), "FSR 3 depth");
     image.texture = image.owned.Get();
     image.description = Describe(FFX_SURFACE_FORMAT_R32_FLOAT, width, height).resourceDescription;
     images_.push_back(std::move(image));
@@ -496,7 +515,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     wait.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
     list_->ResourceBarrier(1, &wait);
   }
-  void Stretch(ID3D12Resource *scene) {
+  void Stretch(ID3D12Resource *scene, float part_wide, float part_high) {
     Image from;
     from.texture = scene;
     from.view = scene->GetDesc().Format;
@@ -511,9 +530,9 @@ void main(uint3 id : SV_DispatchThreadID) {
       Write(i ? nullptr : &to, 0, cpu);
       cpu.ptr += view_step_;
     }
-    const float size[2] = {float(width_), float(height_)};
+    const float size[4] = {float(width_), float(height_), part_wide, part_high};
     list_->SetPipelineState(stretch_.Get());
-    list_->SetComputeRoot32BitConstants(0, 2, size, 0);
+    list_->SetComputeRoot32BitConstants(0, 4, size, 0);
     list_->SetComputeRootDescriptorTable(2, gpu);
     list_->Dispatch((width_ + 7) / 8, (height_ + 7) / 8, 1);
   }

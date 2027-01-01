@@ -3,6 +3,8 @@
 // With LEARN: keeps the light of what the picture shows in a memory that goes by place, so that
 // it is still known when it is out of view. Without: a ray from each shiny pixel to what it
 // reflects. The light of that is taken from the picture, or else from the memory.
+// With PAINTED, for path tracing: what the picture does not have gets the sun, the lights and
+// what paths have found there, with its own color, see ray_hits.hlsli and ray_store.hlsli.
 cbuffer ShineSettings : register(b0) {
   row_major float4x4 to_place;  // From a pixel and its depth to the world, from the camera.
   row_major float4x4 to_pixel;  // And back.
@@ -43,6 +45,11 @@ float DepthAt(int2 pixel) {
 #include "lamp_list.hlsli"
 #endif
 #include "ray_memory.hlsli"
+#ifdef PAINTED
+#define PAINT_AT t9
+#include "ray_store.hlsli"
+#include "ray_hits.hlsli"
+#endif
 float3 PlaceOf(int2 pixel, float z) {
   float4 place = mul(float4(float2(pixel) + 0.5, z, 1), to_place);
   return place.xyz / place.w;
@@ -248,7 +255,14 @@ float SpreadOf(int2 pixel, float3 along) {
 // lights are not in the picture that the reflections are taken from. Eyes and the chest are a
 // part of the suit itself.
 float3 Highlights(float3 from, float3 along, float blur) {
-  float power = clamp(2 / max(blur * blur, 1e-4) - 2, 6, 500);
+#ifdef PAINTED
+  // Not as small and bright as it could be: the lights of flames move all the time, and on a suit
+  // that is like a mirror each of them would flash.
+  const float sharpest = 70, brightest = 10;
+#else
+  const float sharpest = 500, brightest = 40;
+#endif
+  float power = clamp(2 / max(blur * blur, 1e-4) - 2, 6, sharpest);
   float3 sum = float3(0, 0, 0), strongest_at = float3(0, 0, 0);
   float strongest = 0, whole = 0, inside = 0;
   for (uint i = 0; i < lamp_frame.count; ++i) {
@@ -267,9 +281,17 @@ float3 Highlights(float3 from, float3 along, float blur) {
     // A light with a size shows as a larger spot, which is as bright.
     float wide = lamp.size / max(off, 0.1);
     float bend = max(1 - saturate(dot(to_light, along) / max(off, 1e-4)) - wide * wide * 0.5, 0);
-    float spot = min((power + 2) * 0.5, 40) * exp(-power * bend);
+    float spot = min((power + 2) * 0.5, brightest) * exp(-power * bend);
     float3 more = lamp.color * (light * light * spot);
     float much = max(more.r, max(more.g, more.b));
+#ifdef PAINTED
+    // One ray for all would be for another one from frame to frame.
+    float least = off - lamp.inside;
+    if (much > 0.05 && least > 0.1) {
+      if (!Open(from, to_light / off, 0.05, least, kStill | kHoled))
+        continue;
+    }
+#endif
     sum += more;
     whole += much;
     if (much > strongest) {
@@ -280,6 +302,10 @@ float3 Highlights(float3 from, float3 along, float blur) {
   }
   if (strongest < 0.01)
     return float3(0, 0, 0);
+#ifdef PAINTED
+  // Many at once do not get brighter without end.
+  return sum / (1 + max(sum.r, max(sum.g, sum.b)) / 2.5);
+#else
   // One ray, to the one that counts the most.
   RayDesc ray;
   ray.Origin = from;
@@ -294,7 +320,70 @@ float3 Highlights(float3 from, float3 along, float blur) {
   if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
     sum *= 1 - strongest / whole;
   return min(sum, 12);
+#endif
 }
+
+#ifdef PAINTED
+// What paths have found to come to a place: the mean of the eight cells around it, and how much
+// of that is known.
+float4 StoredAround(float3 place, float3 normal, uint kind) {
+  float3 scaled = place / kCells[kind], low = floor(scaled - 0.5), part = scaled - 0.5 - low;
+  float4 sum = float4(0, 0, 0, 0);
+  for (uint i = 0; i < 8; ++i) {
+    uint3 corner = uint3(i & 1, i >> 1 & 1, i >> 2);
+    float3 share = lerp(1 - part, part, float3(corner)), light;
+    // The step that PlaceSpot takes along the normal is a part of `place` here.
+    if (StoredAt((low + float3(corner) + 0.5) * kCells[kind] - normal * 0.07, normal, kind, light))
+      sum += float4(light, 1) * (share.x * share.y * share.z);
+  }
+  return float4(sum.rgb / max(sum.w, 1e-4), sum.w);
+}
+// What is where a ray hits nothing. The title has no reflection of its own with path tracing, so
+// there always is something: the sky that was seen, or the light that it gives.
+float3 OpenLight(float3 way) {
+  float4 mean = MeanSky();
+  float3 above = mean.w > 0 ? mean.rgb : lamp_frame.sky.rgb;
+  return lerp(lamp_frame.ground.rgb, above, smoothstep(-0.05, 0.05, way.y));
+}
+// The light that something gives back where a ray hits it. False where it has no color yet.
+// `near_suit` is for a part of a suit that another part shows. Its own lights are right there, and
+// Highlights has them.
+bool HitLight(Hit hit, float3 place, bool near_suit, out float3 light) {
+  float3 own;
+  if (!PaintedAt(hit, own, light))
+    return false;
+  float3 normal = hit.normal, lit = (lamp_frame.ground.rgb + lamp_frame.sky.rgb) * 0.15;
+  float3 from = place + normal * (0.01 + 0.002 * hit.at);
+  float4 wide = StoredAround(eye + place + normal * 0.07, normal, 1);
+  lit = lerp(lit, wide.rgb, saturate(wide.w * 2));
+  float4 near_it = StoredAround(eye + place + normal * 0.07, normal, 0);
+  lit = lerp(lit, near_it.rgb, saturate(near_it.w * 2));
+  float3 sun = float3(lamp_frame.exposure.w, lamp_frame.ground.w, lamp_frame.sky.w);
+  float facing = dot(normal, sun);
+  if (facing > 0) {
+    if (Open(from, sun, 0, 500))
+      lit += lamp_frame.sunlight.rgb * facing;
+  }
+  // All that count are looked for. With only some of them it would flicker, as it is not always
+  // the same ones.
+  for (uint i = 0; i < lamp_frame.count && !near_suit; ++i) {
+    float3 to_light;
+    float3 more = LightFrom(lamps[i], place, to_light);
+    more *= Facing(normal, to_light);
+    float much = max(more.r, max(more.g, more.b));
+    if (much < 0.004)
+      continue;
+    float off = length(to_light), most = off - lamps[i].inside;
+    if (much > 0.03 && most > 0.05) {
+      if (!Open(from, to_light / off, 0, most))
+        continue;
+    }
+    lit += more;
+  }
+  light += own * lit;
+  return true;
+}
+#endif
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -326,19 +415,38 @@ void main(uint3 id : SV_DispatchThreadID) {
   if (!water && exact.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
     away = exact.CommittedRayT();
   float3 seen = ray.Direction, along = normalize(way.xyz);
+#ifdef PAINTED
+  // Its bent normals can send a ray into the surface that it comes from.
+  Hit base = Cast(float3(0, 0, 0), seen, ray.TMin, ray.TMax, kStill | kMoving);
+  if (!water && base.any) {
+    float off = dot(along, base.normal);
+    if (off < 0.05)
+      along = normalize(along + base.normal * (0.05 - off));
+  }
+#endif
   float3 between = along - seen;
   ray.Origin = seen * away + between / max(length(between), 1e-3) * (0.03 + 0.002 * away);
   ray.Direction = along;
   ray.TMin = 0.02;
   ray.TMax = water ? kWaterFar : kFar;
+#ifdef PAINTED
+  Hit still = Cast(ray.Origin, along, ray.TMin, ray.TMax, kStill | kHoled);
+  bool solid = still.any;
+  float distance = still.at;
+#else
   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
   query.TraceRayInline(world, RAY_FLAG_NONE, kStill, ray);
   query.Proceed();
   bool solid = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
   float distance = solid ? query.CommittedRayT() : ray.TMax;
+#endif
   // A suit does not reflect itself: its triangles are too coarse for its bent normals. What is
-  // on water or beside it is never a part of it.
+  // on water or beside it is never a part of it. With path tracing an arm can be in the chest.
+#ifdef PAINTED
+  ray.TMin = water ? 0.02 : 0.2;
+#else
   ray.TMin = water ? 0.02 : 3;
+#endif
   ray.TMax = max(distance, ray.TMin);
   if (water) {
     // A true mirror image is as far below the water as the thing is above it, so from above, one
@@ -347,11 +455,19 @@ void main(uint3 id : SV_DispatchThreadID) {
     ray.Direction = normalize(float3(along.x, along.y / less, along.z));
     ray.TMax = kWaterFar;
   }
+#ifdef PAINTED
+  Hit figure_hit = Cast(ray.Origin, ray.Direction, ray.TMin, ray.TMax,
+                        water ? kStill | kMoving : kMoving);
+  bool moves = figure_hit.any && figure_hit.moves;
+  float figure_at = figure_hit.at;
+#else
   RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> moving;
   moving.TraceRayInline(world, RAY_FLAG_NONE, water ? kStill | kMoving : kMoving, ray);
   moving.Proceed();
   bool moves = moving.CommittedStatus() == COMMITTED_TRIANGLE_HIT &&
                (moving.CommittedInstanceContributionToHitGroupIndex() & 2);
+  float figure_at = moves ? moving.CommittedRayT() : 0;
+#endif
   float4 figure = float4(0, 0, 0, 0);
   // For the log, see kWaterCounts.
   if (water && all((id.xy & 7) == 0)) {
@@ -364,9 +480,20 @@ void main(uint3 id : SV_DispatchThreadID) {
     memory[kEntries + 1].y = asuint(eye.y + seen.y * away);  // How high the water is.
   }
   if (moves) {
-    float3 hit = ray.Origin + ray.Direction * moving.CommittedRayT();
+    float3 hit = ray.Origin + ray.Direction * figure_at;
     if (water)
       figure = MirrorLight(hit);
+#ifdef PAINTED
+    float3 painted;
+    if (figure.w <= 0) {
+      if (HitLight(figure_hit, hit, !water && figure_at < 3, painted)) {
+        // Next to a suit is mostly the suit, which shines there too.
+        if (!water && figure_at < 3)
+          painted += 0.4 * OpenLight(reflect(ray.Direction, figure_hit.normal));
+        figure = float4(painted, 1);
+      }
+    }
+#endif
     if (figure.w <= 0)
       figure = float4(HiddenLight(hit, true), 1);
   }
@@ -390,6 +517,12 @@ void main(uint3 id : SV_DispatchThreadID) {
       sure *= saturate(1.5 - wide_by / 2);
     known = float4(lerp(wide.rgb, known.rgb, sure), max(sure, saturate(wide.w * 4)));
     now.w *= max(saturate(1.5 - wide_by / 0.2), 1 - known.w);
+#ifdef PAINTED
+    // Where one pixel has a lot of it, a single place would be another color with each small move.
+    float3 painted;
+    if (HitLight(still, hit, false, painted))
+      known = float4(lerp(painted, known.rgb, (1 - saturate(1.5 - wide_by / 0.4)) * known.w), 1);
+#endif
     // The sky would show through what is not known otherwise.
     if (water && known.w < 1)
       known = float4(lerp(HiddenLight(hit, false), known.rgb, known.w), 1);
@@ -406,6 +539,12 @@ void main(uint3 id : SV_DispatchThreadID) {
       known = float4(lerp(mean.rgb, known.rgb, smoothstep(0, 1, known.w) * (1 - high)), 1);
       now.w *= 1 - high;
     }
+#ifdef PAINTED
+    if (!water) {
+      known.w *= 1 - smoothstep(0.15, 0.5, along.y);  // As for water, or there are patches.
+      known = float4(lerp(OpenLight(along), known.rgb, known.w), 1);
+    }
+#endif
   }
   now = lerp(now, float4(figure.rgb, 1), figure.w);
   float sure = now.w + known.w * (1 - now.w);
