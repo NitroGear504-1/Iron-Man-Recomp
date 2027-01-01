@@ -112,8 +112,10 @@ void main(uint3 id : SV_DispatchThreadID) {
   }
   float2 slopes = SlopesOf(pixel * far_off, z, far_off) * float(apart);
   float sum = middle.x * 0.001, weights = 0.001;
-  // Only the occlusion is of half size, as what is known of the surfaces.
+  // Only the occlusion is of half size, as what is known of the surfaces. The shadows of the sun
+  // also have how far away what stops the light is.
   bool half_sized = apart == 2;
+  float near_sum = 0, stopped = 0;
   Surface own = ReadSurface(pixel);
   float3 place = PlaceOf(FullPixel(pixel), z);
   for (int y = 0; y < 4; ++y)
@@ -126,10 +128,75 @@ void main(uint3 id : SV_DispatchThreadID) {
                                         PlaceOf(FullPixel(other), other_z)) : 0;
       else
         weight = SameSurface(z + dot(slopes, float2(other - pixel)), other_z, z);
+      float2 found = open.Load(int3(other, 0));
+      sum += found.x * weight;
+      weights += weight;
+      if (found.y < 50000) {
+        near_sum += weight / max(found.y, 0.01);
+        stopped += weight;
+      }
+    }
+  float off = stopped > 0.001 ? min(stopped / near_sum, 50000) : 60000;
+  result[id.xy] = float2(sum / weights, half_sized ? middle.y : off);
+}
+)hlsl";
+
+// The shadows of the sun, a second time. What is further away has a shadow with a wider edge, and
+// over that the sixteen points of the sun that each 4 by 4 pixels look at are still to be seen.
+// So where it is wide on the screen, this takes the mean of more of these squares: of 2 by 2,
+// where all 64 points of them count the same, or of 4 by 4 with all 256. The weights get less to
+// the sides, and so have no edges of their own. What is narrow stays as sharp as it is.
+inline constexpr char kSunSmoothCS[] = R"hlsl(
+RWTexture2D<float2> result : register(u0);
+float2 OpenAt(int2 pixel) {
+  return open.Load(int3(clamp(pixel, int2(0, 0), int2(half_size) - 1), 0));
+}
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+  if (any(id.xy >= half_size))
+    return;
+  int2 pixel = int2(id.xy);
+  float2 middle = open.Load(int3(pixel, 0));
+  result[id.xy] = middle;
+  // Most of the picture is all in the sun or all in a shadow.
+  float least = middle.x, most = middle.x, near_sum = 0, stopped = 0;
+  for (int i = 0; i < 9; ++i) {
+    float2 found = OpenAt(pixel + (int2(i % 3, i / 3) - 1) * 9);
+    least = min(least, found.x);
+    most = max(most, found.x);
+    if (found.y < 55000) {
+      near_sum += 1 / max(found.y, 0.01);
+      stopped += 1;
+    }
+  }
+  float z = DepthAt(pixel);
+  if (most - least < 0.002 || stopped < 0.5 || z <= 0)
+    return;
+  // How many pixels wide the edge is. On a surface that is seen from the side, it is less.
+  float3 place = PlaceOf(pixel, z);
+  float away = length(place), wide = length(PlaceOf(pixel + int2(1, 0), z) - place);
+  float facing = max(abs(dot(ReadSurface(pixel / 2).flat_normal, place / away)), 0.05);
+  float edge = 2 * softness * stopped / near_sum * facing / max(wide, 1e-6);
+  float more = saturate((edge - 12) / 12), most_of_all = saturate((edge - 36) / 28);
+  if (more <= 0)
+    return;
+  // For 0 to 3 squares to the side.
+  float4 share = lerp(lerp(float4(1, 0, 0, 0), float4(0.5, 0.25, 0, 0), more),
+                      float4(0.25, 0.1875, 0.125, 0.0625), most_of_all);
+  float shares[4] = {share.x, share.y, share.z, share.w};
+  int reach_to = most_of_all > 0 ? 3 : 1;
+  float2 slopes = SlopesOf(pixel, z, 1);
+  float sum = 0, weights = 0;
+  for (int y = -reach_to; y <= reach_to; ++y)
+    for (int x = -reach_to; x <= reach_to; ++x) {
+      int2 other = clamp(pixel + int2(x, y) * 4, int2(0, 0), int2(half_size) - 1);
+      float weight = shares[abs(x)] * shares[abs(y)];
+      weight *= SameSurface(z + dot(slopes, float2(other - pixel)), DepthAt(other), z);
       sum += open.Load(int3(other, 0)).x * weight;
       weights += weight;
     }
-  result[id.xy] = float2(sum / weights, middle.y);
+  if (weights > 0.01)
+    result[id.xy] = float2(sum / weights, middle.y);
 }
 )hlsl";
 
@@ -306,6 +373,81 @@ void main(float4 uv : TEXCOORD0) {
 
 // Puts the reflections that rays have found in place of those that the title has made. t5 is
 // what the rays have found, and how far that can be used.
+// What suits reflect with path tracing, as a mean of this frame and the ones before. They are
+// like mirrors with bent normals, and have one ray for each pixel. So each small move of them
+// shows another point there, and all that changes what is around them, as fires and the light that
+// is still being learned, would flicker. The suit mostly stays where it is on the screen, and its
+// reflection is never clear enough to show where it does not. What was there before only counts as
+// far as it is close to what is around the pixel now, so nothing stays behind.
+inline constexpr char kShineSettleCS[] = R"hlsl(
+cbuffer ShineSettings : register(b0) {
+  row_major float4x4 to_place;
+  row_major float4x4 to_pixel;
+  uint2 full_size;
+  uint2 past_size;
+  float3 eye;
+  uint frame;
+  float3 exposure;
+  uint epoch;
+  float less;
+  float water_at;
+  uint past_known;
+  uint unused;
+};
+Texture2D<float4> aim : register(t3);
+Texture2D<float4> found : register(t5);
+Texture2D<float4> tint : register(t6);
+Texture2D<float4> past : register(t7);
+RWTexture2D<unorm float4> result : register(u0);
+uint Stir(uint h) {
+  h ^= h >> 16;
+  h *= 0x7feb352d;
+  h ^= h >> 15;
+  h *= 0x846ca68b;
+  return h ^ h >> 16;
+}
+// As kShineApplyPS reads it. The roots keep a short flash from counting more than it looks like.
+float3 Kept(float4 light) { return sqrt(saturate(light.rgb * light.w / 9)); }
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+  if (any(id.xy >= full_size))
+    return;
+  int2 pixel = int2(id.xy);
+  result[id.xy] = float4(0, 0, 0, 0);
+  // Only suits have no blur.
+  if (aim.Load(int3(pixel, 0)).w <= 0.002 || tint.Load(int3(pixel, 0)).a > 0.002)
+    return;
+  float4 now = found.Load(int3(pixel, 0));
+  if (now.w <= 0)
+    return;
+  float3 own = Kept(now), sum = float3(0, 0, 0), squares = float3(0, 0, 0);
+  float count = 0;
+  for (int y = -2; y <= 2; ++y)
+    for (int x = -2; x <= 2; ++x) {
+      float4 other = found.Load(int3(clamp(pixel + int2(x, y), int2(0, 0), int2(full_size) - 1), 0));
+      if (other.w <= 0)
+        continue;
+      float3 value = Kept(other);
+      sum += value;
+      squares += value * value;
+      count += 1;
+    }
+  float3 mean = sum / max(count, 1);
+  float3 range = 1.5 * sqrt(max(squares / max(count, 1) - mean * mean, 0)) + 0.1 * mean + 0.01;
+  own = clamp(own, mean - range, mean + range);
+  if (past_known) {
+    int2 then = int2((float2(pixel) + 0.5) * float2(past_size) / float2(full_size));
+    float4 before = past.Load(int3(clamp(then, int2(0, 0), int2(past_size) - 1), 0));
+    if (before.a > 0.5)
+      own = lerp(clamp(before.rgb, mean - range, mean + range), own, 0.12);
+  }
+  // There are not many steps to keep it in, and it would not get past one otherwise.
+  uint chance = Stir(id.x + Stir(id.y + Stir(frame)));
+  float3 part = float3(uint3(chance, chance >> 10, chance >> 20) & 1023) / 1023 - 0.5;
+  result[id.xy] = float4(saturate(own + part / 1023), 1);
+}
+)hlsl";
+
 inline constexpr char kShineApplyPS[] = R"hlsl(
 cbuffer ShineSettings : register(b0) {
   row_major float4x4 to_place;
@@ -326,6 +468,7 @@ Texture2D<float4> aim : register(t3);
 Texture2D<float4> own : register(t4);
 Texture2D<float4> found : register(t5);
 Texture2D<float4> tint : register(t6);
+Texture2D<float4> settled : register(t7);  // Of kShineSettleCS, with path tracing.
 float4 main(float4 position : SV_Position) : SV_Target {
   int3 pixel = int3(int2(position.xy), 0);
   float4 light = found.Load(pixel);
@@ -334,6 +477,11 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float3 scale = max(exposure, 0.001);
   float3 color = picture.Load(pixel).rgb / scale;
   float4 look = tint.Load(pixel);
+  if (sky_taken && look.a <= 0.002) {
+    float4 steady = settled.Load(pixel);
+    if (steady.a > 0.5)
+      light = float4(steady.rgb * steady.rgb * 9, 1);
+  }
   // With path tracing the title has not drawn its own, but for water.
   float3 before = sky_taken && look.a <= 0.98 ? float3(0, 0, 0) : own.Load(pixel).rgb;
   color = color * color + (light.rgb * look.rgb * aim.Load(pixel).w - before) * light.w;

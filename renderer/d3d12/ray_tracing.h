@@ -100,6 +100,7 @@ public:
     float less = 1, height = 0;
   };
   static constexpr DXGI_FORMAT kMirrorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+  static constexpr DXGI_FORMAT kSettledFormat = DXGI_FORMAT_R10G10B10A2_UNORM;
   static constexpr DXGI_FORMAT kMirrorDepth = DXGI_FORMAT_D32_FLOAT;
   // For the shaders that find what reflects, see kShineCommon.
   struct ShineObject {
@@ -204,12 +205,13 @@ private:
   std::atomic<bool> on_{false}, occlusion_{false}, sun_{false}, shine_{false},
       light_{false};
   ComPtr<ID3D12RootSignature> model_root_, root_;
-  ComPtr<ID3D12PipelineState> places_, rays_[2], smooth_[2], apply_, rays_sun_, rays_sun_painted_, apply_sun_, rays_depth_;
+  ComPtr<ID3D12PipelineState> places_, rays_[2], smooth_[2], apply_, rays_sun_, smooth_sun_, rays_sun_painted_, apply_sun_, rays_depth_;
   uint32_t samples_ = 0;  // Of the picture that apply_ is for.
   // Of the reflections: the pass that finds what reflects, those with rays, and the last one.
   std::vector<D3D12_ROOT_PARAMETER> title_parameters_;
   ComPtr<ID3D12RootSignature> aim_root_, shine_root_;
   std::array<ComPtr<ID3DBlob>, 3> aim_ps_;
+  ComPtr<ID3D12PipelineState> shine_settle_;
   ComPtr<ID3DBlob> impostor_ps_;
   ComPtr<ID3D12PipelineState> learn_[2], shine_rays_[4], apply_shine_;
   ComPtr<ID3D12PipelineState> light_rays_[2], light_smooth_[2], apply_light_;
@@ -218,6 +220,10 @@ private:
   DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;
   ComPtr<ID3D12Resource> aim_, own_, tint_, shiny_depth_, picture_, found_, memory_;
   ComPtr<ID3D12Resource> mirror_, mirror_depth_;
+  // What suits reflect, of this frame and the one before, see kShineSettleCS. Only with path tracing.
+  std::array<ComPtr<ID3D12Resource>, 2> settled_;
+  uint32_t settled_at_ = 0, settled_size_[2]{}, settled_epoch_ = 0;
+  uint64_t settled_frame_ = 0;
   ComPtr<ID3D12DescriptorHeap> aim_targets_, aim_depth_;
   uint32_t target_step_ = 0, depth_step_ = 0, epoch_ = 1;
   std::array<float, 3> last_eye_{};
@@ -353,6 +359,8 @@ public:
       pipeline.Reset();
     apply_.Reset();
     rays_sun_.Reset();
+    smooth_sun_.Reset();
+    shine_settle_.Reset();
     rays_sun_painted_.Reset();
     rays_depth_.Reset();
     apply_sun_.Reset();
@@ -509,11 +517,13 @@ public:
     list->SetComputeRootSignature(root_.Get());
     list->SetComputeRootShaderResourceView(1, plan.scene);
     list->SetComputeRootUnorderedAccessView(3, slot.counts->GetGPUVirtualAddress());
-    for (uint32_t pass = 0; pass < 2; ++pass) {
-      auto *to = sun_images_[pass].Get();
+    // The last one is where all others look for these shadows.
+    for (uint32_t pass = 0; pass < 3; ++pass) {
+      auto *to = sun_images_[pass == 1 ? 0 : 1].Get();
       constants.shift = -2;
       Barrier(list, to, kRead, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-      list->SetPipelineState(pass      ? smooth_[0].Get()
+      list->SetPipelineState(pass == 2 ? smooth_sun_.Get()
+                             : pass    ? smooth_[0].Get()
                              : painted ? rays_sun_painted_.Get()
                                        : rays_sun_.Get());
       list->SetComputeRoot32BitConstants(0, sizeof(constants) / 4, &constants, 0);
@@ -523,7 +533,7 @@ public:
       }
       list->SetComputeRootDescriptorTable(
           2, Table(f, view_index, depth, DXGI_FORMAT_R32_FLOAT, 1,
-                   pass ? sun_images_[0].Get() : cutouts_.Get(), to,
+                   pass ? sun_images_[pass == 1 ? 1 : 0].Get() : cutouts_.Get(), to,
                    pass ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R16_UNORM));
       list->Dispatch((width_ + 7) / 8, (height_ + 7) / 8, 1);
       Barrier(list, to, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kRead);
@@ -813,6 +823,34 @@ public:
         Barrier(list, painted->stored, kWrite, D3D12_RESOURCE_STATE_COMMON);
     }
     Barrier(list, found_.Get(), kWrite, kRead);
+    if (!painted && any)
+      for (auto &image : settled_)
+        if (image)
+          f.uploads.push_back(std::move(image));
+    if (painted && any) {
+      for (auto &image : settled_)
+        if (!image) {
+          MakeSettled(image);
+          settled_frame_ = 0;
+        }
+      auto &before = settled_[settled_at_], &after = settled_[settled_at_ ^= 1];
+      ShineConstants settle = constants;
+      settle.learn_size[0] = settled_size_[0];
+      settle.learn_size[1] = settled_size_[1];
+      settle.mirrored = settled_frame_ && settled_frame_ + 1 == frame && settled_epoch_ == epoch_;
+      Barrier(list, after.Get(), kRead, kWrite);
+      list->SetComputeRoot32BitConstants(0, sizeof(settle) / 4, &settle, 0);
+      list->SetComputeRootDescriptorTable(
+          2, ShineTable(f, view_index, depth, depth_samples, found_.Get(), kAimFormat, after.Get(),
+                        before.Get(), kSettledFormat));
+      list->SetPipelineState(shine_settle_.Get());
+      list->Dispatch((width_ + 7) / 8, (height_ + 7) / 8, 1);
+      Barrier(list, after.Get(), kWrite, kRead);
+      settled_size_[0] = width_;
+      settled_size_[1] = height_;
+      settled_epoch_ = epoch_;
+      settled_frame_ = frame;
+    }
     Barrier(list, memory_.Get(), kWrite, D3D12_RESOURCE_STATE_COPY_SOURCE);
     list->CopyBufferRegion(slot.times.Get(), 64 + kCounts * 4, memory_.Get(),
                            uint64_t(kMemoryEntries) * 8, kWaterCounts * 4);
@@ -829,7 +867,8 @@ public:
       list->SetGraphicsRoot32BitConstants(0, sizeof(constants) / 4, &constants, 0);
       list->SetGraphicsRootShaderResourceView(1, plan.scene);
       list->SetGraphicsRootDescriptorTable(
-          2, ShineTable(f, view_index, depth, depth_samples, found_.Get(), kAimFormat, nullptr));
+          2, ShineTable(f, view_index, depth, depth_samples, found_.Get(), kAimFormat, nullptr,
+                        painted ? settled_[settled_at_].Get() : nullptr, kSettledFormat));
       list->SetGraphicsRootUnorderedAccessView(3, memory_->GetGPUVirtualAddress());
       list->DrawInstanced(3, 1, 0, 0);
     }
@@ -1120,6 +1159,9 @@ private:
         aim_ps_[i] =
             Compile(std::string(ironman::d3d12::kShineCommon) + kinds[i], "ps_5_0", false);
       impostor_ps_ = Compile(ironman::d3d12::kImpostorPS, "ps_5_0", false);
+      const auto settle = Compile(ironman::d3d12::kShineSettleCS, "cs_5_0", false);
+      shine_settle_ =
+          Compute(shine_root.Get(), settle->GetBufferPointer(), settle->GetBufferSize());
       learn_[0] = Compute(shine_root.Get(), kRaysLearn, sizeof(kRaysLearn));
       learn_[1] = Compute(shine_root.Get(), kRaysLearnMany, sizeof(kRaysLearnMany));
       shine_rays_[0] = Compute(shine_root.Get(), kRaysShine, sizeof(kRaysShine));
@@ -1148,6 +1190,11 @@ private:
                     "cs_5_0", many);
         smooth_[many] = Compute(root.Get(), smooth->GetBufferPointer(), smooth->GetBufferSize());
       }
+      const auto smooth_sun =
+          Compile(std::string(ironman::d3d12::kRayCommon) + kSurfaceRead + ironman::d3d12::kRaySurface +
+                      ironman::d3d12::kSunSmoothCS,
+                  "cs_5_0", false);
+      smooth_sun_ = Compute(root.Get(), smooth_sun->GetBufferPointer(), smooth_sun->GetBufferSize());
       rays_[0] = Compute(root.Get(), kRaysPlain, sizeof(kRaysPlain));
       rays_[1] = Compute(root.Get(), kRaysMany, sizeof(kRaysMany));
       rays_sun_ = Compute(root.Get(), kRaysSun, sizeof(kRaysSun));
@@ -1272,8 +1319,22 @@ private:
     if (light_)
       MakePair(light_images_, half_wide, half_high, kAimFormat);
   }
-  std::array<ComPtr<ID3D12Resource> *, 8> ShineImages() {
-    return {&mirror_, &mirror_depth_, &aim_, &own_, &tint_, &shiny_depth_, &picture_, &found_};
+  std::array<ComPtr<ID3D12Resource> *, 10> ShineImages() {
+    return {&mirror_, &mirror_depth_, &aim_, &own_, &tint_, &shiny_depth_, &picture_, &found_,
+            &settled_[0], &settled_[1]};
+  }
+  void MakeSettled(ComPtr<ID3D12Resource> &image) {
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = room_width_;
+    desc.Height = room_height_;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Format = kSettledFormat;
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    Check(MakeTarget(device_.Get(), desc, kRead, nullptr, IID_PPV_ARGS(&image)),
+          "Ray tracing image of steady reflections");
   }
   void MakeShine() {
     if (!memory_) {
@@ -1654,7 +1715,8 @@ private:
   // For shine_root_: t1 to t8 and u0.
   using Images = std::array<std::pair<ID3D12Resource *, DXGI_FORMAT>, 8>;
   D3D12_GPU_DESCRIPTOR_HANDLE EightTable(Frame &f, uint32_t &view_index, const Images &images,
-                                         uint32_t depth_samples, ID3D12Resource *written) {
+                                         uint32_t depth_samples, ID3D12Resource *written,
+                                         DXGI_FORMAT written_format = kAimFormat) {
     if (view_index + 9 > FrameDescriptorCount)
       throw std::runtime_error("Ray tracing descriptor capacity");
     auto cpu = f.views->GetCPUDescriptorHandleForHeapStart();
@@ -1676,15 +1738,17 @@ private:
       cpu.ptr += view_step_;
     }
     D3D12_UNORDERED_ACCESS_VIEW_DESC view{};
-    view.Format = kAimFormat;
+    view.Format = written_format;
     view.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
     device_->CreateUnorderedAccessView(written, nullptr, &view, cpu);
     return gpu;
   }
-  // `last` is t5.
+  // `last` is t5. `settled`, if any, takes the place of the mirror image in t7.
   D3D12_GPU_DESCRIPTOR_HANDLE ShineTable(Frame &f, uint32_t &view_index, ID3D12Resource *depth,
                                          uint32_t depth_samples, ID3D12Resource *last,
-                                         DXGI_FORMAT last_format, ID3D12Resource *written) {
+                                         DXGI_FORMAT last_format, ID3D12Resource *written,
+                                         ID3D12Resource *settled = nullptr,
+                                         DXGI_FORMAT written_format = kAimFormat) {
     return EightTable(f, view_index,
                       {{{depth, kDepthFormat},
                         {picture_.Get(), SceneFormat()},
@@ -1692,9 +1756,9 @@ private:
                         {own_.Get(), kOwnFormat},
                         {last, last_format},
                         {tint_.Get(), kTintFormat},
-                        {mirror_.Get(), kMirrorFormat},
+                        {settled ? settled : mirror_.Get(), settled ? kSettledFormat : kMirrorFormat},
                         {mirror_depth_.Get(), DXGI_FORMAT_R32_FLOAT}}},
-                      depth_samples, written);
+                      depth_samples, written, written_format);
   }
   D3D12_GPU_DESCRIPTOR_HANDLE LightTable(Frame &f, uint32_t &view_index, ID3D12Resource *depth,
                                          uint32_t depth_samples, ID3D12Resource *change,

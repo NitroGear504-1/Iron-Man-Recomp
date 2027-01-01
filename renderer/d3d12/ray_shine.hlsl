@@ -508,7 +508,7 @@ void main(uint3 id : SV_DispatchThreadID) {
   float4 known, now;
   // Bent normals can send a ray into the surface that it comes from.
   if (solid && !water && distance < 0.1 + 0.004 * away) {
-    result[id.xy] = float4(0, 0, 0, 0);
+    result[id.xy] = float4(0, 0, 0, 0.002);  // Next to none, but it is there, for kShineSettleCS.
     return;
   }
   if (solid) {

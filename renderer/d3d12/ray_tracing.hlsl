@@ -51,6 +51,32 @@ float CutoutLight(float3 place, float3 side, float3 up, float2 spread) {
 }
 #endif
 
+#ifdef SUN
+// Which of 256 points of the sun a pixel looks at, in a square of 16 by 16 of them. The points are
+// numbered from its middle out. Any 4 by 4 pixels have some from all parts of the sun, and 8 by
+// 8 and all of them fill it more and more evenly. With only 16 points for all, the edge of the
+// shadow of something far away had 16 steps. Four numbers are in each of these.
+static const uint kPoints[64] = {
+    0x1a2a0137, 0x120b2208, 0x03051d10, 0x15000d02, 0x38134d06, 0x452b0e1e,
+    0x30092304, 0x111b5a16, 0x0c0f411c, 0x460a141f, 0x2c310739, 0x5b174e24,
+    0x185c2520, 0x32547e3a, 0x474f6971, 0xa0422d3f, 0x5d48263b, 0x19506a72,
+    0x407f3343, 0x552e21a1, 0xa26b3cb7, 0x44493495, 0x80665e2f, 0x27595173,
+    0xc55274da, 0x574aa33d, 0x816c9635, 0x5fb88e28, 0x978f75fd, 0x363e5882,
+    0x60b953db, 0x29a44b6d, 0xcf6ee476, 0xadc2baf9, 0x984c83dc, 0x61f18bd7,
+    0xd0a6d862, 0x77e5f2bb, 0xfa6fc399, 0x84ae8cdd, 0x70ded963, 0xafc4f378,
+    0xbc5685fb, 0x8d9ae6d1, 0xa8ecbd93, 0xd2e764b0, 0xcadff4fc, 0x9bb58679,
+    0x7acbd3ed, 0xe0c6e8b1, 0x659ca9b6, 0xf594be87, 0x90aac7bf, 0xe1d49da5,
+    0x88fecc7b, 0xf6eeb2e9, 0xabefea9e, 0xc8f767e2, 0xc0ffb391, 0xd57c89cd,
+    0xa78a7d68, 0xe3b49feb, 0xacc9c192, 0xcef8f0d6};
+uint PointOf(uint2 pixel) {
+  static const uint kOrder[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+  uint2 square = pixel >> 2 & 3;
+  uint at = kOrder[(pixel.y & 3) * 4 + (pixel.x & 3)] * 16 + square.y * 4 + square.x;
+  return kPoints[at >> 2] >> (at & 3) * 8 & 255;
+}
+static const float kNoneThere = 60000;
+#endif
+
 #define SURFACE_AT t3
 #include "surface_read.hlsli"
 #include "ray_places.hlsli"
@@ -119,6 +145,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     result[id.xy] = float2(1, 60000);
     return;
   }
+  // With SUN the second number is how far away what stops the light is, for kSunSmoothCS.
   float3 place = PlaceOf(pixel, z);
   float away = length(place);
 #ifndef SUN
@@ -158,34 +185,39 @@ void main(uint3 id : SV_DispatchThreadID) {
 #ifdef SUN
   float3 side = normalize(abs(sun.z) < 0.9 ? cross(sun, float3(0, 0, 1))
                                            : cross(sun, float3(1, 0, 0)));
-  float turn = 2.3999632 * float(own), out_by = softness * sqrt((float(own) + 0.5) / 16);
+  float turn = 2.3999632 * float(own);
   // What faces away from the sun is in its own way. No ray has to find that.
   if (sure >= 0.2 && (own_surface.kind == 1 || own_surface.kind == 2) &&
       dot(flat_normal, sun) < -0.05 && dot(normal, sun) < -0.05) {
-    result[id.xy] = float2(0, min(away, 60000));
+    result[id.xy] = float2(0, kNoneThere);
     return;
   }
+  uint point_of_sun = PointOf(id.xy);
 #ifdef PAINTED
-  float open = 0;
+  float open = 0, near_sum = 0;
   for (uint i = 0; i < rays; ++i) {
-    uint spot = i * 16 + own;
-    float around = 2.3999632 * float(spot);
-    float wide = softness * sqrt((float(spot) + 0.5) / float(rays * 16));
+    float around = 2.3999632 * float(point_of_sun + 256 * i);
+    float wide = softness * sqrt((float(point_of_sun) + (float(i) + 0.5) / float(rays)) / 256);
     float3 to_sun = normalize(sun + side * (cos(around) * wide) +
                               cross(sun, side) * (sin(around) * wide));
     if (Open(place + flat_normal * (0.02 + 0.002 * away), to_sun,
              StepOver(own_surface, to_sun, pixel, z), reach, 3 | kGrass))
       open += 1;
+    else
+      near_sum += 1 / max(stopped_at, 0.01);
   }
+  float stopped = float(rays) - open;
   open /= float(rays);
   if (open > 0)
     open *= CutoutLight(place, side, cross(sun, side),
                         float2(cos(turn), sin(turn)) * sqrt((float(own) + 0.5) / 16));
-  result[id.xy] = float2(open, min(away, 60000));
+  result[id.xy] = float2(open, stopped > 0 ? min(stopped / near_sum, kNoneThere) : kNoneThere);
 #else
+  float around = 2.3999632 * float(point_of_sun);
+  float out_by = softness * sqrt((float(point_of_sun) + 0.5) / 256);
   ray.Origin = place + flat_normal * (0.02 + 0.002 * away);
-  ray.Direction = normalize(sun + side * (cos(turn) * out_by) +
-                            cross(sun, side) * (sin(turn) * out_by));
+  ray.Direction = normalize(sun + side * (cos(around) * out_by) +
+                            cross(sun, side) * (sin(around) * out_by));
   ray.TMin = StepOver(own_surface, ray.Direction, pixel, z);
   ray.TMax = reach;
   // The ground does not stop light from below: that is a part of it whose neighbors the title
@@ -194,11 +226,13 @@ void main(uint3 id : SV_DispatchThreadID) {
            RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_BACK_FACING_TRIANGLES> query;
   query.TraceRayInline(world, RAY_FLAG_NONE, 3, ray);
   query.Proceed();
-  float light = 0;
-  if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+  float light = 0, stopped_by = kNoneThere;
+  if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT)
+    stopped_by = max(query.CommittedRayT(), 0.01);
+  else
     light = CutoutLight(ray.Origin, side, cross(sun, side),
                         float2(cos(turn), sin(turn)) * sqrt((float(own) + 0.5) / 16));
-  result[id.xy] = float2(light, min(away, 60000));
+  result[id.xy] = float2(light, stopped_by);
 #endif
 #else
   uint count = rays * 16;
