@@ -18,23 +18,28 @@ inline constexpr std::array<Label, 4> kLabels = {{
     {"sPC_CHEAT_RELOAD", "NO MISSILE RELOAD"},
 }};
 
-// Settings: Audio, Video, Graphics, optional Ray Tracing, Controls, Controller Map,
-// Keyboard & Mouse, Cheats. Reuse the device selector for the last row. The
-// keyboard page always follows Controller Map, including on non-DXR cards.
+// Settings: Audio, Video, HDR Settings where the display has it, Graphics, Ray Tracing where the
+// graphics card has it, Controls, Controller Map, Keyboard & Mouse, Cheats. The host knows which
+// rows there are: "pcvideo:row <number>" gives the text of one and "pcvideo:at <page>" its number.
+// Reuse the device selector for the last row. The keyboard page always follows Controller Map.
 #define IRONMAN_LIST_ROWS                                                                         \
   Edit{"CONTROLS			= 3\nCONTROLLER_MAP		= 4\nDEVICE_SELECTOR		= 5\n",                          \
-       "CONTROLS			= 4\nCONTROLLER_MAP		= 5\nDEVICE_SELECTOR		= 7\nPC_RAY_TRACING		= -1\n"}
+       "CONTROLS			= 4\nCONTROLLER_MAP		= 5\nDEVICE_SELECTOR		= 7\n"                           \
+       "PC_HDR			= -1\nPC_GRAPHICS		= 3\nPC_RAY_TRACING		= -1\n"}
+#define IRONMAN_FIND_ROWS                                                                         \
+  "	PC_HDR = tonumber(stringTable.lookup(\"pcvideo:at HDR\"))\n"                                  \
+  "	PC_GRAPHICS = tonumber(stringTable.lookup(\"pcvideo:at Graphics\"))\n"                        \
+  "	PC_RAY_TRACING = tonumber(stringTable.lookup(\"pcvideo:at RayTracing\"))\n"                   \
+  "	CONTROLS = tonumber(stringTable.lookup(\"pcvideo:at Controls\"))\n"                           \
+  "	CONTROLLER_MAP = tonumber(stringTable.lookup(\"pcvideo:at ControllerMap\"))\n"                \
+  "	DEVICE_SELECTOR = tonumber(stringTable.lookup(\"pcvideo:at Cheats\"))\n"
 
 // In the front end it is the main menu's too, which has six rows and the animations to and
 // from them. Extra rows are made in exit_script.h.
 inline constexpr std::array kFrontEndList = {
     IRONMAN_LIST_ROWS,
     Edit{"	self:Initialize()\n",
-         R"lua(	if stringTable.lookup("pcvideo:rays") == "1" then
-		PC_RAY_TRACING, CONTROLS, CONTROLLER_MAP, DEVICE_SELECTOR = 4, 5, 6, 8
-	end
-	self:Initialize()
-)lua"},
+         IRONMAN_FIND_ROWS "	self:Initialize()\n"},
     Edit{R"lua(						_G.director.self.sidecarMgr.self.flow:_FlowToScreen("SettingsVideo")
 )lua",
          R"lua(						_G.PC_page = "Video"
@@ -43,8 +48,8 @@ inline constexpr std::array kFrontEndList = {
 						wasHandled = true
 						_G.PC_page = "Keyboard"
 						_G.director.self.sidecarMgr.self.flow:_FlowToScreen("SettingsVideo")
-					elseif self.currentMenuItem == 3 or self.currentMenuItem == PC_RAY_TRACING or self.currentMenuItem == DEVICE_SELECTOR then
-						_G.PC_page = self.currentMenuItem == 3 and "Graphics" or self.currentMenuItem == PC_RAY_TRACING and "RayTracing" or "Cheats"
+					elseif self.currentMenuItem == PC_HDR or self.currentMenuItem == PC_GRAPHICS or self.currentMenuItem == PC_RAY_TRACING or self.currentMenuItem == DEVICE_SELECTOR then
+						_G.PC_page = self.currentMenuItem == PC_HDR and "HDR" or self.currentMenuItem == PC_GRAPHICS and "Graphics" or self.currentMenuItem == PC_RAY_TRACING and "RayTracing" or "Cheats"
 						_G.director.self.sidecarMgr.self.flow:_FlowToScreen("SettingsVideo")
 )lua"},
     // The fifth row was the storage device, which could be missing.
@@ -64,10 +69,9 @@ inline constexpr std::array kFrontEndMenu = {
     Edit{R"lua(			self.secondaryMenuChild.properties["ButtonName" .. i] = "sUI_SETTINGS_SettingsMenu_ButtonName" .. i
 		end
 )lua",
-         R"lua(			local rays = stringTable.lookup("pcvideo:rays") == "1" and 1 or 0
-			self.secondaryMenuChild.properties["ButtonName" .. i] = i == 3 and "sPC_GRAPHICS" or i == 3 + rays and "sPC_RAY_TRACING" or "sUI_SETTINGS_SettingsMenu_ButtonName" .. (i > 3 and i - 1 - rays or i)
+         R"lua(			self.secondaryMenuChild.properties["ButtonName" .. i] = stringTable.lookup("pcvideo:row " .. i)
 		end
-		self.secondaryMenuChild.properties.ButtonName6 = stringTable.lookup("pcvideo:rays") == "1" and "sUI_SETTINGS_SettingsMenu_ButtonName4" or "sPC_KEYBOARD"
+		self.secondaryMenuChild.properties.ButtonName6 = stringTable.lookup("pcvideo:row 6")
 		stringTable.lookup("pcvideo:edit settingsReady")
 		local menu = self.secondaryMenuChild.self
 		menu.pcKeyboardList = true
@@ -106,8 +110,7 @@ inline constexpr std::array kPauseMenu = {
 				self.settingsMenu.properties["ButtonName" .. i] = "sUI_SETTINGS_SettingsMenu_ButtonName" .. i
 )lua",
          R"lua(			for i = 1, 5 do
-				local rays = stringTable.lookup("pcvideo:rays") == "1" and 1 or 0
-				self.settingsMenu.properties["ButtonName" .. i] = i == 3 and "sPC_GRAPHICS" or i == 3 + rays and "sPC_RAY_TRACING" or "sUI_SETTINGS_SettingsMenu_ButtonName" .. (i > 3 and i - 1 - rays or i)
+				self.settingsMenu.properties["ButtonName" .. i] = stringTable.lookup("pcvideo:row " .. i)
 )lua"},
     Edit{R"lua(		self.settingsMenu:findChild("menuItem5").self.active = false
 		self.settingsMenu:findChild("menuItem5").self:DisableMenuItem()
@@ -117,14 +120,9 @@ inline constexpr std::array kPauseMenu = {
     Edit{R"lua(		self.settingsMenu:findChild("menuItem5"):SetSettingsWidget("")
 )lua",
          R"lua(		self.settingsMenu:findChild("menuItem5"):SetSettingsWidget("")
-		self.settingsMenu:findChild("menuItem6"):SetSettingsWidget("")
-		self.settingsMenu:findChild("menuItem7"):SetSettingsWidget("")
-		local rays = stringTable.lookup("pcvideo:rays") == "1"
-		self.settingsMenu.self.pcName6 = stringTable.lookup(rays and "sUI_SETTINGS_SettingsMenu_ButtonName4" or "sPC_KEYBOARD")
-		self.settingsMenu.self.pcName7 = stringTable.lookup(rays and "sPC_KEYBOARD" or "sPC_CHEATS")
-		if rays then
-			self.settingsMenu:findChild("menuItem8"):SetSettingsWidget("")
-			self.settingsMenu.self.pcName8 = stringTable.lookup("sPC_CHEATS")
+		for i = 6, tonumber(stringTable.lookup("pcvideo:at Cheats")) do
+			self.settingsMenu:findChild("menuItem" .. i):SetSettingsWidget("")
+			self.settingsMenu.self["pcName" .. i] = stringTable.lookup(stringTable.lookup("pcvideo:row " .. i))
 		end
 )lua"},
 };
@@ -132,11 +130,7 @@ inline constexpr std::array kPauseMenu = {
 inline constexpr std::array kPauseList = {
     IRONMAN_LIST_ROWS,
     Edit{"	self.pauseParent = self.__entity:getParent():getParent()\n",
-         R"lua(	if stringTable.lookup("pcvideo:rays") == "1" then
-		PC_RAY_TRACING, CONTROLS, CONTROLLER_MAP, DEVICE_SELECTOR = 4, 5, 6, 8
-	end
-	self.pauseParent = self.__entity:getParent():getParent()
-)lua"},
+         IRONMAN_FIND_ROWS "	self.pauseParent = self.__entity:getParent():getParent()\n"},
     Edit{R"lua(					_G.director.self.sidecarMgr.self.flow:_FlowToScreen("PauseSettingsVideo")
 )lua",
          R"lua(					_G.PC_page = "Video"
@@ -145,8 +139,8 @@ inline constexpr std::array kPauseList = {
 					wasHandled = true
 					_G.PC_page = "Keyboard"
 					_G.director.self.sidecarMgr.self.flow:_FlowToScreen("PauseSettingsVideo")
-				elseif self.currentMenuItem == 3 or self.currentMenuItem == PC_RAY_TRACING then
-					_G.PC_page = self.currentMenuItem == 3 and "Graphics" or "RayTracing"
+				elseif self.currentMenuItem == PC_HDR or self.currentMenuItem == PC_GRAPHICS or self.currentMenuItem == PC_RAY_TRACING then
+					_G.PC_page = self.currentMenuItem == PC_HDR and "HDR" or self.currentMenuItem == PC_GRAPHICS and "Graphics" or "RayTracing"
 					_G.director.self.sidecarMgr.self.flow:_FlowToScreen("PauseSettingsVideo")
 )lua"},
     Edit{R"lua(					if _G.director.self.ProfileMgr.self:CanChangeDevice()then
@@ -161,7 +155,7 @@ inline constexpr std::array kPauseList = {
 					self:SetMenuItem(self.prevScreenType - 1)
 )lua",
          R"lua(				elseif self.prevScreenType == self.pauseParent.self.SCREENS.PauseSettingsVideo then
-					self:SetMenuItem(_G.PC_page == "Graphics" and 3 or _G.PC_page == "RayTracing" and PC_RAY_TRACING or _G.PC_page == "Keyboard" and CONTROLLER_MAP + 1 or _G.PC_page == "Cheats" and DEVICE_SELECTOR or 2)
+					self:SetMenuItem(_G.PC_page == "HDR" and PC_HDR or _G.PC_page == "Graphics" and PC_GRAPHICS or _G.PC_page == "RayTracing" and PC_RAY_TRACING or _G.PC_page == "Keyboard" and CONTROLLER_MAP + 1 or _G.PC_page == "Cheats" and DEVICE_SELECTOR or 2)
 				elseif self.prevScreenType > self.pauseParent.self.SCREENS.PauseSettingsVideo then
 					self:SetMenuItem(self.prevScreenType + CONTROLS - 3)
 				else
@@ -170,6 +164,7 @@ inline constexpr std::array kPauseList = {
 };
 
 #undef IRONMAN_LIST_ROWS
+#undef IRONMAN_FIND_ROWS
 
 // Hits still push and stagger the player, but take no health. What other ways
 // there are to lose it, and all energy, are made up for in each frame. Nothing is

@@ -822,6 +822,8 @@ protected:
     draw.color_targets_written = ps ? ps->GetWritesColorTargets() : 0;
     // screenFx_HDR_2x2_Desat_Bloom of the title's Shaders.pkg.
     draw.composite = ps && info.ps_hash == 0xb4912c3996b36229ull;
+    // Makes colors out of the brightness and the two colors that a film has.
+    draw.film = ps && info.ps_hash == 0x4bd58c0e01c5d9b0ull;
     draw.world = (vs->GetConstantRegisterMap().float_bitmap[0] & 0xff) == 0xff;
     draw.placed = (vs->GetConstantRegisterMap().float_bitmap[0] & 0xf) == 0xf;
     draw.ground = (vs->GetConstantRegisterMap().float_bitmap[0] >> 63 & 1) &&
@@ -2423,6 +2425,11 @@ void IronManGraphicsDriver::ApplyVideoSettings() {
     }
   }
   const std::string sharpening = ReadSetting("ironman.video_sharpening");
+  options.hdr = ReadSetting("ironman.video_hdr") == "on";
+  options.hdr_paper = float(number("ironman.video_hdr_paper_white", 200));
+  options.hdr_peak = float(number("ironman.video_hdr_peak", 0));
+  options.hdr_hud = float(number("ironman.video_hdr_ui", 200));
+  options.hdr_shadows = float(number("ironman.video_hdr_shadows", 50)) / 100;
   options.sharpening = sharpening == "high"     ? 2.6f
                        : sharpening == "medium" ? 1.7f
                        : sharpening == "low"    ? 0.9f

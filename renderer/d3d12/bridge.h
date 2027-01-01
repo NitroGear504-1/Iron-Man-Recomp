@@ -40,6 +40,15 @@ struct IronManVideoOptions {
   bool paths = false;
   // Repulsors, eyes and other things that glow light up what is around them, see lamps.h.
   bool lamps = false;
+  // A picture for HDR, where that is on in Windows, see hdr.h. In nits: white in the scene, the
+  // brightest of it, where 0 is what the display can do, and white in the HUD and the menus.
+  bool hdr = false;
+  float hdr_paper = 200, hdr_peak = 0, hdr_hud = 200;
+  float hdr_shadows = 0.5f;  // How bright dark parts are, from 0 to 1.
+};
+struct IronManHdrStatus {
+  bool possible = false, on = false;  // What the display can do, and whether it is on in Windows.
+  float most = 0;                     // The brightest it gets, in nits, or 0.
 };
 struct IronManDisplayMode {
   uint32_t width, height;
@@ -123,6 +132,7 @@ IRONMAN_BACKEND_API double IronManPictureAspect();
 IRONMAN_BACKEND_API bool IronManCanUpscale();
 // Whether the graphics card and this build can trace rays. After IronManInitialize.
 IRONMAN_BACKEND_API bool IronManCanTraceRays();
+IRONMAN_BACKEND_API void IronManGetHdrStatus(IronManHdrStatus *status);
 // Where the sun is, if its shadows are made with rays. From any thread.
 IRONMAN_BACKEND_API bool IronManRaySun(float *direction);
 // Where the camera is, if rays look for what suits reflect, or for light. From any thread.

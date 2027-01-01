@@ -106,8 +106,8 @@ public:
       if (spacing == 1)
         MakeImage(surfaces_, Surfaces::kFormat, wide, high,
                   D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-      MakeImage(picture_, DXGI_FORMAT_R8G8B8A8_UNORM, room_width_, room_height_,
-                D3D12_RESOURCE_FLAG_NONE);
+      if (!picture_)
+        picture_ = SharedPicture(device_.Get(), room_width_, room_height_);
       for (const auto &[buffer, each] : {std::pair{std::ref(materials_), 16u},
                                          std::pair{std::ref(stored_), 8u}}) {
         if (buffer.get())
@@ -292,7 +292,7 @@ private:
         {found, kLight},
         {past_away, kAway},
         {eighth, eighth == from.lamps ? Lamps::kLight : kLight},
-        {picture_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM},
+        {picture_.Get(), SceneFormat()},
         {from.paint, Unlit::kColor}};
     for (size_t i = 0; i < 10; ++i) {
       D3D12_SHADER_RESOURCE_VIEW_DESC view{};
@@ -384,7 +384,7 @@ private:
       }
       root_ = std::move(root);
     }
-    if (show_ && samples_ == samples)
+    if (show_ && samples_ == samples && format_ == SceneFormat())
       return;
     const auto vs = Compile(ironman::d3d12::kFullScreenVS, "vs_5_0", false);
     const auto ps = Compile(std::string(kPathRead) + kSurfaceRead + kPathShowPS, "ps_5_0", samples > 1);
@@ -398,13 +398,14 @@ private:
     p.RasterizerState.DepthClipEnable = TRUE;
     p.BlendState.RenderTarget[0].RenderTargetWriteMask = 7;  // Alpha has the title's glow.
     p.NumRenderTargets = 1;
-    p.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    p.RTVFormats[0] = SceneFormat();
     p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     p.SampleDesc.Count = samples;
     ComPtr<ID3D12PipelineState> show;
     Check(device_->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&show)), "Show path tracing");
     show_ = std::move(show);
     samples_ = samples;
+    format_ = SceneFormat();
   }
   // After path_read.hlsli and surface_read.hlsli.
   static constexpr char kPathShowPS[] = R"hlsl(
@@ -437,7 +438,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
     light += lamps.Load(int3(pixel, 0));
   float3 own = color.Load(int3(pixel, 0)).rgb, scale = max(exposure, 0.001);
   float3 before = picture.Load(int3(pixel, 0)).rgb / scale;
-  return float4(saturate(sqrt(before * before + own * own * light) * scale), 1);
+  return float4(clamp(sqrt(before * before + own * own * light) * scale, 0, 4), 1);
 }
 )hlsl";
 
@@ -449,6 +450,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   std::array<ComPtr<ID3D12PipelineState>, 10> passes_;
   ComPtr<ID3D12PipelineState> show_;
   std::array<ComPtr<ID3D12Resource>, 2> light_, past_, away_;
+  DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;
   ComPtr<ID3D12Resource> picture_, materials_, stored_, surfaces_;
   std::array<float, 16> past_to_pixel_{};
   std::array<float, 3> past_eye_{};

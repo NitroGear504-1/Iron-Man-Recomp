@@ -337,7 +337,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   // With path tracing the title has not drawn its own, but for water.
   float3 before = sky_taken && look.a <= 0.98 ? float3(0, 0, 0) : own.Load(pixel).rgb;
   color = color * color + (light.rgb * look.rgb * aim.Load(pixel).w - before) * light.w;
-  return float4(saturate(sqrt(max(color, 0)) * scale), 1);
+  return float4(clamp(sqrt(max(color, 0)) * scale, 0, 4), 1);
 }
 )hlsl";
 
@@ -436,7 +436,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   color *= color;
   float3 own = min(color / max(lit, 0.02), 0.85);
   float3 changed = clamp(color + own * sum.rgb / sum.w, color * 0.15, color * 4 + 0.02);
-  return float4(saturate(sqrt(changed) * scale), 1);
+  return float4(clamp(sqrt(max(changed, 0)) * scale, 0, 4), 1);
 }
 )hlsl";
 

@@ -88,7 +88,7 @@ inline constexpr std::array kMainMenu = {
          R"lua(function menu:PC_RowLabel(i)
 	if i > (self.pcRowCount or 0) then return "sUI_GLOBALS_Empty" end
 	if not self.pcSettingsList then return "sPC_EXIT" end
-	return i == DEVICE_SELECTOR and "sPC_CHEATS" or "sPC_KEYBOARD"
+	return stringTable.lookup("pcvideo:row " .. i)
 end
 
 -- The title owns Video/Brightness. Initialize the original, hidden Video
@@ -145,7 +145,7 @@ function menu:PC_AddRows(forceSettings)
 		_G.PC04_menuActive = true
 		stringTable.lookup("pcvideo:edit open")
 	end
-	for i = 7, 8 do
+	for i = 7, 9 do
 		local row = self:PC_Tab(i)
 		if i <= (self.pcRowCount or 0) then
 			if not row then
@@ -187,7 +187,7 @@ end
 
 function menu:PC_ShowRows(choice)
 	if not self.pcRowCount or not choice then return end
-	for i = 1, 2 do
+	for i = 1, 3 do
 		local row = self:PC_Tab(i)
 		row.properties.Color = i <= choice - 6 and SidecarUI_INVISIBLE or SidecarUI_VISIBLE
 	end

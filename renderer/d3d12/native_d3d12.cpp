@@ -53,6 +53,7 @@
 #include "frame_store.h"
 #include "gpu_texture_upload.h"
 #include "guest_upload_format.h"
+#include "hdr.h"
 #include "helpers.h"
 #include "manual_telemetry.h"
 #include "overlay.h"
@@ -111,6 +112,11 @@ struct SceneSize {
   SceneSize(const SceneSize &) = delete;
   const bool before;
 };
+// The picture of a small scene. With HDR it goes on above white, see wide_scene.h. Changed only
+// with nothing in flight.
+DXGI_FORMAT scene_format = DXGI_FORMAT_R8G8B8A8_UNORM;
+DXGI_FORMAT SceneFormat() { return scene_format; }
+bool SceneIsWide() { return scene_format != DXGI_FORMAT_R8G8B8A8_UNORM; }
 uint32_t RenderWidth() { return scene_size ? scene_width : render_width; }
 uint32_t RenderHeight() { return scene_size ? scene_height : render_height; }
 uint32_t RoomWidth() { return scene_size ? room_width : render_width; }
@@ -158,6 +164,10 @@ struct VideoOptions {
   std::atomic<uint64_t> scene_shown{0};     // The size of the scene, for the overlay.
   std::atomic<bool> upscaling_possible{false};
   std::atomic<float> sharpening{0.0f};
+  // See IronManVideoOptions.
+  std::atomic<bool> hdr{false};
+  std::atomic<bool> hdr_shown{false};  // Whether the display gets it, for the thread of the draws.
+  std::atomic<float> hdr_paper{200}, hdr_peak{0}, hdr_hud{200}, hdr_shadows{0.5f};
   // 1 for the occlusion, 2 for the shadows of the sun, 4 for those of the level, 8 for
   // reflections and 16 for the light between surfaces.
   std::atomic<uint32_t> rays{0};
@@ -531,6 +541,7 @@ struct Draw {
   std::array<std::shared_ptr<ColorTarget>, 4> colors;
   uint32_t color_count = 1;
   bool composite = false;
+  bool film = false;  // See NativeIronManDraw.
   // Part of the solid world, with what is needed to find it in the last frame.
   bool world = false;
   uint64_t mesh = 0;
@@ -574,7 +585,7 @@ struct Draw {
   // Which of the textures are the light of the level.
   uint32_t light_maps = 0, sun_component = 0;
   void Release() {
-    composite = world = solid = can_miss = left_out = false;
+    composite = film = world = solid = can_miss = left_out = false;
     mask_depth = UINT32_MAX;
     light_maps = 0;
     stream = cutout = shine = mirror = plain = paint = nullptr;
@@ -626,6 +637,39 @@ HRESULT MakeTarget(ID3D12Device *device, const D3D12_RESOURCE_DESC &desc,
   const auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
   return device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, clear, id, to);
 }
+// A copy of the picture of the scene, for passes that read it and draw to it. Each of them makes
+// the copy right before, so one image is enough for all.
+ComPtr<ID3D12Resource> shared_picture;
+ComPtr<ID3D12Resource> SharedPicture(ID3D12Device *device, uint32_t width, uint32_t height) {
+  if (shared_picture) {
+    const auto old = shared_picture->GetDesc();
+    if (old.Width == width && old.Height == height && old.Format == SceneFormat())
+      return shared_picture;
+  }
+  D3D12_RESOURCE_DESC desc{};
+  desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+  desc.Width = width;
+  desc.Height = height;
+  desc.DepthOrArraySize = desc.MipLevels = 1;
+  desc.SampleDesc.Count = 1;
+  desc.Format = SceneFormat();
+  ComPtr<ID3D12Resource> made;
+  Check(MakeTarget(device, desc,
+                   D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE |
+                                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                   nullptr, IID_PPV_ARGS(&made)),
+        "Copy of the scene");
+  shared_picture = made;
+  return made;
+}
+// Where nothing else has it. Only with nothing in flight.
+void DropSharedPicture() {
+  if (!shared_picture)
+    return;
+  shared_picture->AddRef();
+  if (shared_picture->Release() == 1)
+    shared_picture.Reset();
+}
 #include "antialiasing.h"
 #include "gpu_times.h"
 #include "surfaces.h"
@@ -634,6 +678,7 @@ HRESULT MakeTarget(ID3D12Device *device, const D3D12_RESOURCE_DESC &desc,
 #include "paint.h"
 #include "lamps.h"
 #include "path_tracing.h"
+#include "wide_scene.h"
 #include "upscaler.h"
 // Descriptor counts already have hard D3D12 heap bounds. Reuse a bounded flat
 // table on the recording worker instead of allocating hash-map nodes per draw.
@@ -1207,6 +1252,16 @@ struct Renderer {
   ComPtr<ID3D12PipelineState> resolve_depth_pipeline, resolve_color_pipeline,
       resolve_depth_samples_pipeline;
   ComPtr<ID3D12PipelineState> presentation_pipeline;
+  // Settings > HDR Settings, see hdr.h. All of it belongs to the recording thread.
+  static constexpr DXGI_FORMAT kHdrFormat = DXGI_FORMAT_R10G10B10A2_UNORM;
+  ComPtr<ID3D12RootSignature> hdr_root;
+  ComPtr<ID3D12PipelineState> hdr_pipeline;
+  ComPtr<ID3D12Resource> hdr_scene;  // The picture before the HUD, only while it is on.
+  ComPtr<IDXGIFactory1> hdr_factory;
+  ironman::d3d12::DisplayHdr hdr_display;
+  bool hdr_on = false, hdr_refused = false;
+  float hdr_described = 0;  // The peak that the display knows of.
+  uint32_t hdr_checks = 0;
   ComPtr<ID3D12RootSignature> untile_root;
   ComPtr<ID3D12PipelineState> untile_pipeline;
   bool gpu_untile_enabled = true, verify_untile = false;
@@ -1443,6 +1498,8 @@ struct Renderer {
   RayTracing ray_tracing;
   Lamps lamps;
   PathTracing path_tracing;
+  WideScene wide_scene;
+  uint64_t wide_drawn = 0;  // The last frame whose scene, and not only its shadows, was drawn to.
   Paint paint;
   // Of the frame that is being recorded, each for a part of its draws.
   std::array<ironman::d3d12::ConstantStore, 8> dark_constants;
@@ -1451,6 +1508,9 @@ struct Renderer {
   Clock::time_point lamps_time{};
   // The last frame that had a finished scene. The one after it most likely has one too.
   uint64_t composite_frame = 0;
+  bool wide_failed = false;  // See SetWide.
+  uint64_t plain_frame = 0;  // See UnlitOf.
+  double plain_left = 0;     // In milliseconds.
   uint64_t scene_frames = 0;  // How many there were with a scene, one after the other.
   std::array<float, 2> scene_jitter{};
   struct StreamPipeline {
@@ -1735,17 +1795,252 @@ struct Renderer {
     height = uint32_t(client.bottom);
     return true;
   }
+  // What puts the finished picture on the screen, for a display with HDR or without it.
+  void MakePresentation(bool hdr) {
+      // Both the resolved front image and the main-target fallback use this
+      // pixel grid and tone-transfer contract.
+      constexpr char presentation_vs[] = R"hlsl(
+float4 main(uint vertex : SV_VertexID) : SV_Position {
+  // The first three corners of a quad twice the viewport size cover it
+  // without a diagonal inside the pixel grid. Positive clip Y is the top.
+  uint2 corner = uint2(vertex >> 1, vertex) & 1u;
+  float2 clip = float2(-1, 1) + float2(corner) * float2(4, -4);
+  return float4(clip, 0, 1);
+}
+)hlsl";
+      constexpr char presentation_common[] = R"hlsl(
+cbuffer ToneSettings : register(b1) {
+  float lift;
+  float roll;
+  float exposure;
+  float gamma_enabled;
+  float4 gamma[256];
+  float4 output_rect;   // Left, top, width and height in output pixels.
+  float2 source_size;   // Texels shown.
+  float inverse_brightness;
+  float unused;
+  float paper_nits;     // The rest is for HDR, see hdr.h.
+  float peak_nits;
+  float hud_nits;
+  float shadows;        // From 0 to 1. A half leaves them as they are.
+  uint scene_known;
+};
+Texture2D<float4> source : register(t1);
+
+// Averages the source area under one output pixel. The area is never smaller
+// than one texel, so this is exact at 1:1, bilinear when enlarging and an
+// area average when reducing.
+float4 SampleSource(Texture2D<float4> image, float2 position) {
+  float2 ratio = source_size / output_rect.zw;
+  float2 center = (position - output_rect.xy) * ratio;
+  float2 extent = max(ratio, 1.0);
+  float2 low = center - extent * 0.5, high = center + extent * 0.5;
+  int2 first = int2(floor(low + 0.0005)), last = int2(ceil(high - 0.0005)) - 1;
+  // The title leaves the outer column on both sides black. A television hid
+  // it. Repeat the column beside it.
+  int2 border = int2(ceil(source_size.x * (1.5 / 1280.0) - 0.5), 0);
+  int2 limit = int2(source_size) - 1 - border;
+  float4 sum = 0;
+  float total = 0;
+  [loop] for (int y = first.y; y <= last.y; ++y) {
+    float wy = min(high.y, y + 1.0) - max(low.y, float(y));
+    [loop] for (int x = first.x; x <= last.x; ++x) {
+      float weight = wy * (min(high.x, x + 1.0) - max(low.x, float(x)));
+      sum += image.Load(int3(clamp(int2(x, y), border, limit), 0)) * weight;
+      total += weight;
+    }
+  }
+  return sum / total;
+}
+
+float3 Finish(float3 color) {
+  return inverse_brightness == 1.0 ? color
+                                   : pow(saturate(color), inverse_brightness);
+}
+
+float TransferChannel(float intensity) {
+  float power = pow(max(0.0, intensity), lift);
+  float shoulder = 1.0 + power * roll;
+  float compressed = power / shoulder;
+  return saturate(compressed * exposure);
+}
+
+// As a display without HDR gets it.
+float3 Display(float4 color) {
+  if (gamma_enabled < -0.5)
+    return Finish(color.rgb);
+  if (gamma_enabled > 0.5) {
+    // Filtered colors fall between the title's 256 gamma entries.
+    float3 s = saturate(color.rgb) * 255.0;
+    uint3 a = (uint3)floor(s + 0.0005), b = min(a + 1, 255);
+    float3 t = saturate(s - float3(a));
+    float3 low = float3(gamma[a.r].r, gamma[a.g].g, gamma[a.b].b);
+    float3 high = float3(gamma[b.r].r, gamma[b.g].g, gamma[b.b].b);
+    return Finish(lerp(low, high, t));
+  }
+  return Finish(float3(TransferChannel(color.r), TransferChannel(color.g),
+                       TransferChannel(color.b)));
+}
+)hlsl";
+      constexpr char presentation_ps[] = R"hlsl(
+float4 main(float4 position : SV_Position) : SV_Target {
+  float4 color = SampleSource(source, position.xy);
+  return float4(Display(color), max(0.0, color.a));
+}
+)hlsl";
+      const std::string code = hdr ? std::string(presentation_common) + ironman::d3d12::kHdrSignal +
+                                         ironman::d3d12::kHdrPS
+                                   : std::string(presentation_common) + presentation_ps;
+      ComPtr<ID3DBlob> vertex, pixel, error;
+      if (hdr) {
+        const D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 1, 0, 0};
+        D3D12_ROOT_PARAMETER params[2]{};
+        params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+        params[0].Descriptor.ShaderRegister = 1;
+        params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        params[1].DescriptorTable = {1, &range};
+        D3D12_ROOT_SIGNATURE_DESC desc{};
+        desc.NumParameters = 2;
+        desc.pParameters = params;
+        ComPtr<ID3DBlob> blob;
+        Check(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &error),
+              "HDR root serialization");
+        Check(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(),
+                                          IID_PPV_ARGS(&hdr_root)),
+              "HDR root");
+      }
+      Check(D3DCompile(presentation_vs, sizeof(presentation_vs) - 1, nullptr,
+                       nullptr, nullptr, "main", "vs_5_0",
+                       D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vertex, &error),
+            "Presentation vertex shader");
+      const HRESULT compiled = D3DCompile(code.data(), code.size(), nullptr,
+                                          nullptr, nullptr, "main", "ps_5_0",
+                                          D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &pixel, &error);
+      if (FAILED(compiled) && error)
+        throw std::runtime_error(
+            "Presentation shader: " +
+            std::string(static_cast<const char *>(error->GetBufferPointer()),
+                        error->GetBufferSize()));
+      Check(compiled, "Title gamma presentation shader");
+      D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
+      p.pRootSignature = hdr ? hdr_root.Get() : root.Get();
+      p.VS = {vertex->GetBufferPointer(), vertex->GetBufferSize()};
+      p.PS = {pixel->GetBufferPointer(), pixel->GetBufferSize()};
+      p.SampleMask = UINT_MAX;
+      p.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+      p.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+      p.RasterizerState.DepthClipEnable = TRUE;
+      p.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+      p.DepthStencilState.FrontFace = {
+          D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP,
+          D3D12_COMPARISON_FUNC_ALWAYS};
+      p.DepthStencilState.BackFace = p.DepthStencilState.FrontFace;
+      auto &b = p.BlendState.RenderTarget[0];
+      b.RenderTargetWriteMask = 15;
+      b.SrcBlend = b.SrcBlendAlpha = D3D12_BLEND_ONE;
+      b.DestBlend = b.DestBlendAlpha = D3D12_BLEND_ZERO;
+      b.BlendOp = b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+      p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+      p.NumRenderTargets = 1;
+      p.RTVFormats[0] = hdr ? kHdrFormat : DXGI_FORMAT_R8G8B8A8_UNORM;
+      p.SampleDesc.Count = 1;
+      ComPtr<ID3D12PipelineState> &made = hdr ? hdr_pipeline : presentation_pipeline;
+      Check(device->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&made)),
+            "Title gamma presentation PSO");
+  }
+  // Whether the next picture is for HDR: the player wants it, and it is on in Windows.
+  bool WantsHdr() {
+    if (!video_options.hdr.load(std::memory_order_relaxed)) {
+      hdr_display = {};
+      hdr_factory.Reset();
+      hdr_refused = false;
+      return false;
+    }
+    // The factory knows when something about the displays has changed.
+    if (!hdr_factory || (++hdr_checks % 30 == 0 && !hdr_factory->IsCurrent())) {
+      if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(hdr_factory.ReleaseAndGetAddressOf()))))
+        return false;
+      hdr_display = ironman::d3d12::ReadDisplayHdr(output_window);
+      hdr_refused = false;
+    }
+    return hdr_display.on && !hdr_refused;
+  }
+  float HdrPeak() const {
+    float peak = video_options.hdr_peak.load(std::memory_order_relaxed);
+    if (!(peak > 0))
+      peak = hdr_display.most >= 100 ? hdr_display.most : 1000.0f;
+    return std::clamp(peak, video_options.hdr_paper.load(std::memory_order_relaxed), 10000.0f);
+  }
+  // The display can go by this for what it can not show.
+  void DescribeHdr() {
+    const float peak = HdrPeak();
+    if (!hdr_on || peak == hdr_described)
+      return;
+    hdr_described = peak;
+    ComPtr<IDXGISwapChain4> newer;
+    if (FAILED(swap.As(&newer)))
+      return;
+    DXGI_HDR_METADATA_HDR10 data{};
+    data.RedPrimary[0] = 35400, data.RedPrimary[1] = 14600;
+    data.GreenPrimary[0] = 8500, data.GreenPrimary[1] = 39850;
+    data.BluePrimary[0] = 6550, data.BluePrimary[1] = 2300;
+    data.WhitePoint[0] = 15635, data.WhitePoint[1] = 16450;
+    data.MaxMasteringLuminance = UINT(peak);
+    data.MinMasteringLuminance = 1;
+    data.MaxContentLightLevel = UINT16(peak);
+    data.MaxFrameAverageLightLevel =
+        UINT16(video_options.hdr_paper.load(std::memory_order_relaxed));
+    newer->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof(data), &data);
+  }
   // Recording thread only, before the frame takes a back buffer.
   void ResizeOutput() {
     uint32_t width = 0, height = 0;
-    if (!WindowSize(width, height) ||
-        (width == output_width && height == output_height))
+    const bool hdr = WantsHdr();
+    // The thread of the draws makes the scene for it from one of the next frames on.
+    video_options.hdr_shown.store(hdr && hdr_on, std::memory_order_relaxed);
+    if (!WindowSize(width, height))
       return;
+    if (width == output_width && height == output_height && hdr == hdr_on) {
+      DescribeHdr();
+      return;
+    }
     Wait(next_fence - 1);
     for (auto &f : frames)
       f.color.Reset();
-    Check(swap->ResizeBuffers(3, width, height, DXGI_FORMAT_R8G8B8A8_UNORM, 0),
-          "Resize swapchain");
+    const auto change = [&](bool to_hdr) {
+      Check(swap->ResizeBuffers(3, width, height,
+                                to_hdr ? kHdrFormat : DXGI_FORMAT_R8G8B8A8_UNORM, 0),
+            "Resize swapchain");
+      const auto space = to_hdr ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+                                : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+      UINT support = 0;
+      return SUCCEEDED(swap->CheckColorSpaceSupport(space, &support)) &&
+             (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) &&
+             SUCCEEDED(swap->SetColorSpace1(space));
+    };
+    bool now_hdr = false;
+    std::string why;
+    if (hdr) {
+      try {
+        if (!hdr_pipeline)
+          MakePresentation(true);
+        now_hdr = change(true);
+      } catch (const std::exception &e) {
+        why = std::string(", ") + e.what();
+      }
+      hdr_refused = !now_hdr;
+    }
+    if (!now_hdr)
+      change(false);
+    if (now_hdr != hdr_on || hdr_refused)
+      std::ofstream(output / "hdr.txt", std::ios::app)
+          << (now_hdr ? "on" : hdr_refused ? "refused" : "off") << ", the display has "
+          << hdr_display.most << " nits" << why << '\n';
+    hdr_on = now_hdr;
+    hdr_described = 0;
+    if (!hdr_on)
+      hdr_scene.Reset();
+    DescribeHdr();
     for (unsigned i = 0; i < 3; ++i) {
       Check(swap->GetBuffer(i, IID_PPV_ARGS(&frames[i].color)), "Backbuffer");
       auto h = rtv->GetCPUDescriptorHandleForHeapStart();
@@ -2125,6 +2420,7 @@ struct Renderer {
     gpu_times.Start(device.Get(), frequency, output);
     unlit.Start(device.Get(), output);
     path_tracing.Start(device.Get(), output);
+    wide_scene.Start(device.Get());
     paint.Start(device.Get(), output);
     video_options.rays_possible.store(ray_tracing.Possible(), std::memory_order_relaxed);
     DXGI_ADAPTER_DESC1 memory{};
@@ -2301,123 +2597,7 @@ void main(point V input[1], inout TriangleStream<O> strip) {
                                       blob->GetBufferSize(),
                                       IID_PPV_ARGS(&resolve_root)),
           "Resolve root");
-    {
-      // Both the resolved front image and the main-target fallback use this
-      // pixel grid and tone-transfer contract.
-      constexpr char presentation_vs[] = R"hlsl(
-float4 main(uint vertex : SV_VertexID) : SV_Position {
-  // The first three corners of a quad twice the viewport size cover it
-  // without a diagonal inside the pixel grid. Positive clip Y is the top.
-  uint2 corner = uint2(vertex >> 1, vertex) & 1u;
-  float2 clip = float2(-1, 1) + float2(corner) * float2(4, -4);
-  return float4(clip, 0, 1);
-}
-)hlsl";
-      constexpr char presentation_ps[] = R"hlsl(
-cbuffer ToneSettings : register(b1) {
-  float lift;
-  float roll;
-  float exposure;
-  float gamma_enabled;
-  float4 gamma[256];
-  float4 output_rect;   // Left, top, width and height in output pixels.
-  float2 source_size;   // Texels shown.
-  float inverse_brightness;
-};
-Texture2D<float4> source : register(t1);
-
-// Averages the source area under one output pixel. The area is never smaller
-// than one texel, so this is exact at 1:1, bilinear when enlarging and an
-// area average when reducing.
-float4 SampleSource(float2 position) {
-  float2 ratio = source_size / output_rect.zw;
-  float2 center = (position - output_rect.xy) * ratio;
-  float2 extent = max(ratio, 1.0);
-  float2 low = center - extent * 0.5, high = center + extent * 0.5;
-  int2 first = int2(floor(low + 0.0005)), last = int2(ceil(high - 0.0005)) - 1;
-  // The title leaves the outer column on both sides black. A television hid
-  // it. Repeat the column beside it.
-  int2 border = int2(ceil(source_size.x * (1.5 / 1280.0) - 0.5), 0);
-  int2 limit = int2(source_size) - 1 - border;
-  float4 sum = 0;
-  float total = 0;
-  [loop] for (int y = first.y; y <= last.y; ++y) {
-    float wy = min(high.y, y + 1.0) - max(low.y, float(y));
-    [loop] for (int x = first.x; x <= last.x; ++x) {
-      float weight = wy * (min(high.x, x + 1.0) - max(low.x, float(x)));
-      sum += source.Load(int3(clamp(int2(x, y), border, limit), 0)) * weight;
-      total += weight;
-    }
-  }
-  return sum / total;
-}
-
-float3 Finish(float3 color) {
-  return inverse_brightness == 1.0 ? color
-                                   : pow(saturate(color), inverse_brightness);
-}
-
-float TransferChannel(float intensity) {
-  float power = pow(max(0.0, intensity), lift);
-  float shoulder = 1.0 + power * roll;
-  float compressed = power / shoulder;
-  return saturate(compressed * exposure);
-}
-
-float4 main(float4 position : SV_Position) : SV_Target {
-  float4 color = SampleSource(position.xy);
-  float alpha = max(0.0, color.a);
-  if (gamma_enabled < -0.5)
-    return float4(Finish(color.rgb), alpha);
-  if (gamma_enabled > 0.5) {
-    // Filtered colors fall between the title's 256 gamma entries.
-    float3 s = saturate(color.rgb) * 255.0;
-    uint3 a = (uint3)floor(s + 0.0005), b = min(a + 1, 255);
-    float3 t = saturate(s - float3(a));
-    float3 low = float3(gamma[a.r].r, gamma[a.g].g, gamma[a.b].b);
-    float3 high = float3(gamma[b.r].r, gamma[b.g].g, gamma[b.b].b);
-    return float4(Finish(lerp(low, high, t)), alpha);
-  }
-  return float4(Finish(float3(TransferChannel(color.r), TransferChannel(color.g),
-                              TransferChannel(color.b))),
-                alpha);
-}
-)hlsl";
-      ComPtr<ID3DBlob> vertex, pixel, error;
-      Check(D3DCompile(presentation_vs, sizeof(presentation_vs) - 1, nullptr,
-                       nullptr, nullptr, "main", "vs_5_0",
-                       D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vertex, &error),
-            "Presentation vertex shader");
-      Check(D3DCompile(presentation_ps, sizeof(presentation_ps) - 1, nullptr,
-                       nullptr, nullptr, "main", "ps_5_0",
-                       D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &pixel, &error),
-            "Title gamma presentation shader");
-      D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
-      p.pRootSignature = root.Get();
-      p.VS = {vertex->GetBufferPointer(), vertex->GetBufferSize()};
-      p.PS = {pixel->GetBufferPointer(), pixel->GetBufferSize()};
-      p.SampleMask = UINT_MAX;
-      p.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-      p.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-      p.RasterizerState.DepthClipEnable = TRUE;
-      p.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-      p.DepthStencilState.FrontFace = {
-          D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP,
-          D3D12_COMPARISON_FUNC_ALWAYS};
-      p.DepthStencilState.BackFace = p.DepthStencilState.FrontFace;
-      auto &b = p.BlendState.RenderTarget[0];
-      b.RenderTargetWriteMask = 15;
-      b.SrcBlend = b.SrcBlendAlpha = D3D12_BLEND_ONE;
-      b.DestBlend = b.DestBlendAlpha = D3D12_BLEND_ZERO;
-      b.BlendOp = b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-      p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-      p.NumRenderTargets = 1;
-      p.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
-      p.SampleDesc.Count = 1;
-      Check(device->CreateGraphicsPipelineState(
-                &p, IID_PPV_ARGS(&presentation_pipeline)),
-            "Title gamma presentation PSO");
-    }
+    MakePresentation(false);
     {
       char option[8]{};
       GetEnvironmentVariableA("IRONMAN_NATIVE_GPU_UNTILE", option,
@@ -3745,7 +3925,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     r->pitch = pitch;
     r->width = pitch;
     r->height = TargetHeight(pitch);
-    r->format = ColorFormat(format);
+    r->format = scene_size && format == 0 ? SceneFormat() : ColorFormat(format);
     r->samples = SamplesOf(pitch);
     r->scene_size = scene_size;
     D3D12_RESOURCE_DESC desc{};
@@ -3992,13 +4172,21 @@ void main(uint3 thread : SV_DispatchThreadID) {
                ? 1
                : PossibleSamples(video_options.samples.load(std::memory_order_relaxed));
   }
+  // Whether the first scene will go on above white.
+  bool WideToCome() {
+    static const bool display_on = ironman::d3d12::ReadDisplayHdr(output_window).on;
+    return display_on && video_options.hdr.load(std::memory_order_relaxed) &&
+           video_options.smoothing.load(std::memory_order_relaxed) ==
+               uint32_t(SmoothingMode::kUpscale);
+  }
   // What PrepareShaders needs, see bridge.h.
   void PlanPipeline(IronManPipeline &to, const IronManPipelineState &state) {
     D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
     p.SampleMask = UINT_MAX;
     p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     p.NumRenderTargets = 1;
-    p.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    p.RTVFormats[0] = state.depth_target && WideToCome() ? DXGI_FORMAT_R16G16B16A16_FLOAT
+                                                         : DXGI_FORMAT_R8G8B8A8_UNORM;
     p.DSVFormat = state.depth_target ? DXGI_FORMAT_D32_FLOAT_S8X24_UINT : DXGI_FORMAT_UNKNOWN;
     p.SampleDesc.Count = state.depth_target ? SamplesToCome() : 1;
     p.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -4370,6 +4558,21 @@ void main(uint3 thread : SV_DispatchThreadID) {
       p.BlendState.RenderTarget[0].LogicOp = D3D12_LOGIC_OP_NOOP;
       it->second.pending = pso_workers.Enqueue(Mix(key, 0x556e6c6974ull), p, false);
     }
+    // Without it, something new has the light of the title for a frame or two, next to all else
+    // with paths. It mostly takes a millisecond, so that is waited for, but not for the hundreds
+    // that a new level has at once.
+    if (auto &pending = it->second.pending; pending.valid()) {
+      if (plain_frame != frame) {
+        plain_frame = frame;
+        plain_left = 6;
+      }
+      if (plain_left > 0) {
+        const auto start = Clock::now();
+        pending.wait_for(std::chrono::duration<double, std::milli>(plain_left));
+        plain_left -=
+            std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+      }
+    }
     return Ready(it->second, in.vs_key);
   }
   // The same once more, with each triangle in its own place.
@@ -4509,6 +4712,13 @@ void main(uint3 thread : SV_DispatchThreadID) {
                         rex::gpu::DXBCShaderTranslator::SystemConstants &system,
                         uint32_t native_pitch, uint32_t raster_scale, bool screen_space) {
     d.composite = in.composite;
+    d.film = in.film;
+    if (SceneIsWide() && d.colors[0]->scene_size && d.colors[0]->format == SceneFormat()) {
+      system.flags |= 1u << 31;  // See Prepare-Dxbc.ps1.
+      // The shadows that the title makes for the whole screen have another depth buffer.
+      if (in.color_targets_written & 1 && d.dump_color_mask & 7 && !d.dump_depth_base)
+        wide_drawn = frame;
+    }
     d.world = d.solid = false;
     d.mask_depth = UINT32_MAX;
     d.light_maps = 0;
@@ -4649,7 +4859,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
   void ApplySharpening() {
     try {
       antialiasing.SetSharpness(upscaling ? 0 : applied_sharpening, samples);
-      finishing.SetSharpness(upscaling ? applied_sharpening : 0, 1);
+      finishing.SetSharpness(upscaling && !SceneIsWide() ? applied_sharpening : 0, 1);
     } catch (const std::exception &e) {
       antialiasing.SetSharpness(0, samples);
       finishing.SetSharpness(0, 1);
@@ -4693,7 +4903,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
       room_scale = RoomFor(applied_upscaling);
       std::tie(scene_width, scene_height) = UpscaledFrom(applied_upscaling);
       std::tie(room_width, room_height) = UpscaledFrom(room_scale);
-      upscaler.Make(room_width, room_height, render_width, render_height, applied_rate > 0);
+      upscaler.Make(room_width, room_height, render_width, render_height, applied_rate > 0,
+                    SceneIsWide());
       upscaling = true;
     } else {
       upscaler.Drop();
@@ -4784,6 +4995,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       SetUpscaling();
     } catch (const std::exception &e) {
       antialiasing.SetMode(SmoothingMode::kNone);
+      wide_failed |= SceneIsWide();
       SetUpscaling();
       std::ofstream(output / "antialiasing.txt", std::ios::app) << e.what() << '\n';
     }
@@ -4793,6 +5005,26 @@ void main(uint3 thread : SV_DispatchThreadID) {
                << std::chrono::duration<double, std::milli>(Clock::now() - now).count() << "}\n";
   }
   // Between two frames, on the thread of the draws, as ChangeSize.
+  // Whether the picture of the scene goes on above white, with nothing in flight. All images that
+  // are as that picture are made again when they are needed.
+  void SetWide(bool wide) {
+    lamps.Set(false, false, samples);
+    path_tracing.Set(false);
+    ray_tracing.Set(false, false, false, false, samples);
+    finishing.ReleaseImages();
+    shared_picture.Reset();
+    std::string why;
+    try {
+      wide_scene.Set(wide);
+    } catch (const std::exception &e) {
+      why = std::string(", ") + e.what();
+      wide = false;
+      wide_failed = true;
+    }
+    scene_format = wide ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+    std::ofstream(output / "hdr.txt", std::ios::app)
+        << "the scene " << (wide ? "goes on above white" : "ends at white") << why << '\n';
+  }
   void ApplyAntialiasing() {
     const uint32_t smoothing = video_options.smoothing.load(std::memory_order_relaxed);
     const uint32_t wanted = video_options.samples.load(std::memory_order_relaxed);
@@ -4807,7 +5039,12 @@ void main(uint3 thread : SV_DispatchThreadID) {
         !(rate > 0)  ? video_options.upscaling.load(std::memory_order_relaxed)
         : other_rate ? auto_scale.Scale()
                      : applied_upscaling;  // See ApplyAutoScale.
-    const bool same = !other_rate && smoothing == applied_smoothing && wanted == applied_samples &&
+    // The title only draws to a picture of its own for the scene with an upscaler, and the HUD to
+    // another one.
+    const bool wide = video_options.hdr_shown.load(std::memory_order_relaxed) &&
+                      smoothing == uint32_t(SmoothingMode::kUpscale) && upscaler.Possible() &&
+                      !wide_failed;
+    const bool same = wide == SceneIsWide() && !other_rate && smoothing == applied_smoothing && wanted == applied_samples &&
                       upscale == applied_upscaling;
     const uint32_t rays = video_options.rays.load(std::memory_order_relaxed);
     const bool wants_lamps = video_options.lamps.load(std::memory_order_relaxed);
@@ -4836,6 +5073,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
       }
       if (!ray_tracing.On() && !lamps.On())
         surfaces.ReleaseImages();
+      if (other_rays)
+        DropSharedPicture();
       ApplySharpening();
       return;
     }
@@ -4858,12 +5097,18 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     scene_history.Forget();
     samples = 1;
+    if (wide != SceneIsWide())
+      SetWide(wide);
     try {
       antialiasing.SetMode(SmoothingMode(std::min(smoothing, 4u)));
       samples = PossibleSamples(antialiasing.Mode() == SmoothingMode::kUpscale ? 1 : wanted);
       SetUpscaling();
     } catch (const std::exception &e) {
       antialiasing.SetMode(SmoothingMode::kNone);
+      if (SceneIsWide()) {
+        wide_failed = true;
+        SetWide(false);
+      }
       SetUpscaling();
       std::ofstream(output / "antialiasing.txt", std::ios::app) << e.what() << '\n';
       std::fprintf(stderr, "NATIVE_ANTIALIASING %s\n", e.what());
@@ -4880,6 +5125,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     lamps.Set(wants_lamps, ray_tracing.Possible(), samples);
     if (!ray_tracing.On() && !lamps.On())
       surfaces.ReleaseImages();
+    DropSharedPicture();
   }
   void Add(const NativeIronManDraw &in) {
     repeat_possible = false;
@@ -6141,6 +6387,11 @@ void main(uint3 thread : SV_DispatchThreadID) {
       if (format == DXGI_FORMAT_UNKNOWN ||
           request.copy_dest_info.copy_dest_array)
         return false;
+      // The same target has the shadows before, which end at white and need no more bits.
+      if (!request.IsCopyingDepth() && format == DXGI_FORMAT_R8G8B8A8_UNORM && SceneIsWide() &&
+          cmd.color_target->scene_size && cmd.color_target->format == SceneFormat() &&
+          wide_drawn == frame && input.dest_height < 2048)
+        format = SceneFormat();
       const uint32_t source_width = request.IsCopyingDepth()
                                         ? cmd.depth_target->width
                                         : cmd.color_target->width;
@@ -6960,6 +7211,35 @@ void main(uint3 thread : SV_DispatchThreadID) {
             D3D12_RESOURCE_STATE_RENDER_TARGET);
     return target.single.Get();
   }
+  void KeepScene(Frame &f, ID3D12Resource *picture) {
+    const auto from = picture->GetDesc();
+    if (hdr_scene) {
+      const auto old = hdr_scene->GetDesc();
+      if (old.Width != from.Width || old.Height != from.Height || old.Format != from.Format)
+        f.uploads.push_back(std::move(hdr_scene));
+    }
+    constexpr auto kRead = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    if (!hdr_scene) {
+      D3D12_RESOURCE_DESC desc{};
+      desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+      desc.Width = from.Width;
+      desc.Height = from.Height;
+      desc.DepthOrArraySize = desc.MipLevels = 1;
+      desc.Format = from.Format;
+      desc.SampleDesc.Count = 1;
+      const auto heap = Heap(D3D12_HEAP_TYPE_DEFAULT);
+      Check(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, kRead, nullptr,
+                                            IID_PPV_ARGS(&hdr_scene)),
+            "HDR scene");
+    }
+    Barrier(list.Get(), picture, D3D12_RESOURCE_STATE_RENDER_TARGET,
+            D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Barrier(list.Get(), hdr_scene.Get(), kRead, D3D12_RESOURCE_STATE_COPY_DEST);
+    list->CopyResource(hdr_scene.Get(), picture);
+    Barrier(list.Get(), hdr_scene.Get(), D3D12_RESOURCE_STATE_COPY_DEST, kRead);
+    Barrier(list.Get(), picture, D3D12_RESOURCE_STATE_COPY_SOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET);
+  }
   ironman::d3d12::ScreenMapping MappingOf(const Draw &d) const {
     rex::gpu::DXBCShaderTranslator::SystemConstants system;
     std::memcpy(&system, d.constants[0].data(), sizeof(system));
@@ -7014,7 +7294,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     plan.view.sun_state = state.str();
     if (!mask->colors[0] || mask->colors[0]->pitch != Width ||
         mask->colors[0]->samples != samples ||
-        mask->colors[0]->format != DXGI_FORMAT_R8G8B8A8_UNORM ||
+        mask->colors[0]->format != SceneFormat() ||
         mask->mask_depth >= mask->textures.size() || mask->constants[2].size() < 9 * 16)
       return;
     auto *depth = mask->textures[mask->mask_depth].get();
@@ -7198,7 +7478,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     }
     plan.view.lost = !plan.reference;
     if (!plan.reference || plan.reference->colors[0]->samples != samples ||
-        plan.reference->colors[0]->format != DXGI_FORMAT_R8G8B8A8_UNORM)
+        plan.reference->colors[0]->format != SceneFormat())
       return;
     const float *constants = constants_of(*plan.reference);
     const auto from_world = Invert(LoadMatrix(constants + 16));
@@ -7625,14 +7905,15 @@ void main(uint3 thread : SV_DispatchThreadID) {
   ScenePlan PlanScene(const DrawList &draws, const std::vector<Command> &commands) {
     ScenePlan plan;
     const bool rays = ray_tracing.On() || lamps.On();
-    if (antialiasing.Mode() == SmoothingMode::kNone && !antialiasing.Sharpens() && !rays)
+    if (antialiasing.Mode() == SmoothingMode::kNone && !antialiasing.Sharpens() && !rays && !hdr_on)
       return plan;
     for (size_t i = commands.size(); i-- > 0 && plan.composite == SIZE_MAX;)
       if (commands[i].draw != SIZE_MAX) {
         const auto &d = draws[commands[i].draw];
         if (d.composite && d.colors[0] && d.colors[0]->pitch == Width &&
             d.colors[0]->samples == samples && d.colors[0]->scene_size == job.scene_size &&
-            d.colors[0]->format == DXGI_FORMAT_R8G8B8A8_UNORM)
+            (d.colors[0]->format == DXGI_FORMAT_R8G8B8A8_UNORM ||
+             d.colors[0]->format == SceneFormat()))
           plan.composite = i;
       }
     const bool moves = antialiasing.Moves();
@@ -8137,7 +8418,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       if (!target || first.color_write_mask != 1 ||
           first.guest_msaa != xenos::MSAASamples::k1X ||
           target->guest_format != uint32_t(xenos::ColorRenderTargetFormat::k_8_8_8_8) ||
-          target->format != DXGI_FORMAT_R8G8B8A8_UNORM)
+          (target->format != DXGI_FORMAT_R8G8B8A8_UNORM && target->format != SceneFormat()))
         continue;
       const auto color = ColorSurface(*target, first.guest_msaa);
       const auto mapped = edram::ProjectUniformClear(*clear.alias_clear_surface,
@@ -8260,7 +8541,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       }
     }
     f.scene_scale = job.scene_size ? job.scene_scale : 0;
-    uint64_t cbsize = 512 + sizeof(job.gamma);
+    uint64_t cbsize = 768 + sizeof(job.gamma);
     std::atomic<uint64_t> all_constants{0};
     helpers.Each(draws.size(), 1024, [&](size_t from, size_t to, size_t) {
       uint64_t size = 0;
@@ -9076,6 +9357,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
       uint64_t frame;
       ~Helped() { helpers.Wait(frame); }
     } helped{helpers, frame};
+    // The picture before the HUD, and which one: 1 for that of KeepScene and 2 for WideScene.
+    uint32_t scene_kept = 0;
+    ID3D12Resource *scene_picture = nullptr;
     const auto names_start = Clock::now();
     NameDraws(draws);
     const double names_ms =
@@ -9791,6 +10075,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
       bool any = false;
       for (const auto &shiny : scene.shiny) {
         auto &d = draws[shiny.draw];
+        // With paths the title leaves out its own reflections, which these take the place of. It
+        // can not do that yet without this pipeline, and both would be too bright together.
+        if (trace_paths && !(d.plain && d.unlit) && d.shine_kind != ShineKind::kWater)
+          continue;
         D3D12_VIEWPORT view = d.viewport;
         const float wide = float(RenderWidth()) / Width, high = float(RenderHeight()) / Height;
         view.TopLeftX *= wide;
@@ -10500,6 +10788,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       if (command_index == scene.composite && upscaling) {
         // Without the picture of full size, the HUD would have nothing below it.
         auto *large = &d.colors[0];
+        const bool wide_now = SceneIsWide() && job.scene_size && job.upscaled;
         if (job.scene_size && job.upscaled) {
           large = &job.upscaled;
           InitializeColor(job.upscaled);
@@ -10518,6 +10807,14 @@ void main(uint3 thread : SV_DispatchThreadID) {
           finishing.RecordSharpening(list.Get(), f, view_index, (*large)->image.Get(),
                                      (*large)->rtv->GetCPUDescriptorHandleForHeapStart());
         }
+        if (wide_now) {
+          const SceneSize size(false);
+          InitializeColor(*large);
+          scene_picture = wide_scene.Record(
+              list.Get(), f, view_index, upscaler.Result(),
+              (*large)->rtv->GetCPUDescriptorHandleForHeapStart(), applied_sharpening);
+          scene_kept = 2;
+        }
         restore_bindings();
       } else if (command_index == scene.composite) {
         const auto target = d.colors[0]->rtv->GetCPUDescriptorHandleForHeapStart();
@@ -10531,6 +10828,17 @@ void main(uint3 thread : SV_DispatchThreadID) {
                                         target);
         restore_bindings();
       }
+      if (hdr_scene && SceneIsWide())
+        f.uploads.push_back(std::move(hdr_scene));
+      if (hdr_on && command_index == scene.composite && !SceneIsWide()) {
+        // All that comes after this is the HUD.
+        KeepScene(f, SingleSample(job.scene_size && job.upscaled ? *job.upscaled : *d.colors[0]));
+        scene_picture = hdr_scene.Get();
+        scene_kept = 1;
+      }
+      // The title can go on with the scene below a film. Nothing of that is in the picture.
+      if (d.film)
+        scene_kept = 0;
       if (ui_depth_draw)
         capture_ui_target(command_index, "after_depth_draw");
       if (audit_frame) {
@@ -10567,6 +10875,13 @@ void main(uint3 thread : SV_DispatchThreadID) {
       sv.Texture2D.MipLevels = 1;
       sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
       device->CreateShaderResourceView(presented, &sv, cpu);
+      if (hdr_on) {
+        cpu.ptr += view_step;
+        ++view_index;
+        if (scene_kept)
+          sv.Format = scene_picture->GetDesc().Format;
+        device->CreateShaderResourceView(scene_kept ? scene_picture : presented, &sv, cpu);
+      }
       static const std::array<float, 4> tone_params = []() {
         auto read_f = [](const char *name, float fallback) {
           char buf[32]{};
@@ -10632,12 +10947,21 @@ void main(uint3 thread : SV_DispatchThreadID) {
       shown_height = std::max(1u, shown_height);
       const uint32_t shown_x = (output_width - shown_width) / 2;
       const uint32_t shown_y = (output_height - shown_height) / 2;
+      if (scene_kept) {
+        const auto kept = scene_picture->GetDesc();
+        if (float(kept.Width) < source_width || float(kept.Height) < source_height)
+          scene_kept = 0;
+      }
       const float brightness = std::clamp(
           video_options.brightness.load(std::memory_order_relaxed), 0.5f, 2.0f);
-      const float output_settings[8] = {
+      const float output_settings[] = {
           float(shown_x),  float(shown_y), float(shown_width),
           float(shown_height), source_width,   source_height,
-          1.0f / brightness,   0};
+          1.0f / brightness,   0,
+          video_options.hdr_paper.load(std::memory_order_relaxed), HdrPeak(),
+          video_options.hdr_hud.load(std::memory_order_relaxed),
+          video_options.hdr_shadows.load(std::memory_order_relaxed),
+          std::bit_cast<float>(scene_kept)};
       std::memcpy(f.mapped + cb + sizeof(tone_settings) + sizeof(job.gamma),
                   output_settings, sizeof(output_settings));
       auto target = f.color ? rtv->GetCPUDescriptorHandleForHeapStart()
@@ -10649,13 +10973,18 @@ void main(uint3 thread : SV_DispatchThreadID) {
                       LONG(shown_y + shown_height)};
       list->RSSetViewports(1, &vp);
       list->RSSetScissorRects(1, &rect);
-      list->SetPipelineState(presentation_pipeline.Get());
-      list->SetGraphicsRootSignature(root.Get());
+      list->SetPipelineState(hdr_on ? hdr_pipeline.Get() : presentation_pipeline.Get());
+      list->SetGraphicsRootSignature(hdr_on ? hdr_root.Get() : root.Get());
       list->SetGraphicsRootConstantBufferView(
-          2, f.constants->GetGPUVirtualAddress() + cb);
-      list->SetGraphicsRootDescriptorTable(7, gpu);
+          hdr_on ? 0 : 2, f.constants->GetGPUVirtualAddress() + cb);
+      list->SetGraphicsRootDescriptorTable(hdr_on ? 1 : 7, gpu);
       list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+      const bool shows_wide = hdr_on && scene_kept == 2;
+      if (shows_wide)
+        wide_scene.Show(list.Get(), scene_picture, true);
       list->DrawInstanced(3, 1, 0, 0);
+      if (shows_wide)
+        wide_scene.Show(list.Get(), scene_picture, false);
       Barrier(list.Get(), presented, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
               presented_state);
     }
@@ -10664,7 +10993,8 @@ void main(uint3 thread : SV_DispatchThreadID) {
       menu_target.ptr += slot * rtv_step;
       list->OMSetRenderTargets(1, &menu_target, FALSE, nullptr);
       overlay_renderer.Record(device.Get(), list.Get(), slot, output_width,
-                              output_height, DXGI_FORMAT_R8G8B8A8_UNORM);
+                              output_height, DXGI_FORMAT_R8G8B8A8_UNORM,
+                              hdr_on ? video_options.hdr_hud.load(std::memory_order_relaxed) : 0.0f);
     }
     if (audit_frame) {
       list->ResolveQueryData(draw_queries.Get(),
@@ -11188,6 +11518,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
       SetUpscaling();
     } catch (const std::exception &e) {
       antialiasing.SetMode(SmoothingMode::kNone);
+      wide_failed |= SceneIsWide();
       SetUpscaling();
       std::ofstream(output / "antialiasing.txt", std::ios::app) << e.what() << '\n';
     }
@@ -11705,6 +12036,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     job.upscaled.reset();
     ray_tracing.Release();
     lamps.Release();
+    wide_scene.Release();
     surfaces.Release();
     unlit.Release();
     path_tracing.Release();
@@ -11713,6 +12045,10 @@ void main(uint3 thread : SV_DispatchThreadID) {
     memory_adapter.Reset();
     resolve_color_pipeline.Reset();
     presentation_pipeline.Reset();
+    hdr_pipeline.Reset();
+    hdr_root.Reset();
+    hdr_scene.Reset();
+    hdr_factory.Reset();
     untile_pipeline.Reset();
     untile_root.Reset();
     untile_validation.close();
@@ -11862,6 +12198,10 @@ extern "C" bool IronManRayWater(float *height) {
 extern "C" bool IronManCanUpscale() {
   return video_options.upscaling_possible.load(std::memory_order_relaxed);
 }
+extern "C" void IronManGetHdrStatus(IronManHdrStatus *status) {
+  const auto display = ironman::d3d12::ReadDisplayHdr(game_window);
+  *status = {display.possible, display.on, display.most};
+}
 extern "C" bool IronManCanTraceRays() {
   return video_options.rays_possible.load(std::memory_order_relaxed);
 }
@@ -11879,6 +12219,11 @@ extern "C" void IronManSetVideoOptions(const IronManVideoOptions *options) {
   video_options.upscaling_rate.store(options->upscaling_rate, std::memory_order_relaxed);
   video_options.sharpening.store(options->sharpening, std::memory_order_relaxed);
   video_options.lamps.store(options->lamps, std::memory_order_relaxed);
+  video_options.hdr_paper.store(options->hdr_paper, std::memory_order_relaxed);
+  video_options.hdr_peak.store(options->hdr_peak, std::memory_order_relaxed);
+  video_options.hdr_hud.store(options->hdr_hud, std::memory_order_relaxed);
+  video_options.hdr_shadows.store(options->hdr_shadows, std::memory_order_relaxed);
+  video_options.hdr.store(options->hdr, std::memory_order_relaxed);
   video_options.rays.store(uint32_t(options->rays) | uint32_t(options->ray_shadows) << 1 |
                                uint32_t(options->ray_level_shadows) << 2 |
                                uint32_t(options->ray_reflections) << 3 |

@@ -187,6 +187,62 @@ constexpr std::array kRayQualities = {
 };
 
 
+// For a slider of numbers.
+struct Numbers {
+  Numbers(int first, int last, int step, std::string_view unit) : first(first), step(step) {
+    for (int value = first; value <= last; value += step) values.push_back(std::to_string(value));
+    for (const std::string& value : values) labels.push_back(value + std::string(unit));
+    for (size_t i = 0; i < values.size(); ++i) choices.push_back({values[i], labels[i]});
+  }
+  // The file can have one between two of these.
+  int IndexOf(std::string_view text) const {
+    int value = first;
+    std::from_chars(text.data(), text.data() + text.size(), value);
+    return std::clamp((value - first + step / 2) / step, 0, int(values.size()) - 1);
+  }
+  int first, step;
+  std::vector<std::string> values, labels;
+  std::vector<Choice> choices;
+};
+constexpr std::array kHdrOff = {Choice{"", "WINDOWS HDR IS OFF"}};
+
+// Windows takes a moment to tell, and a menu asks several times for each row.
+IronManHdrStatus HdrStatus() {
+  using Clock = std::chrono::steady_clock;
+  static std::mutex mutex;
+  static IronManHdrStatus status;
+  static Clock::time_point asked;
+  const std::lock_guard lock(mutex);
+  if (const auto now = Clock::now(); asked == Clock::time_point{} || now - asked > std::chrono::seconds(1)) {
+    IronManGetHdrStatus(&status);
+    asked = now;
+  }
+  return status;
+}
+
+// The rows of Settings. They stay the same while the game runs, as the menus are made for them.
+struct SettingsRow {
+  std::string_view page, label;
+};
+const std::vector<SettingsRow>& SettingsRows() {
+  static const std::vector<SettingsRow> rows = [] {
+    std::vector<SettingsRow> out{{"Audio", "sUI_SETTINGS_SettingsMenu_ButtonName1"},
+                                 {"Video", "sUI_SETTINGS_SettingsMenu_ButtonName2"}};
+    const IronManHdrStatus hdr = HdrStatus();
+    REXLOG_INFO("IronMan: display HDR {}, {} in Windows, {} nits", hdr.possible ? "yes" : "no",
+                hdr.on ? "on" : "off", hdr.most);
+    if (hdr.possible) out.push_back({"HDR", "sPC_HDR_SETTINGS"});
+    out.push_back({"Graphics", "sPC_GRAPHICS"});
+    if (IronManCanTraceRays()) out.push_back({"RayTracing", "sPC_RAY_TRACING"});
+    out.push_back({"Controls", "sUI_SETTINGS_SettingsMenu_ButtonName3"});
+    out.push_back({"ControllerMap", "sUI_SETTINGS_SettingsMenu_ButtonName4"});
+    out.push_back({"Keyboard", "sPC_KEYBOARD"});
+    out.push_back({"Cheats", "sPC_CHEATS"});
+    return out;
+  }();
+  return rows;
+}
+
 constexpr std::array kIconSets = {Choice{"xbox", "XBOX"}, Choice{"playstation", "PLAYSTATION"}};
 
 constexpr std::array kUpscalers = {Choice{"none", "NONE"}, Choice{"fsr3", "FSR3"}};
@@ -442,7 +498,16 @@ std::string Answer(std::string_view request) {
     return "1";
   }
   if (verb == "fov") return settings ? std::to_string(FieldOfViewFactor(settings->video_fov_degrees.Get())) : "1";
-  if (verb == "rays") return IronManCanTraceRays() ? "1" : "0";
+  if (verb == "row") {
+    const auto& rows = SettingsRows();
+    const size_t at = size_t(controls::Number(NextWord(request)));
+    return std::string(at >= 1 && at <= rows.size() ? rows[at - 1].label : "sUI_GLOBALS_Empty");
+  }
+  if (verb == "at") {
+    const auto& rows = SettingsRows();
+    const auto found = std::ranges::find(rows, NextWord(request), &SettingsRow::page);
+    return found == rows.end() ? "-1" : std::to_string(found - rows.begin() + 1);
+  }
   if (verb == "shoulders") return TurnControllerPicture(NextWord(request)) ? "1" : "0";
   if (verb == "ultimate") return HasUltimateSuit() ? "1" : "0";
   if (verb == "ultimatefilm") return HasUltimateFilm() ? "1" : "0";
@@ -465,7 +530,11 @@ std::string Answer(std::string_view request) {
              vsync = row == "VSync", view = row == "FieldOfView", sharpening = row == "Sharpening",
              rays = row == "RayTracing", ray_shadows = row == "RayShadows",
              reflections = row == "RayReflections", ray_light = row == "RayLight", ray_quality = row == "RayQuality", path_tracing = row == "PathTracing", lighting = row == "Lighting",
-             upscaler = row == "Upscaling", upscaling = row == "UpscalingQuality";
+             upscaler = row == "Upscaling", upscaling = row == "UpscalingQuality",
+             hdr = row == "Hdr", hdr_paper = row == "HdrPaper", hdr_peak = row == "HdrPeak",
+             hdr_shadows = row == "HdrShadows", hdr_ui = row == "HdrUi",
+             hdr_number = hdr_paper || hdr_peak || hdr_shadows || hdr_ui;
+  if (verb == "slider") return view || rate || hdr_number ? "1" : "0";
   if (verb == "cheat") {
     const bool on = settings && ((health && settings->cheat_health.Get()) ||
                                  (energy && settings->cheat_energy.Get()) ||
@@ -474,14 +543,20 @@ std::string Answer(std::string_view request) {
   }
   const bool when_set = resolution || shadows || shape || smoothing || upscaler || upscaling;
   if (!settings || (!when_set && !distance && !health && !energy && !reload && !icons && !rate &&
-                    !vsync && !view && !sharpening && !rays && !ray_shadows && !reflections && !ray_light && !ray_quality && !path_tracing && !lighting &&
+                    !vsync && !view && !sharpening && !rays && !ray_shadows && !reflections && !ray_light && !ray_quality && !path_tracing && !lighting && !hdr && !hdr_number &&
                     row != "Anisotropy"))
     return "0";
   // The display is known by the time that a menu asks.
   static const Resolutions resolutions(settings->video_resolution.GetText());
   static const FieldsOfView fields_of_view;
   static const FrameRates frame_rates;
+  static const Numbers nits(80, 500, 10, " NITS"), peaks(300, 4000, 50, " NITS"),
+      shades(0, 100, 1, "");
+  const Numbers& numbers = hdr_peak ? peaks : hdr_shadows ? shades : nits;
+  const IronManHdrStatus display = hdr || hdr_peak ? HdrStatus() : IronManHdrStatus{};
   const std::span<const Choice> choices = resolution ? std::span<const Choice>(resolutions.choices)
+                                          : hdr && !display.on ? std::span<const Choice>(kHdrOff)
+                                          : hdr_number ? std::span<const Choice>(numbers.choices)
                                           : shape    ? std::span<const Choice>(kShapes)
                                           : shadows || distance
                                               ? std::span<const Choice>(kDetail)
@@ -499,7 +574,7 @@ std::string Answer(std::string_view request) {
                                           : rays  ? std::span<const Choice>(kRayTracings)
                                           : ray_shadows ? std::span<const Choice>(kSunShadows)
                                           : ray_quality ? std::span<const Choice>(kRayQualities)
-                                          : reflections || ray_light || path_tracing || lighting ? std::span<const Choice>(kReflections)
+                                          : reflections || ray_light || path_tracing || lighting || hdr ? std::span<const Choice>(kReflections)
                                               : std::span<const Choice>(kAnisotropy);
   rex::SettingBase& setting =
       resolution ? static_cast<rex::SettingBase&>(settings->video_resolution)
@@ -523,15 +598,23 @@ std::string Answer(std::string_view request) {
       : ray_light ? static_cast<rex::SettingBase&>(settings->video_global_illumination)
       : ray_quality ? static_cast<rex::SettingBase&>(settings->video_ray_quality)
       : path_tracing ? static_cast<rex::SettingBase&>(settings->video_path_tracing)
+      : hdr         ? static_cast<rex::SettingBase&>(settings->video_hdr)
+      : hdr_paper   ? static_cast<rex::SettingBase&>(settings->video_hdr_paper_white)
+      : hdr_peak    ? static_cast<rex::SettingBase&>(settings->video_hdr_peak)
+      : hdr_shadows ? static_cast<rex::SettingBase&>(settings->video_hdr_shadows)
+      : hdr_ui      ? static_cast<rex::SettingBase&>(settings->video_hdr_ui)
       : rays      ? static_cast<rex::SettingBase&>(settings->video_ray_tracing)
                  : static_cast<rex::SettingBase&>(settings->video_anisotropy);
   const auto index_of = [&](std::string_view text) {
     return resolution ? resolutions.IndexOf(text)
            : rate     ? frame_rates.IndexOf(text)
+           : hdr_peak && text == "0"
+               ? peaks.IndexOf(std::to_string(display.most >= 100 ? int(display.most + 0.5f) : 1000))
+           : hdr_number ? numbers.IndexOf(text)
                       : IndexOf(choices, text);
   };
   if (verb == "count") return std::to_string(choices.size());
-  if (verb == "stride") return std::to_string(rate ? held_direction::Stride() : 1);
+  if (verb == "stride") return std::to_string(rate || hdr_shadows ? held_direction::Stride() : 1);
   if (verb == "get") return std::to_string(index_of(setting.GetText()));
   if (verb == "default") return std::to_string(index_of(setting.GetDefaultText()));
 
@@ -543,7 +626,10 @@ std::string Answer(std::string_view request) {
   if (verb == "label") return std::string(choice.label);
 
   // Holding left or right moves on, see held_direction.h.
-  if ((view || rate) && verb == "preview") held_direction::Allow();
+  if ((view || rate || hdr_number) && verb == "preview") held_direction::Allow();
+
+  // There is nothing to choose, and what was chosen stays for when it is on again.
+  if (hdr && !display.on) return "1";
 
   // Most change at once, so the player sees them while choosing. These change without a
   // restart too, but only when they are set, because each change takes a moment.
@@ -573,6 +659,15 @@ std::string Answer(std::string_view request) {
           : ray_light ? settings->video_global_illumination.Set(rex::SettingLayer::kRuntime, text)
           : ray_quality ? settings->video_ray_quality.Set(rex::SettingLayer::kRuntime, text)
           : path_tracing ? settings->video_path_tracing.Set(rex::SettingLayer::kRuntime, text)
+          : hdr         ? settings->video_hdr.Set(rex::SettingLayer::kRuntime, text)
+          : hdr_paper   ? settings->video_hdr_paper_white.Set(rex::SettingLayer::kRuntime,
+                                                              rex::i32(std::stoi(text)))
+          : hdr_peak    ? settings->video_hdr_peak.Set(rex::SettingLayer::kRuntime,
+                                                       rex::i32(std::stoi(text)))
+          : hdr_shadows ? settings->video_hdr_shadows.Set(rex::SettingLayer::kRuntime,
+                                                          rex::i32(std::stoi(text)))
+          : hdr_ui      ? settings->video_hdr_ui.Set(rex::SettingLayer::kRuntime,
+                                                     rex::i32(std::stoi(text)))
           : rays      ? settings->video_ray_tracing.Set(rex::SettingLayer::kRuntime, text)
                      : settings->video_anisotropy.Set(rex::SettingLayer::kRuntime,
                                                       rex::i32(std::stoi(text)));

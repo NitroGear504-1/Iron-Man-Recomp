@@ -144,6 +144,8 @@ struct NativeIronManDraw {
   bool shadow_mask = false;
   // Puts the finished scene on the screen. Only the HUD comes after it.
   bool composite = false;
+  // A picture of a film, which covers all that is below it.
+  bool film = false;
   uint32_t color_targets_written = 1;
   bool alias_clear = false;
   NativeAliasClearKind alias_clear_kind = NativeAliasClearKind::kNone;

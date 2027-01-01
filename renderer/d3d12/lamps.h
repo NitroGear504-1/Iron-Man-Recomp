@@ -313,10 +313,10 @@ public:
     }
     width_ = width;
     height_ = height;
-    MakeImage(before_, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_NONE);
+    MakeImage(before_, SceneFormat(), D3D12_RESOURCE_FLAG_NONE);
     MakeImage(result_, kLight, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     if (other_later)
-      MakeImage(now_, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_NONE);
+      MakeImage(now_, SceneFormat(), D3D12_RESOURCE_FLAG_NONE);
     changed_ = other_later;
     Copy(list, single, before_.Get());
   }
@@ -480,8 +480,8 @@ private:
     view_index += 7;
     const std::pair<ID3D12Resource *, DXGI_FORMAT> images[6] = {
         {depth, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS},
-        {before_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM},
-        {changed_ ? now_.Get() : before_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM},
+        {before_.Get(), SceneFormat()},
+        {changed_ ? now_.Get() : before_.Get(), SceneFormat()},
         {from, kLight},
         {surfaces, Surfaces::kFormat},
         {other, kLight}};
@@ -578,7 +578,7 @@ private:
       }
       root_ = std::move(root);
     }
-    if (apply_ && samples_ == samples)
+    if (apply_ && samples_ == samples && format_ == SceneFormat())
       return;
     const auto vs = Compile(ironman::d3d12::kFullScreenVS, "vs_5_0", false);
     const auto ps = Compile(kApplyPS, "ps_5_0", samples > 1);
@@ -592,13 +592,14 @@ private:
     p.RasterizerState.DepthClipEnable = TRUE;
     p.BlendState.RenderTarget[0].RenderTargetWriteMask = 7;  // Alpha has the title's glow.
     p.NumRenderTargets = 1;
-    p.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    p.RTVFormats[0] = SceneFormat();
     p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     p.SampleDesc.Count = samples;
     ComPtr<ID3D12PipelineState> apply;
     Check(device_->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&apply)), "Apply lights");
     apply_ = std::move(apply);
     samples_ = samples;
+    format_ = SceneFormat();
   }
   // The light that a pixel has from the title says what color it is. In the shade it only has
   // that of the sky and the ground. If it would have to be too bright for that, the sun is on it.
@@ -629,7 +630,8 @@ float4 main(float4 position : SV_Position) : SV_Target {
   float3 sunny = (first + 0.25 * little) / (open + sunlight.rgb * 0.5 + little);
   float bright = max(shaded.r, max(shaded.g, shaded.b));
   float3 own = min(lerp(shaded, sunny, smoothstep(0.45, 1.1, bright)), 0.85);
-  return float4(saturate(sqrt(color + own * more) * scale), 1);
+  // White is not the end with HDR, see SceneFormat.
+  return float4(clamp(sqrt(color + own * more) * scale, 0, 4), 1);
 }
 )hlsl";
 
@@ -637,6 +639,7 @@ float4 main(float4 position : SV_Position) : SV_Target {
   std::filesystem::path output_;
   std::atomic<bool> on_{false};
   ComPtr<ID3D12RootSignature> root_;
+  DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;
   std::array<ComPtr<ID3D12PipelineState>, 2> light_;  // Without rays, for one and many samples.
   // The passes of lamp_rays.hlsl, each for one and many samples.
   std::array<ComPtr<ID3D12PipelineState>, 12> with_rays_;

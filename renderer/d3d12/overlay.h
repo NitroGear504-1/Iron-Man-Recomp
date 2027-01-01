@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "bridge.h"
+#include "hdr.h"
 
 namespace ironman::d3d12 {
 
@@ -61,7 +62,7 @@ class OverlayRenderer {
   std::unordered_map<uint64_t, ComPtr<ID3D12Resource>> textures_;
   ComPtr<ID3D12DescriptorHeap> views_;
   ComPtr<ID3D12RootSignature> root_;
-  ComPtr<ID3D12PipelineState> pipeline_;
+  ComPtr<ID3D12PipelineState> pipeline_, hdr_pipeline_;
 
   static void Require(HRESULT result, const char *what) {
     if (FAILED(result))
@@ -88,8 +89,8 @@ class OverlayRenderer {
   }
 
   void Create(ID3D12Device *device, DXGI_FORMAT format) {
-    constexpr char code[] = R"hlsl(
-cbuffer Transform : register(b0) { float2 scale; };
+    const std::string code = std::string(kHdrSignal) + R"hlsl(
+cbuffer Transform : register(b0) { float2 scale; float nits; };
 Texture2D<float4> image : register(t0);
 SamplerState image_sampler : register(s0);
 struct Pixel {
@@ -107,21 +108,29 @@ Pixel Vertex(float2 position : POSITION, float2 uv : TEXCOORD0, float4 color : C
 float4 Shade(Pixel input) : SV_Target {
   return input.color * image.Sample(image_sampler, input.uv);
 }
+// Into an HDR10 picture, with `nits` for white.
+float4 ShadeHdr(Pixel input) : SV_Target {
+  float4 color = Shade(input);
+  return float4(HdrSignal(pow(saturate(color.rgb), 2.2) * nits), color.a);
+}
 )hlsl";
-    ComPtr<ID3DBlob> vertex, pixel, blob, error;
-    Require(D3DCompile(code, sizeof(code) - 1, nullptr, nullptr, nullptr,
+    ComPtr<ID3DBlob> vertex, pixel, hdr_pixel, blob, error;
+    Require(D3DCompile(code.data(), code.size(), nullptr, nullptr, nullptr,
                        "Vertex", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                        &vertex, &error),
             "vertex shader");
-    Require(D3DCompile(code, sizeof(code) - 1, nullptr, nullptr, nullptr,
+    Require(D3DCompile(code.data(), code.size(), nullptr, nullptr, nullptr,
                        "Shade", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                        &pixel, &error),
             "pixel shader");
+    Require(D3DCompile(code.data(), code.size(), nullptr, nullptr, nullptr,
+                       "ShadeHdr", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+                       &hdr_pixel, &error),
+            "HDR pixel shader");
     D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
     D3D12_ROOT_PARAMETER params[2]{};
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    params[0].Constants = {0, 0, 2};
-    params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    params[0].Constants = {0, 0, 3};
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[1].DescriptorTable = {1, &range};
     params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -182,6 +191,10 @@ float4 Shade(Pixel input) : SV_Target {
     state.SampleDesc.Count = 1;
     Require(device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&pipeline_)),
             "pipeline");
+    state.PS = {hdr_pixel->GetBufferPointer(), hdr_pixel->GetBufferSize()};
+    state.RTVFormats[0] = DXGI_FORMAT_R10G10B10A2_UNORM;
+    Require(device->CreateGraphicsPipelineState(&state, IID_PPV_ARGS(&hdr_pipeline_)),
+            "HDR pipeline");
     D3D12_DESCRIPTOR_HEAP_DESC heap{};
     heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
     heap.NumDescriptors = kSlots * kViews;
@@ -268,7 +281,7 @@ public:
   // descriptor heaps, root signature and pipeline.
   void Record(ID3D12Device *device, ID3D12GraphicsCommandList *list,
               unsigned index, uint32_t width, uint32_t height,
-              DXGI_FORMAT format) {
+              DXGI_FORMAT format, float hdr_nits = 0) {
     auto &slot = slots_[index];
     slot.keep.clear();
     std::shared_ptr<const Frame> frame;
@@ -311,12 +324,12 @@ public:
     ID3D12DescriptorHeap *heaps[] = {views_.Get()};
     list->SetDescriptorHeaps(1, heaps);
     list->SetGraphicsRootSignature(root_.Get());
-    list->SetPipelineState(pipeline_.Get());
+    list->SetPipelineState(hdr_nits > 0 ? hdr_pipeline_.Get() : pipeline_.Get());
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     const D3D12_VIEWPORT viewport{0, 0, float(width), float(height), 0, 1};
     list->RSSetViewports(1, &viewport);
-    const float scale[] = {2.0f / frame->width, -2.0f / frame->height};
-    list->SetGraphicsRoot32BitConstants(0, 2, scale, 0);
+    const float transform[] = {2.0f / frame->width, -2.0f / frame->height, hdr_nits};
+    list->SetGraphicsRoot32BitConstants(0, 3, transform, 0);
     const auto address = slot.geometry->GetGPUVirtualAddress();
     const D3D12_VERTEX_BUFFER_VIEW vertices{address, UINT(vertex_bytes),
                                             sizeof(IronManOverlayVertex)};
@@ -369,6 +382,7 @@ public:
     views_.Reset();
     root_.Reset();
     pipeline_.Reset();
+    hdr_pipeline_.Reset();
   }
 };
 

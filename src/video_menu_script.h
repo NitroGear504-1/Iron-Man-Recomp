@@ -2,7 +2,8 @@
 // Edits to the title's own menu scripts for the settings of the PC, in the front end and in the
 // pause menu: Resolution, Aspect Ratio, Frame Rate, V-Sync, Field of View and Sharpening in
 // Settings > Video, and Settings > Graphics with Draw Distance, Upscaling, Upscaling Quality,
-// Anti-Aliasing, Anisotropic Filtering, Shadow Resolution and Enhanced Lighting. Settings > Ray
+// Anti-Aliasing, Anisotropic Filtering, Shadow Resolution and Enhanced Lighting. Settings > HDR
+// Settings is only there where the display has HDR, and Settings > Ray
 // Tracing has Ambient Occlusion, Sun Shadows, Reflections and Global Illumination, and is only
 // there where the graphics card can do it.
 // The title's menu flow has a fixed set of pages, so Graphics and Cheats are the Video page
@@ -23,8 +24,14 @@ inline constexpr std::string_view kRequest = "pcvideo:";
 
 // Display strings the title does not have. The scripts name them by id, like
 // every other string of the title.
-inline constexpr std::array<Label, 47> kLabels = {{
+inline constexpr std::array<Label, 53> kLabels = {{
     {"sPC_GRAPHICS", "GRAPHICS"},
+    {"sPC_HDR_SETTINGS", "HDR SETTINGS"},
+    {"sPC_HDR", "HDR"},
+    {"sPC_HDR_PAPER", "PAPER WHITE"},
+    {"sPC_HDR_PEAK", "PEAK BRIGHTNESS"},
+    {"sPC_HDR_SHADOWS", "SHADOWS"},
+    {"sPC_HDR_UI", "UI BRIGHTNESS"},
     {"sPC_VIDEO_RESOLUTION", "RESOLUTION"},
     {"sPC_VIDEO_ASPECT", "ASPECT RATIO"},
     {"sPC_VIDEO_FRAMERATE", "MAX FRAME RATE"},
@@ -75,7 +82,7 @@ inline constexpr std::array<Label, 47> kLabels = {{
 
 // The settings row of both menus. A row with a "PC/" key gets its values from
 // the host and not from the save game.
-// Field of View and Max Frame Rate have the title's own meter, which goes from 0 to 100, and the
+// Some, such as Field of View, have the title's own meter, which goes from 0 to 100, and the
 // text of the toggle beside it. The rows are shared by pages, so all that is undone for the
 // next setting.
 inline constexpr std::string_view kRowOpen = R"lua(	self.settingKeyName = event.settingKeyName
@@ -153,7 +160,7 @@ inline constexpr std::string_view kRowOpen = R"lua(	self.settingKeyName = event.
 	if _G.PC_upscalerRow == self then
 		_G.PC_upscalerRow = nil
 	end
-	self:PC_ShowSlider(self.settingKeyName == "PC/FieldOfView" or self.settingKeyName == "PC/FrameRate")
+	self:PC_ShowSlider(string.sub(self.settingKeyName, 1, 3) == "PC/" and stringTable.lookup("pcvideo:slider " .. string.sub(self.settingKeyName, 4)) == "1")
 	self.pcSetting = nil
 	if string.sub(self.settingKeyName, 1, 3) == "PC/" then
 		local name = string.sub(self.settingKeyName, 4)
@@ -237,11 +244,11 @@ inline constexpr std::string_view kRowDefault =
            "		stringTable.lookup(\"pcvideo:preview \" .. self.pcSetting .. \" \" .. "             \
            "self.inputEntity.self:GetSetting())\n"                                               \
            "		self:PC_ShowUpscaler()\n"                                                          \
+           "		if self.pcSlider then\n"                                                          \
+           "			self:PC_ShowDegrees()\n"                                                          \
+           "		end\n"                                                                             \
            "		if self.pcSetting == \"FieldOfView\" then\n"                                       \
-           "			self:PC_ShowDegrees()\n"                                                          \
            "			self:PC_WidenCamera()\n"                                                          \
-           "		elseif self.pcSetting == \"FrameRate\" then\n"                                    \
-           "			self:PC_ShowDegrees()\n"                                                          \
            "		end\n"                                                                             \
            "		return\n"                                                                           \
            "	end\n"}
@@ -266,6 +273,12 @@ inline constexpr std::array kFrontEndVideo = {
 					{"sPC_RAYS_REFLECTIONS", "PC/RayReflections"},
 					{"sPC_RAYS_LIGHT", "PC/RayLight"},
 					{"sPC_RAYS_QUALITY", "PC/RayQuality"},
+				} or _G.PC_page == "HDR" and {
+					{"sPC_HDR", "PC/Hdr"},
+					{"sPC_HDR_PAPER", "PC/HdrPaper"},
+					{"sPC_HDR_PEAK", "PC/HdrPeak"},
+					{"sPC_HDR_SHADOWS", "PC/HdrShadows"},
+					{"sPC_HDR_UI", "PC/HdrUi"},
 				} or _G.PC_page == "Graphics" and {
 					{"sPC_VIDEO_DISTANCE", "PC/Distance"},
 					{"sPC_VIDEO_UPSCALING", "PC/Upscaling"},
@@ -384,6 +397,15 @@ inline constexpr std::array kPauseVideo = {
 			self.settingsMenu.self.pcKeyPage = true
 			rows = {}
 			for k = 0, 6 do rows[k+1] = {"sPC_BIND" .. k, "PC/Key" .. k} end
+		elseif _G.PC_page == "HDR" then
+			self.settingsMenu.properties.MenuName = "sPC_HDR_SETTINGS"
+			rows = {
+				{"sPC_HDR", "PC/Hdr"},
+				{"sPC_HDR_PAPER", "PC/HdrPaper"},
+				{"sPC_HDR_PEAK", "PC/HdrPeak"},
+				{"sPC_HDR_SHADOWS", "PC/HdrShadows"},
+				{"sPC_HDR_UI", "PC/HdrUi"},
+			}
 		elseif _G.PC_page == "Graphics" then
 			self.settingsMenu.properties.MenuName = "sPC_GRAPHICS"
 			rows = {
@@ -586,8 +608,7 @@ inline constexpr std::array kFrontEndPage = {
 )lua"},
 };
 
-// The pause panel shows seven rows. On DXR hardware, scroll the settings
-// list by one to reach Cheats. Brightness still reserves two rows for its preview.
+// The pause panel shows seven rows. The list of settings can have nine, and scrolls. Brightness still reserves two rows for its preview.
 inline constexpr std::array kPauseCallout = {
     // The lines between the rows are pictures of the page, and scripts can not make a picture.
     // The brightness test has the same one, so the line above the sixth row is one of these with
@@ -622,15 +643,18 @@ function IGCSettingsMenu:OnEntityPropertyChanged(event)
 )lua"},
     Edit{"	self.menuItem5Child = menuChild:findChild(\"menuItem5\")\n",
          R"lua(	self.menuItem5Child = menuChild:findChild("menuItem5")
-	for i = 6, 8 do
+	for i = 6, 9 do
 		local row = _createEntity("IGSettings_menuItem", nil, "menuItem" .. i)
 		menuChild:addChild(row)
 		row.properties.Size = vector2.new(1000, 50)
 		row.properties.Position = vector2.new(0, 48 * i - 120)
 		self["menuItem" .. i .. "Child"] = row
 	end
-	self.menuItem8Child.self.active = false
-	self.menuItem8Child.properties.Color = SidecarUI_INVISIBLE
+	for i = 8, 9 do
+		local row = self["menuItem" .. i .. "Child"]
+		row.self.active = false
+		row.properties.Color = SidecarUI_INVISIBLE
+	end
 	self:PC_AddLine("pcLine", 89.75)
 	self:PC_AddLine("pcLine2", 137.75)
 )lua"},
@@ -645,10 +669,9 @@ function IGCSettingsMenu:OnEntityPropertyChanged(event)
 		self:PC_RaiseRows(self.numMenuItems - 5)
 	else
 		brightnessChild.properties.Position = vector2.new(500,-1000)
-		-- The DXR settings list is one row taller than the pause panel.
-		local first = 0
-		if self.numMenuItems > 7 and num > 1 and (num > 7 or self.pcRaised == 1) then first = 1 end
-		self:PC_RaiseRows(first)
+		-- The list only moves as far as it has to.
+		local first = math.min(self.pcRaised or 0, math.max(0, self.numMenuItems - 7))
+		self:PC_RaiseRows(math.max(num - 7, math.min(first, num - 1)))
 	end
 )lua"},
     Edit{"	self.screenType = screenType\n",
@@ -658,11 +681,14 @@ function IGCSettingsMenu:OnEntityPropertyChanged(event)
 	self.pcRaised = 0
 	local screens = self.pauseParent.self.SCREENS
 	local settings = screenType == screens.PauseSettings
-	if settings and DEVICE_SELECTOR == 8 then
-		self.menuItem8Child.self:EnableMenuItem()
-	else
-		self.menuItem8Child.self.active = false
-		self.menuItem8Child.properties.Color = SidecarUI_INVISIBLE
+	for i = 8, 9 do
+		local row = self["menuItem" .. i .. "Child"]
+		if settings and i <= DEVICE_SELECTOR then
+			row.self:EnableMenuItem()
+		else
+			row.self.active = false
+			row.properties.Color = SidecarUI_INVISIBLE
+		end
 	end
 	if screenType ~= screens.PauseSettingsVideo then
 		for i = 6, 7 do
@@ -679,7 +705,7 @@ function IGCSettingsMenu:OnEntityPropertyChanged(event)
          R"lua(function IGCSettingsMenu:PC_RaiseRows(count)
 	self.pcRaised = count
 	local last = math.min(self.numMenuItems, count + 7)
-	for i = 1, 8 do
+	for i = 1, 9 do
 		local row = self["menuItem" .. i .. "Child"]
 		row.properties.Position = vector2.new(0, 48 * (i - count) - 120)
 		row.properties.Color = i > count and i <= last and SidecarUI_VISIBLE or SidecarUI_INVISIBLE

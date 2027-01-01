@@ -215,6 +215,7 @@ private:
   ComPtr<ID3D12PipelineState> light_rays_[2], light_smooth_[2], apply_light_;
   // The way of the reflection, what the title has made of it and its color, their depth, the
   // picture as it was, and what the rays found.
+  DXGI_FORMAT format_ = DXGI_FORMAT_UNKNOWN;
   ComPtr<ID3D12Resource> aim_, own_, tint_, shiny_depth_, picture_, found_, memory_;
   ComPtr<ID3D12Resource> mirror_, mirror_depth_;
   ComPtr<ID3D12DescriptorHeap> aim_targets_, aim_depth_;
@@ -1159,7 +1160,7 @@ private:
       model_root_ = std::move(model_root);
       root_ = std::move(root);
     }
-    if (apply_ && samples_ == samples)
+    if (apply_ && samples_ == samples && format_ == SceneFormat())
       return;
     const auto vs = Compile(ironman::d3d12::kFullScreenVS, "vs_5_0", false);
     const auto ps = Compile(std::string(ironman::d3d12::kRayCommon) + kSurfaceRead + ironman::d3d12::kRaySurface +
@@ -1184,7 +1185,7 @@ private:
     blend.LogicOp = D3D12_LOGIC_OP_NOOP;
     blend.RenderTargetWriteMask = 7;
     p.NumRenderTargets = 1;
-    p.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    p.RTVFormats[0] = SceneFormat();
     p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     p.SampleDesc.Count = samples;
     ComPtr<ID3D12PipelineState> apply;
@@ -1216,6 +1217,7 @@ private:
     apply_ = std::move(apply);
     apply_sun_ = std::move(apply_sun);
     samples_ = samples;
+    format_ = SceneFormat();
   }
 
   ComPtr<ID3D12Resource> WritableBuffer(uint64_t size, D3D12_RESOURCE_STATES state) {
@@ -1312,7 +1314,7 @@ private:
          mirror_depth_, 2);
     clear.Format = kMirrorFormat;
     make(kMirrorFormat, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, &clear, mirror_, 2);
-    make(DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_NONE, nullptr, picture_);
+    picture_ = SharedPicture(device_.Get(), room_width_, room_height_);
     if (!aim_targets_) {
       D3D12_DESCRIPTOR_HEAP_DESC views{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 4,
                                        D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
@@ -1685,7 +1687,7 @@ private:
                                          DXGI_FORMAT last_format, ID3D12Resource *written) {
     return EightTable(f, view_index,
                       {{{depth, kDepthFormat},
-                        {picture_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM},
+                        {picture_.Get(), SceneFormat()},
                         {aim_.Get(), kAimFormat},
                         {own_.Get(), kOwnFormat},
                         {last, last_format},
@@ -1700,7 +1702,7 @@ private:
     constexpr std::pair<ID3D12Resource *, DXGI_FORMAT> kNone{nullptr, kAimFormat};
     return EightTable(f, view_index,
                       {{{depth, kDepthFormat},
-                        {picture_.Get(), DXGI_FORMAT_R8G8B8A8_UNORM},
+                        {picture_.Get(), SceneFormat()},
                         {change, kAimFormat},
                         {sun, DXGI_FORMAT_R16G16_FLOAT},
                         {surfaces_, Surfaces::kFormat},

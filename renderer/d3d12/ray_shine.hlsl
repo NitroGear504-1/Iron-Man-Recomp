@@ -55,7 +55,14 @@ float3 PlaceOf(int2 pixel, float z) {
   return place.xyz / place.w;
 }
 float3 LightOf(int2 pixel) {
-  float3 color = picture.Load(int3(pixel, 0)).rgb / max(exposure, 0.001);
+  // With HDR the picture goes on above white. The memory has light that comes back from things,
+  // and a glint in it would light up what is around it.
+#ifdef LEARN
+  const float most = 1;
+#else
+  const float most = 2;
+#endif
+  float3 color = min(picture.Load(int3(pixel, 0)).rgb, most) / max(exposure, 0.001);
   return color * color;
 }
 #ifdef LEARN
