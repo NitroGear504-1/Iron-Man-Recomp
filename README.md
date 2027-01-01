@@ -4,14 +4,6 @@
 
 </div>
 
-## Regarding the Beta.1 Release
-
-The current build still has a few bugs that need to be addressed, along with settings that haven't been integrated into RecompLauncher's settings tab yet.
-
-The public release is expected to be uploaded in around 5 hours, assuming no major issues arise during testing.
-
-Thank you for your patience, and Happy New Year!
-
 # Iron Man Recomp
 
 **Recompiling the 2008 Xbox 360 title for Windows, with a native Direct3D 12 renderer and PC-focused controls.**
@@ -41,7 +33,9 @@ The project is a work in progress, aiming to develop a maintainable native rende
 
 </div>
 
-## Experimental beta.1 - New content, graphics options and mod support
+## Beta 1 · New content, graphics options and mod support
+
+Happy New Year! Thanks to everyone who tested the alpha builds, reported bugs and helped us get to `v0.1.0-beta.1`.
 
 The Windows x64 ZIP prepares the game locally, using your complete
 supported Xbox 360 extraction and a separately installed development
@@ -84,7 +78,7 @@ Development continues with a focus on rendering accuracy, gameplay compatibility
 
 These features describe builds from `main`. For the beta.1 package, see the [release notes](RELEASE-NOTES.md).
 
-**Latest on `main`** · [PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) added [extra suit slots](#custom-suits), restored suit previews, an **F1** performance overlay and ray tracing improvements. This build also fixes mouse navigation, scrolling labels in the pause menu and bright screen edges when rerouting arc reactor power.
+**Beta 1 highlights** · [PR #9](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/9) adds optional path tracing, automatic FSR 3 scaling and finer frame rate controls. [PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) adds [custom suits](#custom-suits) and the **F1** overlay. You can also configure controls, graphics and cheats in RecompLauncher.
 
 | Area | Current status |
 | --- | --- |
@@ -94,7 +88,7 @@ These features describe builds from `main`. For the beta.1 package, see the [rel
 | **Performance overlay** | Press **F1** during gameplay to show or hide FPS, frame time, CPU and GPU usage, RAM and VRAM. |
 | **Runtime integration** | Host scaffold, guest selectors, telemetry and staging implemented |
 | **Validation** | Automated input, guest selector and targeted renderer regression checks completed in the development workspace |
-| **[Graphics settings](#graphics-settings)** | Separate Video and Graphics menus, motion vectors, temporal anti-aliasing, AMD FSR 3 upscaling, dynamic lighting and optional ray tracing. |
+| **[Graphics settings](#graphics-settings)** | Separate Video and Graphics menus, motion vectors, temporal anti-aliasing, AMD FSR 3 with automatic resolution scaling, dynamic lighting, ray tracing and optional path tracing. |
 | **Frame rate** | Set **Max Frame Rate** in Settings → Video, from 30 FPS up to your display's refresh rate. The default is 60 FPS. The game uses elapsed time to keep movement and combat at normal speed when the frame rate drops. |
 | **Campaign compatibility** | Not fully validated |
 
@@ -194,13 +188,13 @@ To disable a suit, prefix its folder name with `_` and restart. If a save used t
 
 Open **Settings** from the main menu or pause menu.
 
-In RecompLauncher, the video, graphics, ray tracing button icon, mouse, key binding and cheat settings are also on the game's page. Key bindings are under the advanced options.
+RecompLauncher also offers video, graphics, ray tracing, button icon, mouse and cheat settings on the game’s page. Key bindings are under **Advanced**. Use the in-game menus for **Path Tracing**, **FSR 3 Auto** and frame rate adjustments in 1 FPS steps.
 
 | Menu | Options |
 | --- | --- |
 | **Video** | Resolution, aspect ratio, frame rate, V-Sync, field of view, sharpening and brightness |
 | **Graphics** | Draw distance, upscaling and quality preset, anti-aliasing, anisotropic filtering, shadow resolution and Enhanced Lighting |
-| **Ray Tracing** | On supported hardware, adjust ray tracing quality, ambient occlusion, sun shadows, reflections and global illumination. Enabling a ray tracing effect gives Enhanced Lighting soft shadows and indirect light from surrounding surfaces. |
+| **Ray Tracing** | On supported hardware, enable experimental **Path Tracing** or adjust individual effects including ambient occlusion, sun shadows, reflections and global illumination. **Ray Tracing Quality** sets the ray budget. Enabling a ray tracing effect gives Enhanced Lighting soft shadows and indirect light from surrounding surfaces. |
 
 For **standalone anti-aliasing**, set **Upscaling** to **None**. Choose Off, FXAA, SMAA, TAA or MSAA (2×, 4× or 8×).
 
@@ -214,8 +208,10 @@ Open **Settings → Keyboard & Mouse** from the main menu or pause menu to chang
 
 - **Skip a cutscene** by clicking during a level intro, boss scene or ending.
 - **Navigate menus** by moving the pointer over a row or scrolling the wheel. The main menu selection bar follows the pointer vertically. In the pause menu, action names scroll with their assigned keys.
+- **Change a setting** by clicking the left or right arrow beside its value.
+- **Create a save** by clicking **Create** on the storage prompt. You can also click **Cancel** or **Select a storage device**.
+- **Continue after a mission** by clicking **Proceed** on **Mission Complete** and **New Movie Available**.
 - **Choose a suit** by hovering over its row to update the preview, then clicking to select it. In Suit Configuration, click **A** to select, **X** to upgrade or **B** to go back. When a dialog opens, click its visible **OK**, **Yes** or **No** prompt.
-
 - **Rebind** an action by clicking its row and pressing the new key. If the key is already in use, the two actions swap bindings.
 - **Cancel a rebind** with right-click or by holding **Esc** for a second. A quick tap binds **Esc** instead.
 - **Save** with **Save and Return**, **Tab** or your current **A / Select** key (**Space** by default). Outside a rebind, **Esc** discards unsaved edits. **X** restores defaults in the editor.
@@ -224,7 +220,9 @@ Open **Settings → Keyboard & Mouse** from the main menu or pause menu to chang
 
 ## Known limitations
 
-The maintainer accepted normal startup, save restoration and gameplay through Escape and FirstFlight on the private alpha candidate. Full campaign, graphics and controller coverage remain limited. See [the compatibility notes](docs/KNOWN-LIMITATIONS.md).
+A cutscene may briefly hitch as playback starts. AMD GPUs and two-way key binding sync with RecompLauncher still need more testing.
+
+Earlier testing covered startup, save restoration, Escape and First Flight. Testing across the full campaign, graphics configurations and controllers remains limited. See [the compatibility notes](docs/KNOWN-LIMITATIONS.md).
 
 In preliminary First Flight tests at 1366×768 on a GTX 950, TAA reduced average performance by about 2–3 FPS compared with anti-aliasing off. During manual testing, enemy spawns and explosions sometimes caused frame time spikes. With Enhanced Lighting and FSR 3 at Native, heavy effects could push GPU usage to 100%. These observations cover one system and exclude ray tracing.
 
@@ -236,12 +234,13 @@ In preliminary First Flight tests at 1366×768 on a GTX 950, TAA reduced average
 | Key rebinding | Implemented. Click a row to rebind it or use the current Select key to save. Assigning a key already in use swaps the bindings. Edits and resets stay in the editor until saved. |
 | Control profiles | Implemented. `IronMan.controls` stores bindings and mouse settings. Invalid profiles fall back to launch settings. A failed save restores the previous controls. |
 | Menu navigation | Tested. The selection bar follows the pointer, suit previews track the highlighted row, and Core Systems supports hovering in both directions. Pause-menu binding labels stay aligned while scrolling. |
-| Prompts and dialogs | Implemented. Mission briefings, suit and equipment screens, and confirmation dialogs accept mouse clicks. Open dialogs block clicks on the rows underneath. |
-| Video skipping and mouse capture | Implemented. A click skips supported startup videos and mission intros. The pointer stays free while the HUD loads. The player camera restores the previous capture setting when gameplay starts. |
+| Prompts and dialogs | Implemented. Mouse clicks work on mission briefings, suit and equipment screens, save prompts, mission results and movie unlocks. Open dialogs block clicks on the rows underneath. |
+| Video skipping and mouse capture | Implemented. A click skips supported startup videos, mission intros, boss and ending cutscenes. The pointer stays free while the HUD loads. The player camera restores the previous capture setting when gameplay starts. |
 | Animated cursor | Implemented. The red and gold pointer has a rotating blue reactor that pulses over interactive controls while the arrow tip stays fixed. |
 | [Support and Credits](#community-and-support) | Implemented. Two tabs at the bottom right of the main menu open developer links and project credits. Both tabs close during mission movies. |
 | [Graphics and display settings · PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) · [Wastelander121](https://github.com/Wastelander121) | Merged. [Video, Graphics and Ray Tracing](#graphics-settings) work alongside keyboard and mouse navigation. The main menu now reapplies the saved brightness on startup. |
 | [Custom suit slots and performance overlay · PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) · [Wastelander121](https://github.com/Wastelander121) | Merged. [Custom suits](#custom-suits) load at startup. **F1** toggles the performance overlay. |
+| [Path tracing and performance · PR #9](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/9) · [Wastelander121](https://github.com/Wastelander121) | Merged. Added path tracing, FSR 3 Auto, a frame rate slider, multithreaded draw preparation and shader precompilation. |
 | Scaled glow rendering · [NitroGear504](https://github.com/NitroGear504-1) | Fixed and tested at 1366×768. In this test, rerouting arc reactor power no longer produced bright strips along the top and left edges. |
 | ARC Mod Manager · [NitroGear504](https://github.com/NitroGear504-1) and [Wastelander121](https://github.com/Wastelander121) | Separate tool in development for Iron Man 1 and 2. The prototype supports package editing, texture replacement and custom suit creation. Planned work includes UI improvements and FBX import and export. |
 | CPU and GPU optimization, VRAM usage and frame pacing on modest hardware | Ongoing. Investigate frame time spikes during enemy spawns and explosions. |
@@ -275,17 +274,18 @@ captures to a report; describe them instead and keep them local.
 
 ## Credits and contributing
 
-[**NitroGear504**](https://github.com/NitroGear504-1) created Iron Man Recomp and serves as project lead, main developer and maintainer. That work includes the native Direct3D 12 renderer, mouse camera control and in-game key rebinding. The follow-up fixes cover [menu navigation](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/35ec666cd415e5b5c5d359aa67323c56803452e5), [keyboard binding labels](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/388ee3b611e05f2658c753109893add43282a2a0) and glow sampling during power rerouting.
+[**NitroGear504**](https://github.com/NitroGear504-1) created Iron Man Recomp and serves as project lead, main developer and maintainer. That work includes the native Direct3D 12 renderer, mouse camera control, in-game key rebinding and [RecompLauncher settings](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/8e53e5f11eb81bfb93e64566779ba59934934c17). The follow-up fixes cover [menu navigation](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/35ec666cd415e5b5c5d359aa67323c56803452e5), [keyboard binding labels](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/388ee3b611e05f2658c753109893add43282a2a0), [mouse clicks on prompts and settings arrows](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/9af3152506365072512712eb63763e5479379329) and glow sampling during power rerouting.
 
 ### Contributors
 
-[**Wastelander121**](https://github.com/Wastelander121) is a top contributor to graphics, gameplay improvements and new features.
+[**Wastelander121**](https://github.com/Wastelander121) is our top contributor. His work on graphics, gameplay and restored content made much of Beta 1 possible.
 
 - [PR #4](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) restored cut content, added playable suits, in-game settings and PlayStation button prompts, and improved graphics and performance.
 - [PR #5](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/5) added frame rate options from 30 to 240 FPS, fixed gameplay timing and camera jitter, and introduced level preloading to reduce stutter.
 - [PR #6](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/6) added native display resolutions, 21:9 and 32:9 ultrawide support, and an Exit to Desktop option. It also fixed menu scrolling and made it possible to change render and shadow resolutions without restarting the game.
 - [PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) split display and graphics settings, added motion vectors, anti-aliasing options and FSR 3 upscaling, and introduced dynamic lighting and optional ray tracing.
 - [PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) added custom suit slots, restored suit previews, the F1 overlay and ray tracing quality settings. It improved missile lighting, corrected excessive darkening and transparency issues in ray-traced global illumination, and fixed menu input lock, missing labels and flickering support buttons.
+- [PR #9](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/9) added path tracing, automatic FSR 3 scaling and a frame rate slider. It also improved lighting, shader preparation, enemy spawning and cutscene loading.
 
 ### Projects and dependencies
 
