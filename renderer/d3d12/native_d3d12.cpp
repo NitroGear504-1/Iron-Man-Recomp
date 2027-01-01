@@ -40,6 +40,7 @@
 
 #include "antialiasing_shaders.h"
 #include "auto_scale.h"
+#include "even_submit.h"
 #include "ray_tracing_built.h"
 #include "fsr3_built.h"
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
@@ -2780,7 +2781,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                       "binding_skips,plan_ms,pass_ms,helpers_ms,runs,run_draws,left_out,motion_ms";
     for (const char *name : kPasses)
       worker_profile << ',' << name << "_ms";
-    worker_profile << ",scene_ms,tracing_ms,dark_ms,names_ms\n";
+    worker_profile << ",scene_ms,tracing_ms,dark_ms,names_ms,hold_ms\n";
     char async_option[8]{};
     GetEnvironmentVariableA("IRONMAN_NATIVE_ASYNC", async_option,
                             sizeof(async_option));
@@ -7902,6 +7903,34 @@ void main(uint3 thread : SV_DispatchThreadID) {
   }
   static constexpr uint64_t kMostGrass = 240000;  // Vertices in a frame.
   uint32_t grass_notes = 0;
+  // Where the camera of each frame is, and how far the middle of the picture is said to have moved
+  // since the last one, in pixels: what is needed to find out why a picture jumps.
+  void LogPicture(const ScenePlan &scene, bool known, bool lost, float milliseconds) {
+    if (!picture_log.is_open()) {
+      picture_log.open(output / "picture.csv");
+      picture_log << "frame,wide,high,jitter_x,jitter_y,eye_x,eye_y,eye_z,near_x,near_y,far_x,far_y,"
+                     "angle,known,lost,objects,ms\n";
+    }
+    std::array<double, 4> moved{};
+    if (scene.motion)
+      for (size_t i = 0; i < 2; ++i) {
+        const double from[4] = {scene_width * 0.5, scene_height * 0.5, i ? 0.0005 : 0.02, 1};
+        double to[4]{};
+        for (size_t row = 0; row < 4; ++row)
+          for (size_t k = 0; k < 4; ++k)
+            to[k] += from[row] * (*scene.motion)[row * 4 + k];
+        for (size_t k = 0; k < 2; ++k)
+          moved[i * 2 + k] = to[k] / to[3] - from[k] + job.jitter[k];
+      }
+    picture_log << job.number << ',' << scene_width << ',' << scene_height << ',' << job.jitter[0]
+                << ',' << job.jitter[1] << ',' << std::setprecision(9) << scene.view.camera[0] << ','
+                << scene.view.camera[1] << ',' << scene.view.camera[2] << std::setprecision(6);
+    for (const double value : moved)
+      picture_log << ',' << value;
+    picture_log << ',' << scene.lens.angle << ',' << known << ',' << lost << ','
+                << scene.objects.size() << ',' << milliseconds << '\n';
+  }
+  std::ofstream picture_log;
   // Finds the end of the scene in a frame, and for TAA what moved in it.
   ScenePlan PlanScene(const DrawList &draws, const std::vector<Command> &commands) {
     ScenePlan plan;
@@ -8501,6 +8530,37 @@ void main(uint3 thread : SV_DispatchThreadID) {
     // Smaller ones come too late.
     std::erase_if(constant_spare, [&](const auto &other) { return other.size < memory.size; });
     return memory;
+  }
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 2
+#endif
+  ironman::d3d12::EvenSubmit even_submit;
+  HANDLE submit_timer = nullptr;
+  // See even_submit.h. Gives how long it waited, in milliseconds.
+  double WaitToSubmit(Clock::time_point start, double waited) {
+    using Milliseconds = std::chrono::duration<double, std::milli>;
+    const auto now = Clock::now();
+    const double hold = even_submit.Hold(Milliseconds(start.time_since_epoch()).count(),
+                                         Milliseconds(now.time_since_epoch()).count(), waited);
+    if (!(hold > 0.05))
+      return 0;
+    const auto until = now + std::chrono::duration_cast<Clock::duration>(Milliseconds(hold));
+    if (!submit_timer) {
+      submit_timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                            TIMER_ALL_ACCESS);
+      if (!submit_timer)
+        submit_timer = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+    }
+    // The timer can be half a millisecond late.
+    if (hold > 1 && submit_timer) {
+      LARGE_INTEGER due;
+      due.QuadPart = -LONGLONG((hold - 0.7) * 10000);
+      if (SetWaitableTimer(submit_timer, &due, 0, nullptr, nullptr, FALSE))
+        WaitForSingleObject(submit_timer, DWORD(hold) + 1);
+    }
+    while (Clock::now() < until)
+      YieldProcessor();
+    return Milliseconds(Clock::now() - now).count();
   }
   void RecordFrame() {
     const auto worker_start = Clock::now();
@@ -10808,6 +10868,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
                           job.upscaled->image.Get(), known ? antialiasing.Velocity() : nullptr,
                           job.jitter.data(), scene.lens, milliseconds, scene_width,
                           scene_height);
+          LogPicture(scene, known, upscaler.Lost(), milliseconds);
         }
         if (finishing.Sharpens()) {
           const SceneSize size((*large)->scene_size);
@@ -11126,6 +11187,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     std::vector<ID3D12CommandList *> submission;
     for (const auto &each : lists)
       submission.push_back(each.Get());
+    const double hold_ms = WaitToSubmit(worker_start, wait_ms);
     queue->ExecuteCommandLists(UINT(submission.size()), submission.data());
     // Lists can be used again at once, other than what they were recorded with.
     lists.pop_back();  // That is `list`.
@@ -11285,7 +11347,7 @@ void main(uint3 thread : SV_DispatchThreadID) {
     for (const double took : passes)
       worker_profile << ',' << took;
     worker_profile << ',' << std::chrono::duration<double, std::milli>(tracing_start - scene_start).count()
-                   << ',' << tracing_ms << ',' << dark_ms << ',' << names_ms << '\n';
+                   << ',' << tracing_ms << ',' << dark_ms << ',' << names_ms << ',' << hold_ms << '\n';
     if (frame % 60 == 0) {
       DebugMessages();
       csv.flush();
@@ -12082,6 +12144,9 @@ void main(uint3 thread : SV_DispatchThreadID) {
     memory_trace.Stop();
     if (event)
       CloseHandle(event);
+    if (submit_timer)
+      CloseHandle(submit_timer);
+    submit_timer = nullptr;
     event = nullptr;
   }
 } renderer;

@@ -156,6 +156,8 @@ public:
   }
   // The next picture has nothing to do with the last one.
   void Forget() { reset_ = true; }
+  // Whether the last frame had to go without those before it.
+  bool Lost() const { return reset_; }
   // Direct3D refused the frame, so none of what it recorded was done.
   void LoseFrame() {
     reset_ = true;

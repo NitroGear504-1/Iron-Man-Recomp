@@ -4,6 +4,8 @@
 // With SUN, whether the sun shines on each pixel instead: one ray to a point of it. With PAINTED
 // too, for path tracing, some rays, which also find grass. Fences and leaves are in the maps as
 // without it: the wire of a fence is thinner than what paint.h has of it.
+// With MORE after that, all of these rays. Without, only the first of them, which tells where
+// that is needed: most of the picture is all in the sun or all in a shadow.
 #include "ray_tracing_common.hlsli"
 RaytracingAccelerationStructure world : register(t0);
 RWTexture2D<float2> result : register(u0);
@@ -75,6 +77,20 @@ uint PointOf(uint2 pixel) {
   return kPoints[at >> 2] >> (at & 3) * 8 & 255;
 }
 static const float kNoneThere = 60000;
+#ifdef MORE
+Texture2D<float2> first_ray : register(t5);
+// Whether only some of the pixels around this one have something in the way. Each of them looks at
+// another part of the sun.
+bool AtAnEdge(int2 pixel) {
+  uint some = 0, all_of_them = 0;
+  [unroll] for (int i = 0; i < 25; i += 2) {
+    int2 other = clamp(pixel + int2(i % 5, i / 5) - 2, int2(0, 0), int2(half_size) - 1);
+    some += first_ray.Load(int3(other, 0)).y < 55000 ? 1 : 0;
+    ++all_of_them;
+  }
+  return some != 0 && some != all_of_them;
+}
+#endif
 #endif
 
 #define SURFACE_AT t3
@@ -145,6 +161,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     result[id.xy] = float2(1, 60000);
     return;
   }
+#ifdef MORE
+  if (!AtAnEdge(pixel)) {
+    result[id.xy] = first_ray.Load(int3(pixel, 0));
+    return;
+  }
+#endif
   // With SUN the second number is how far away what stops the light is, for kSunSmoothCS.
   float3 place = PlaceOf(pixel, z);
   float away = length(place);
@@ -194,8 +216,13 @@ void main(uint3 id : SV_DispatchThreadID) {
   }
   uint point_of_sun = PointOf(id.xy);
 #ifdef PAINTED
+#ifdef MORE
+  uint count = rays;
+#else
+  uint count = 1;
+#endif
   float open = 0, near_sum = 0;
-  for (uint i = 0; i < rays; ++i) {
+  for (uint i = 0; i < count; ++i) {
     float around = 2.3999632 * float(point_of_sun + 256 * i);
     float wide = softness * sqrt((float(point_of_sun) + (float(i) + 0.5) / float(rays)) / 256);
     float3 to_sun = normalize(sun + side * (cos(around) * wide) +
@@ -206,8 +233,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     else
       near_sum += 1 / max(stopped_at, 0.01);
   }
-  float stopped = float(rays) - open;
-  open /= float(rays);
+  float stopped = float(count) - open;
+  open /= float(count);
   if (open > 0)
     open *= CutoutLight(place, side, cross(sun, side),
                         float2(cos(turn), sin(turn)) * sqrt((float(own) + 0.5) / 16));

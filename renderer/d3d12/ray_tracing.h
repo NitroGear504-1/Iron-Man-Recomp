@@ -205,7 +205,8 @@ private:
   std::atomic<bool> on_{false}, occlusion_{false}, sun_{false}, shine_{false},
       light_{false};
   ComPtr<ID3D12RootSignature> model_root_, root_;
-  ComPtr<ID3D12PipelineState> places_, rays_[2], smooth_[2], apply_, rays_sun_, smooth_sun_, rays_sun_painted_, apply_sun_, rays_depth_;
+  ComPtr<ID3D12PipelineState> places_, rays_[2], smooth_[2], apply_, rays_sun_, smooth_sun_, rays_sun_painted_, more_sun_painted_,
+      apply_sun_, rays_depth_;
   uint32_t samples_ = 0;  // Of the picture that apply_ is for.
   // Of the reflections: the pass that finds what reflects, those with rays, and the last one.
   std::vector<D3D12_ROOT_PARAMETER> title_parameters_;
@@ -362,6 +363,7 @@ public:
     smooth_sun_.Reset();
     shine_settle_.Reset();
     rays_sun_painted_.Reset();
+    more_sun_painted_.Reset();
     rays_depth_.Reset();
     apply_sun_.Reset();
     apply_light_.Reset();
@@ -517,15 +519,19 @@ public:
     list->SetComputeRootSignature(root_.Get());
     list->SetComputeRootShaderResourceView(1, plan.scene);
     list->SetComputeRootUnorderedAccessView(3, slot.counts->GetGPUVirtualAddress());
-    // The last one is where all others look for these shadows.
-    for (uint32_t pass = 0; pass < 3; ++pass) {
-      auto *to = sun_images_[pass == 1 ? 0 : 1].Get();
-      constants.shift = -2;
+    // One ray for each pixel, all others where that is not enough, and twice the mean. The last
+    // one is where all others look for these shadows.
+    const bool more = painted && constants.rays > 1;
+    constants.shift = -2;
+    for (uint32_t pass = more ? 0 : 1; pass < 4; ++pass) {
+      const bool first = pass == (more ? 0 : 1), traced = pass < 2;
+      auto *to = sun_images_[pass & 1].Get(), *from = sun_images_[~pass & 1].Get();
       Barrier(list, to, kRead, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-      list->SetPipelineState(pass == 2 ? smooth_sun_.Get()
-                             : pass    ? smooth_[0].Get()
-                             : painted ? rays_sun_painted_.Get()
-                                       : rays_sun_.Get());
+      list->SetPipelineState(pass == 3   ? smooth_sun_.Get()
+                             : pass == 2 ? smooth_[0].Get()
+                             : !first    ? more_sun_painted_.Get()
+                             : painted   ? rays_sun_painted_.Get()
+                                         : rays_sun_.Get());
       list->SetComputeRoot32BitConstants(0, sizeof(constants) / 4, &constants, 0);
       if (painted) {
         list->SetComputeRootShaderResourceView(4, Looks(plan));
@@ -533,8 +539,9 @@ public:
       }
       list->SetComputeRootDescriptorTable(
           2, Table(f, view_index, depth, DXGI_FORMAT_R32_FLOAT, 1,
-                   pass ? sun_images_[pass == 1 ? 1 : 0].Get() : cutouts_.Get(), to,
-                   pass ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R16_UNORM));
+                   traced ? cutouts_.Get() : from, to,
+                   traced ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R16G16_FLOAT,
+                   DXGI_FORMAT_R16G16_FLOAT, first ? nullptr : from));
       list->Dispatch((width_ + 7) / 8, (height_ + 7) / 8, 1);
       Barrier(list, to, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, kRead);
     }
@@ -1089,12 +1096,13 @@ private:
       desc.NumParameters = 4;
       desc.pParameters = parameters;
       auto model_root = Root(desc);
-      const D3D12_DESCRIPTOR_RANGE ranges[2] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0},
-                                                {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 3}};
+      const D3D12_DESCRIPTOR_RANGE ranges[3] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 1, 0, 0},
+                                                {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 3},
+                                                {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 5, 0, 4}};
       parameters[0].Constants = {0, 0, sizeof(Constants) / 4};
       parameters[2] = {};
       parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-      parameters[2].DescriptorTable = {2, ranges};
+      parameters[2].DescriptorTable = {3, ranges};
       parameters[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
       parameters[3].Descriptor.ShaderRegister = 1;
       // For the sun of path tracing, Looks and the colors. This is all that there is room for.
@@ -1199,6 +1207,7 @@ private:
       rays_[1] = Compute(root.Get(), kRaysMany, sizeof(kRaysMany));
       rays_sun_ = Compute(root.Get(), kRaysSun, sizeof(kRaysSun));
       rays_sun_painted_ = Compute(root.Get(), kRaysSunPaint, sizeof(kRaysSunPaint));
+      more_sun_painted_ = Compute(root.Get(), kRaysSunPaintMore, sizeof(kRaysSunPaintMore));
       rays_depth_ = Compute(root.Get(), kRaysDepth, sizeof(kRaysDepth));
       const D3D12_QUERY_HEAP_DESC queries{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kSlots * 8, 0};
       Check(device_->CreateQueryHeap(&queries, IID_PPV_ARGS(&queries_)), "Ray tracing queries");
@@ -1777,14 +1786,15 @@ private:
                                     DXGI_FORMAT depth_format, uint32_t depth_samples,
                                     ID3D12Resource *from, ID3D12Resource *to,
                                     DXGI_FORMAT from_format = DXGI_FORMAT_R16G16_FLOAT,
-                                    DXGI_FORMAT to_format = DXGI_FORMAT_R16G16_FLOAT) {
-    if (view_index + 4 > FrameDescriptorCount)
+                                    DXGI_FORMAT to_format = DXGI_FORMAT_R16G16_FLOAT,
+                                    ID3D12Resource *first_ray = nullptr) {
+    if (view_index + 5 > FrameDescriptorCount)
       throw std::runtime_error("Ray tracing descriptor capacity");
     auto cpu = f.views->GetCPUDescriptorHandleForHeapStart();
     auto gpu = f.views->GetGPUDescriptorHandleForHeapStart();
     cpu.ptr += SIZE_T(view_index) * view_step_;
     gpu.ptr += UINT64(view_index) * view_step_;
-    view_index += 4;
+    view_index += 5;
     D3D12_SHADER_RESOURCE_VIEW_DESC view{};
     view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     view.Format = depth_format;
@@ -1809,6 +1819,9 @@ private:
     written.Format = to_format;
     written.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
     device_->CreateUnorderedAccessView(to, nullptr, &written, cpu);
+    cpu.ptr += view_step_;
+    view.Format = DXGI_FORMAT_R16G16_FLOAT;
+    device_->CreateShaderResourceView(first_ray, &view, cpu);
     return gpu;
   }
 };
