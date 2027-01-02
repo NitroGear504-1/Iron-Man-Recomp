@@ -16,7 +16,7 @@ The project is a work in progress, aiming to develop a maintainable native rende
 
 <div align="center">
 
-[Overview](#overview) · [Project History](#project-history) · [Features](#features) · [Getting started](#getting-started) · [Custom suits](#custom-suits) · [Graphics](#graphics-settings) · [Controls](#keyboard-and-mouse) · [Known limitations](#known-limitations) · [Roadmap](#development-roadmap) · [Community](#community-and-support) · [Credits and contributing](#credits-and-contributing) · [Licensing](#licensing-and-disclaimer)
+[Overview](#overview) · [Screenshots and gameplay](#screenshots-and-gameplay) · [Project History](#project-history) · [Features](#features) · [Getting started](#getting-started) · [Custom suits](#custom-suits) · [Graphics](#graphics-settings) · [Controls](#keyboard-and-mouse) · [Known limitations](#known-limitations) · [Roadmap](#development-roadmap) · [Community](#community-and-support) · [Credits and contributing](#credits-and-contributing) · [Licensing](#licensing-and-disclaimer)
 
 </div>
 
@@ -33,6 +33,12 @@ The project is a work in progress, aiming to develop a maintainable native rende
 
 </div>
 
+## What's new on `main`
+
+[**PR #10 · HDR support**](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/10) by [Wastelander121](https://github.com/Wastelander121) adds [HDR settings](#graphics-settings), adjusts frame pacing and fixes drone colors in First Flight when path tracing is on.
+
+RecompLauncher can now [verify game files while building an update](#rebuilding-after-an-update). These changes came after the Beta 1 release.
+
 ## Beta 1 · New content, graphics options and mod support
 
 Happy New Year! Thanks to everyone who tested the alpha builds, reported bugs and helped us get to `v0.1.0-beta.1`.
@@ -41,13 +47,35 @@ The Windows x64 ZIP prepares the game locally, using your complete
 supported Xbox 360 extraction and a separately installed development
 toolchain. Read the [release notes](RELEASE-NOTES.md) and
 [setup instructions](docs/BUILD.md).
-RecompLauncher local-build validation does not imply a public listing.
+You can also [set up the game through RecompLauncher](https://recomplauncher.com/game/iron-man-recomp?view=game&game=iron-man-recomp).
 
 Extract your own ISO first, then select the complete extracted folder
 that directly contains `Default.xex`. Selecting the ISO itself or only
 `Default.xex` is not accepted. Set Up is a one-time step that needs the
 documented prerequisites; normal Play reuses the prepared runtime and
 does not repeat toolchain setup.
+
+## Screenshots and gameplay
+
+<!-- Replace the placeholders with linked media. Keep the captures outside the source tree. -->
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <!-- Screenshot 1. Replace the text below with an img tag and descriptive alt text. -->
+      <br><em>Screenshot 1</em><br><br>
+    </td>
+    <td width="50%" align="center">
+      <!-- Screenshot 2. Replace the text below with an img tag and descriptive alt text. -->
+      <br><em>Screenshot 2</em><br><br>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <!-- Gameplay. Replace the text below with a thumbnail linking to the video. -->
+      <br><em>Gameplay video</em><br><br>
+    </td>
+  </tr>
+</table>
 
 ## Overview
 
@@ -97,6 +125,12 @@ These features describe builds from `main`. For the beta.1 package, see the [rel
 Use the [Windows x64 setup guide](docs/BUILD.md) to validate your extracted game, build with the pinned SDK revision and launch with PC controls.
 
 Extract the ISO to a local folder first and select that folder in Set Up. The folder must contain `Default.xex` at its top level together with the original packages, movies and audio; the ISO itself or a bare `Default.xex` is not accepted. The first-time Set Up needs the [documented prerequisites](docs/BUILD.md#prerequisites), including the LunarG Vulkan SDK with `glslc` and the `com.lunarg.vulkan.vma` component. If you install or change Vulkan SDK components, completely close and reopen RecompLauncher before retrying. After a successful Set Up, Play does not repeat the toolchain preparation.
+
+### Rebuilding after an update
+
+On `main`, RecompLauncher can verify an existing game snapshot while compiling a new runtime. This happens automatically with at least four build jobs when setup finds no cached build for this version. First imports run sequentially by default. If setup finds a possible match, it checks the cached runtime before starting another build.
+
+If parallel reads slow down your drive, set `IRONMAN_OVERLAP_VERIFY=0` before opening RecompLauncher. See [launcher setup and timing logs](docs/LAUNCHER.md) for details.
 
 ### How to build
 
@@ -188,12 +222,12 @@ To disable a suit, prefix its folder name with `_` and restart. If a save used t
 
 Open **Settings** from the main menu or pause menu.
 
-RecompLauncher also offers video, graphics, ray tracing, button icon, mouse and cheat settings on the game’s page. Key bindings are under **Advanced**. Use the in-game menus for **Path Tracing**, **FSR 3 Auto** and frame rate adjustments in 1 FPS steps.
+RecompLauncher also offers video, graphics, ray tracing, button icon, mouse and cheat settings on the game’s page. Key bindings are under **Advanced**. Use the in-game menus for **HDR Settings**, **Path Tracing**, **FSR 3 Auto** and frame rate adjustments in 1 FPS steps.
 
 | Menu | Options |
 | --- | --- |
 | **Video** | Resolution, aspect ratio, frame rate, V-Sync, field of view, sharpening and brightness |
-| **HDR Settings** | Shown only on displays with HDR. HDR on or off, paper white, peak brightness, shadows and UI brightness. HDR also has to be on in Windows. With **Upscaling** set to **FSR3** the scene keeps its light above white. Without it, highlights are only made brighter |
+| **HDR Settings** | On an HDR display, enable HDR in Windows, then turn it on in the game. Adjust paper white, peak brightness, shadows and UI brightness. Set **Upscaling** to **FSR3** to preserve detail above white. Other modes brighten existing highlights. |
 | **Graphics** | Draw distance, upscaling and quality preset, anti-aliasing, anisotropic filtering, shadow resolution and Enhanced Lighting |
 | **Ray Tracing** | On supported hardware, enable experimental **Path Tracing** or adjust individual effects including ambient occlusion, sun shadows, reflections and global illumination. **Ray Tracing Quality** sets the ray budget. Enabling a ray tracing effect gives Enhanced Lighting soft shadows and indirect light from surrounding surfaces. |
 
@@ -242,10 +276,12 @@ In preliminary First Flight tests at 1366×768 on a GTX 950, TAA reduced average
 | [Graphics and display settings · PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) · [Wastelander121](https://github.com/Wastelander121) | Merged. [Video, Graphics and Ray Tracing](#graphics-settings) work alongside keyboard and mouse navigation. The main menu now reapplies the saved brightness on startup. |
 | [Custom suit slots and performance overlay · PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) · [Wastelander121](https://github.com/Wastelander121) | Merged. [Custom suits](#custom-suits) load at startup. **F1** toggles the performance overlay. |
 | [Path tracing and performance · PR #9](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/9) · [Wastelander121](https://github.com/Wastelander121) | Merged. Added path tracing, FSR 3 Auto, a frame rate slider, multithreaded draw preparation and shader precompilation. |
+| [HDR and frame pacing · PR #10](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/10) · [Wastelander121](https://github.com/Wastelander121) | Merged. Added HDR controls, adjusted frame delivery and fixed path-traced drone colors in First Flight. |
+| [RecompLauncher build time](#rebuilding-after-an-update) · [NitroGear504](https://github.com/NitroGear504-1) | Ongoing. Setup checks the SDK generator early, limits parallel jobs based on memory and overlaps verification with eligible rebuilds. |
 | Scaled glow rendering · [NitroGear504](https://github.com/NitroGear504-1) | Fixed and tested at 1366×768. In this test, rerouting arc reactor power no longer produced bright strips along the top and left edges. |
-| ARC Mod Manager · [NitroGear504](https://github.com/NitroGear504-1) and [Wastelander121](https://github.com/Wastelander121) | Separate tool in development for Iron Man 1 and 2. The prototype supports package editing, texture replacement and custom suit creation. Planned work includes UI improvements and FBX import and export. |
+| [ARC Mod Manager](https://github.com/NitroGear504-1/ARC-Mod-Manager) · [NitroGear504](https://github.com/NitroGear504-1) and [Wastelander121](https://github.com/Wastelander121) | In development. Edit packages, replace textures and create custom suits. The Windows mesh preview defaults to GPU rendering with a CPU fallback. Preview models in levels with terrain, lighting and shadows. Next up is checking replacement assets before installation. Rigged GLB import and an evaluation of FBX support are planned. |
 | CPU and GPU optimization, VRAM usage and frame pacing on modest hardware | Ongoing. Investigate frame time spikes during enemy spawns and explosions. |
-| Gameplay stability, full campaign compatibility and simpler setup | Planned |
+| Gameplay stability, full campaign compatibility | Planned |
 | [ReXGlue SDK v0.16.1 rebase](https://github.com/NitroGear504-1/rexglue-sdk/commit/f27e3ff951d9df08d42bde6bab11c0b0845c989a) · [NitroGear504](https://github.com/NitroGear504-1) | Integrated |
 | [Restored content, video options and PlayStation button prompts](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) · [Wastelander121](https://github.com/Wastelander121) | Merged |
 | [Higher frame rates and gameplay timing fixes](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/5) · [Wastelander121](https://github.com/Wastelander121) | Merged |
@@ -275,18 +311,34 @@ captures to a report; describe them instead and keep them local.
 
 ## Credits and contributing
 
-[**NitroGear504**](https://github.com/NitroGear504-1) created Iron Man Recomp and serves as project lead, main developer and maintainer. That work includes the native Direct3D 12 renderer, mouse camera control, in-game key rebinding and [RecompLauncher settings](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/8e53e5f11eb81bfb93e64566779ba59934934c17). The follow-up fixes cover [menu navigation](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/35ec666cd415e5b5c5d359aa67323c56803452e5), [keyboard binding labels](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/388ee3b611e05f2658c753109893add43282a2a0), [mouse clicks on prompts and settings arrows](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/9af3152506365072512712eb63763e5479379329) and glow sampling during power rerouting.
+[**NitroGear504**](https://github.com/NitroGear504-1) created Iron Man Recomp and leads development and maintenance. He also co-created [ARC Mod Manager](https://github.com/NitroGear504-1/ARC-Mod-Manager) with Wastelander121.
+
+<details>
+<summary>NitroGear504 · Renderer, controls and launcher work</summary>
+
+- Built the native Direct3D 12 renderer and customized the ReXGlue SDK.
+- Added mouse camera controls, in-game key rebinding and [RecompLauncher settings](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/8e53e5f11eb81bfb93e64566779ba59934934c17).
+- Fixed [menu navigation](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/35ec666cd415e5b5c5d359aa67323c56803452e5), [keyboard binding labels](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/388ee3b611e05f2658c753109893add43282a2a0), [mouse clicks on prompts and settings arrows](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/9af3152506365072512712eb63763e5479379329) and glow sampling during power rerouting.
+- Improved [launcher setup times](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/49ce482f2446ec64bf417c482856c2ab47726efd) and built the GPU viewport in ARC Mod Manager.
+
+</details>
 
 ### Contributors
 
-[**Wastelander121**](https://github.com/Wastelander121) is our top contributor. His work on graphics, gameplay and restored content made much of Beta 1 possible.
+[**Wastelander121**](https://github.com/Wastelander121) is our top contributor. His work spans graphics, gameplay and restored content. He also wrote the original ARC Mod Manager, including its package editor, patch installer and suit preview tools.
 
-- [PR #4](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) restored cut content, added playable suits, in-game settings and PlayStation button prompts, and improved graphics and performance.
-- [PR #5](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/5) added frame rate options from 30 to 240 FPS, fixed gameplay timing and camera jitter, and introduced level preloading to reduce stutter.
-- [PR #6](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/6) added native display resolutions, 21:9 and 32:9 ultrawide support, and an Exit to Desktop option. It also fixed menu scrolling and made it possible to change render and shadow resolutions without restarting the game.
-- [PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) split display and graphics settings, added motion vectors, anti-aliasing options and FSR 3 upscaling, and introduced dynamic lighting and optional ray tracing.
-- [PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) added custom suit slots, restored suit previews, the F1 overlay and ray tracing quality settings. It improved missile lighting, corrected excessive darkening and transparency issues in ray-traced global illumination, and fixed menu input lock, missing labels and flickering support buttons.
+<details>
+<summary>Wastelander121 · Merged pull requests (PR #4 through PR #10)</summary>
+
+- [PR #10](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/10) added HDR output and in-game brightness controls, improved frame pacing and grass transitions, and fixed drone colors in First Flight when path tracing is enabled.
 - [PR #9](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/9) added path tracing, automatic FSR 3 scaling and a frame rate slider. It also improved lighting, shader preparation, enemy spawning and cutscene loading.
+- [PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) added custom suit slots, restored suit previews, the F1 overlay and ray tracing quality settings. It improved missile lighting, corrected excessive darkening and transparency issues in ray-traced global illumination, and fixed menu input lock, missing labels and flickering support buttons.
+- [PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) split display and graphics settings, added motion vectors, anti-aliasing options and FSR 3 upscaling, and introduced dynamic lighting and optional ray tracing.
+- [PR #6](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/6) added native display resolutions, 21:9 and 32:9 ultrawide support, and an Exit to Desktop option. It also fixed menu scrolling and made it possible to change render and shadow resolutions without restarting the game.
+- [PR #5](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/5) added frame rate options from 30 to 240 FPS, fixed gameplay timing and camera jitter, and introduced level preloading to reduce stutter.
+- [PR #4](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) restored cut content, added playable suits, in-game settings and PlayStation button prompts, and improved graphics and performance.
+
+</details>
 
 ### Projects and dependencies
 
