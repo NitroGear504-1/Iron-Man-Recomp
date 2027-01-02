@@ -33,12 +33,6 @@ The project is a work in progress, aiming to develop a maintainable native rende
 
 </div>
 
-## What's new on `main`
-
-[**PR #10 · HDR support**](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/10) by [Wastelander121](https://github.com/Wastelander121) adds [HDR settings](#graphics-settings), adjusts frame pacing and fixes drone colors in First Flight when path tracing is on.
-
-RecompLauncher can now [verify game files while building an update](#rebuilding-after-an-update). These changes came after the Beta 1 release.
-
 ## Beta 1 · New content, graphics options and mod support
 
 Happy New Year! Thanks to everyone who tested the alpha builds, reported bugs and helped us get to `v0.1.0-beta.1`.
