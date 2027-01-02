@@ -36,13 +36,7 @@ if ($managed) {
     }
     $tool = Join-Path $codegen 'rexglue.exe'
 }
-# The modernized SDK prints its licence notice under the version line, so the
-# revision is the first line only.
-$toolVersion = @(& $tool --version)
-$toolVersion = if ($toolVersion.Count) { $toolVersion[0] } else { '' }
-if ($LASTEXITCODE -or $toolVersion -cnotmatch '^0\.16\.1\.1-dev\.g[0-9a-f]{7,40}$' -or -not $guestSdkPin.StartsWith(($toolVersion -split '\.g')[-1])) {
-    throw 'The installed code generator does not report the pinned SDK revision.'
-}
+$null = Get-PinnedGeneratorVersion $tool
 $manifest = Join-Path $WorkRoot '.local/IronMan_manifest.toml'
 $output = Join-Path $WorkRoot 'generated/default'
 if (Test-Path -LiteralPath $output) { throw 'Move generated/default aside before regenerating to avoid stale guest units.' }

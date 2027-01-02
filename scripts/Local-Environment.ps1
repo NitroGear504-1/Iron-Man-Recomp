@@ -113,3 +113,21 @@ function Assert-GuestOutputIdentity([string]$Output, [string]$GameRoot, [string]
         throw 'Generated guest inputs or outputs changed. Move generated/default aside and run Generate.ps1 again.'
     }
 }
+
+# A correct Git checkout can still have an older installed generator.
+function Assert-GeneratorRevision([string]$Version, [int]$ExitCode) {
+    $expected = '0.16.1.1-dev.g' + $guestSdkPin.Substring(0, 7)
+    if ($ExitCode -ne 0 -or $Version -cnotmatch '^0\.16\.1\.1-dev\.g([0-9a-f]{7,40})$' -or
+        !$guestSdkPin.StartsWith($Matches[1], [StringComparison]::Ordinal)) {
+        throw "Expected ReXGlue $expected... for $guestSdkPin. Got '$Version' (exit $ExitCode). Rebuild the installed SDK with scripts/Setup.ps1 -SdkSource <checkout> or select a matching SDK."
+    }
+}
+
+function Get-PinnedGeneratorVersion([string]$Tool) {
+    $outputLines = @(& $Tool --version)
+    $exitCode = $LASTEXITCODE
+    # The version is followed by a licence notice.
+    $first = if ($outputLines.Count) { [string]$outputLines[0] } else { '' }
+    Assert-GeneratorRevision $first $exitCode
+    $first
+}

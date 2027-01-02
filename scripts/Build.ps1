@@ -43,7 +43,15 @@ Assert-IronManCompilerCache `
     -BuildDirectory $buildDirectory `
     -CompilerArgs $compilerArgs
 
+$buildClock = [Diagnostics.Stopwatch]::StartNew()
+function Write-BuildStep([string]$Name) {
+    if ($WorkRoot) {
+        Write-Output "[native] $Name = $([Math]::Round($buildClock.Elapsed.TotalSeconds,2)) s"
+        $buildClock.Restart()
+    }
+}
 & "$PSScriptRoot/Prepare-Runtime.ps1" -SdkSource $SdkSource -GameRoot $GameRoot -WorkRoot $WorkRoot
+Write-BuildStep 'Prepare runtime sources'
 Push-Location $workspace
 try {
  if ($WorkRoot) {
@@ -52,7 +60,10 @@ try {
     cmake --preset native-local @compilerArgs "-DSDK:PATH=$SdkSource" "-DGUEST_DIR:PATH=$guestDirectory"
  }
  if($LASTEXITCODE){throw 'Runtime configure failed. Use -Clean if switching SDKs or moving the workspace.'}
+ Write-BuildStep 'Configure and generate'
  ninja -C $buildDirectory -j $Jobs IronMan
  if($LASTEXITCODE){throw 'Runtime build failed.'}
+ Write-BuildStep 'Ninja compile and link'
  & "$PSScriptRoot/Stage-LocalRuntime.ps1" -SdkSource $SdkSource -ControllerMappings $ControllerMappings -WorkRoot $WorkRoot
+ Write-BuildStep 'Verify and stage modules'
 } finally { Pop-Location }

@@ -27,6 +27,47 @@ it:
 ./scripts/Play.ps1 -DataRoot $data
 ```
 
+### Reducing first setup time
+
+Keep the same player data directory across setups. The managed SDK and
+runtime each have a verified cache. A new release can require a title build
+while still using the existing SDK. Changing build scripts also changes the
+release identity.
+
+New checkouts of the current pin fetch the SDK commit and its version parent.
+Git clones up to four dependencies concurrently and retries without a depth
+limit on failure. The revision, version tag and recursive pin checks still run.
+
+If you already built a clean, trusted SDK for this revision, set
+`IRONMAN_PREBUILT_SDK` to its absolute checkout path before starting the launcher.
+Point it at the source root containing `out/install/win-amd64`. The launcher
+verifies the checkout as it does with `-SdkSource` and stops if validation fails.
+Unset the variable to return to managed setup. Leave it unset on a fresh PC.
+
+Setup checks a disposable copy of the installed generator before reading
+the full extraction. An older generator can remain after a Git update.
+For a development checkout, run `./scripts/Setup.ps1 -SdkSource $env:IRONMAN_PREBUILT_SDK`
+to rebuild and install the pinned version. Keep the same player data directory.
+
+On a first import, setup hashes the source while copying it and then verifies
+the copy independently. With snapshots present it hashes the input and checks
+the matching snapshot before reuse. A same-size edit still invalidates the copy.
+
+For a timing comparison set `IRONMAN_OVERLAP_VERIFY=1` before opening the
+launcher or running preparation. This experimental mode runs the game import
+or verification alongside a new title build. Code generation reads a private,
+hash-checked copy of Default.xex. The runtime can only be published after both
+operations succeed. A possible runtime cache hit keeps verification first.
+On a hard drive, competing reads and writes can make overlap slower.
+Unset the variable to return to sequential setup. The log reports the
+worker duration separately from the time spent waiting for it.
+
+Preparation chooses up to 16 Ninja jobs using the logical processor count
+and a memory budget of 2 GiB per job plus 2 GiB reserved. Use
+`IRONMAN_BUILD_JOBS` (1 through 16) to override it or pass `-Jobs` directly
+to Play.ps1. Lower it if the machine starts paging. See the latest
+`logs/prepare-*.log` for timings and cache hits.
+
 Preparation holds an exclusive OS file lock per data directory. Build work lives
 in a disposable stage, not the package or extraction. A retry removes abandoned
 stages, then starts a fresh one; it does not depend on a cancelled process
