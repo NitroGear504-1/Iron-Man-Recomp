@@ -257,31 +257,63 @@ In preliminary First Flight tests at 1366×768 on a GTX 950, TAA reduced average
 
 ## Development Roadmap
 
-| Focus | Status |
+### Implemented
+
+These changes are on `main`. Individual releases may include only a subset.
+
+<details>
+<summary>Graphics, gameplay and restored content</summary>
+
+| Area | Changes |
 | --- | --- |
-| [Keyboard & Mouse](#keyboard-and-mouse) · [NitroGear504](https://github.com/NitroGear504-1) | Tested on Windows. Both Settings menus show a dedicated page after Controller Map with all 20 bindings. Mouse speed and Y-axis inversion take effect without a restart. |
-| Key rebinding | Implemented. Click a row to rebind it or use the current Select key to save. Assigning a key already in use swaps the bindings. Edits and resets stay in the editor until saved. |
-| Control profiles | Implemented. `IronMan.controls` stores bindings and mouse settings. Invalid profiles fall back to launch settings. A failed save restores the previous controls. |
-| Menu navigation | Tested. The selection bar follows the pointer, suit previews track the highlighted row, and Core Systems supports hovering in both directions. Pause-menu binding labels stay aligned while scrolling. |
-| Prompts and dialogs | Implemented. Mouse clicks work on mission briefings, suit and equipment screens, save prompts, mission results and movie unlocks. Open dialogs block clicks on the rows underneath. |
-| Video skipping and mouse capture | Implemented. A click skips supported startup videos, mission intros, boss and ending cutscenes. The pointer stays free while the HUD loads. The player camera restores the previous capture setting when gameplay starts. |
-| Animated cursor | Implemented. The red and gold pointer has a rotating blue reactor that pulses over interactive controls while the arrow tip stays fixed. |
-| [Support and Credits](#community-and-support) | Implemented. Two tabs at the bottom right of the main menu open developer links and project credits. Both tabs close during mission movies. |
-| [Graphics and display settings · PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) · [Wastelander121](https://github.com/Wastelander121) | Merged. [Video, Graphics and Ray Tracing](#graphics-settings) work alongside keyboard and mouse navigation. The main menu now reapplies the saved brightness on startup. |
-| [Custom suit slots and performance overlay · PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) · [Wastelander121](https://github.com/Wastelander121) | Merged. [Custom suits](#custom-suits) load at startup. **F1** toggles the performance overlay. |
-| [Path tracing and performance · PR #9](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/9) · [Wastelander121](https://github.com/Wastelander121) | Merged. Added path tracing, FSR 3 Auto, a frame rate slider, multithreaded draw preparation and shader precompilation. |
-| [HDR and frame pacing · PR #10](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/10) · [Wastelander121](https://github.com/Wastelander121) | Merged. Added HDR controls, adjusted frame delivery and fixed path-traced drone colors in First Flight. |
-| [RecompLauncher build time](#rebuilding-after-an-update) · [NitroGear504](https://github.com/NitroGear504-1) | Ongoing. Setup checks the SDK generator early, limits parallel jobs based on memory and overlaps verification with eligible rebuilds. |
-| Scaled glow rendering · [NitroGear504](https://github.com/NitroGear504-1) | Fixed and tested at 1366×768. In this test, rerouting arc reactor power no longer produced bright strips along the top and left edges. |
-| [ARC Mod Manager](https://github.com/NitroGear504-1/ARC-Mod-Manager) · [NitroGear504](https://github.com/NitroGear504-1) and [Wastelander121](https://github.com/Wastelander121) | In development. Edit packages, replace textures and create custom suits. The Windows mesh preview defaults to GPU rendering with a CPU fallback. Preview models in levels with terrain, lighting and shadows. Next up is checking replacement assets before installation. Rigged GLB import and an evaluation of FBX support are planned. |
-| CPU and GPU optimization, VRAM usage and frame pacing on modest hardware | Ongoing. Investigate frame time spikes during enemy spawns and explosions. |
-| Gameplay stability, full campaign compatibility | Planned |
-| [ReXGlue SDK v0.16.1 rebase](https://github.com/NitroGear504-1/rexglue-sdk/commit/f27e3ff951d9df08d42bde6bab11c0b0845c989a) · [NitroGear504](https://github.com/NitroGear504-1) | Integrated |
-| [Restored content, video options and PlayStation button prompts](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) · [Wastelander121](https://github.com/Wastelander121) | Merged |
-| [Higher frame rates and gameplay timing fixes](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/5) · [Wastelander121](https://github.com/Wastelander121) | Merged |
-| [Native resolutions, live video settings, ultrawide support and Exit to Desktop](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/6) · [Wastelander121](https://github.com/Wastelander121) | Merged |
-| Graphics, HUD and control fixes | Included in alpha.3 |
-| RecompLauncher achievement synchronization | Verified in alpha.3.1 |
+| Rendering and HUD | Graphics, HUD and control fixes shipped in alpha.3. A later fix removed bright strips during reactor power rerouting at 1366×768. |
+| Restored content · [PR #4](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/4) | Restored cut content and playable suits, added video options and PlayStation button prompts. |
+| Frame rate · [PR #5](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/5) | Added higher frame rates, corrected gameplay timing and reduced camera jitter. |
+| Display · [PR #6](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/6) | Added native resolutions, 21:9 and 32:9 support, live resolution changes and Exit to Desktop. |
+| [Graphics settings](#graphics-settings) · [PR #7](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/7) | Separated Video, Graphics and Ray Tracing settings. Added FSR 3 upscaling and restored saved brightness at startup. |
+| [Custom suits](#custom-suits) and telemetry · [PR #8](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/8) | Added custom suit slots, startup loading and a performance overlay toggled with **F1**. |
+| Path tracing and performance · [PR #9](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/9) | Added path tracing, FSR 3 Auto, a frame rate slider, multithreaded draw preparation and shader precompilation. |
+| HDR and frame pacing · [PR #10](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/10) | Added HDR controls, adjusted frame delivery and corrected drone colors in First Flight with path tracing enabled. |
+
+</details>
+
+<details>
+<summary>Controls and menus</summary>
+
+| Area | Changes |
+| --- | --- |
+| [Keyboard and mouse](#keyboard-and-mouse) | Both Settings menus list all 20 bindings. Mouse speed and Y-axis inversion take effect immediately. |
+| Key bindings and profiles | Rebinding swaps conflicting keys. Changes and resets apply on save. `IronMan.controls` stores bindings and mouse settings. Invalid profiles fall back to launch settings, and failed saves restore the previous controls. |
+| Menu navigation | The selection bar and suit previews follow the pointer. Core Systems supports hovering in both directions, and binding labels stay aligned while scrolling. |
+| Prompts and dialogs | Mouse input covers briefings, equipment, suits, save prompts, mission results and movie unlocks. Open dialogs block clicks on underlying controls. |
+| Cursor and video playback | The animated cursor highlights interactive controls. Click to skip supported videos and cutscenes. Mouse capture resumes when gameplay starts. |
+| [Support and Credits](#community-and-support) | Main menu tabs display project credits and developer links. Both close during mission movies. |
+
+</details>
+
+<details>
+<summary>Build tools, launcher integration and mod support</summary>
+
+| Area | Changes |
+| --- | --- |
+| [ReXGlue SDK](https://github.com/NitroGear504-1/rexglue-sdk/commit/f27e3ff951d9df08d42bde6bab11c0b0845c989a) | Integrated the v0.16.1 rebase. |
+| Achievements | Verified RecompLauncher achievement synchronization in alpha.3.1. |
+| [RecompLauncher setup](#rebuilding-after-an-update) | Setup checks the SDK generator early, limits parallel jobs based on available memory and verifies game files in parallel on eligible rebuilds. |
+| [ARC Mod Manager](https://github.com/NitroGear504-1/ARC-Mod-Manager) | The companion tool supports package editing, texture replacement and custom suits. The Windows preview uses GPU rendering by default, with a CPU fallback, and displays levels with terrain, lighting and shadows. |
+
+</details>
+
+### In progress and planned
+
+| Status | Area | Next steps |
+| --- | --- | --- |
+| In progress | RecompLauncher build time | Reduce SDK verification and compilation time. Measure first installs and rebuilds separately. |
+| In progress | Runtime performance | Investigate frame time spikes during enemy spawns and explosions. Reduce CPU, GPU and video memory pressure on lower-end hardware. |
+| In progress | [ARC Mod Manager](https://github.com/NitroGear504-1/ARC-Mod-Manager) | Validate replacement assets before installation. Rigged GLB import is planned. FBX support is under evaluation. |
+| Planned | Campaign compatibility | Test every mission, including checkpoints, level transitions and save recovery. |
+| Planned | **F1** performance overlay | Restyle the FPS counter and detailed metrics with a blue, JARVIS-inspired display. |
+| Planned | Application icon | Use the icon selected in RecompLauncher when available. Download it once while online, cache it locally and use a fallback if the first launch is offline. |
+| Planned | Built-in launcher | Add a customizable background, Play, settings, controls, achievements, diagnostics, Credits and Support. Preserve direct launch through RecompLauncher. |
 
 ## Community and support
 
@@ -305,10 +337,12 @@ captures to a report; describe them instead and keep them local.
 
 ## Credits and contributing
 
-[**NitroGear504**](https://github.com/NitroGear504-1) created Iron Man Recomp and leads development and maintenance. He also co-created [ARC Mod Manager](https://github.com/NitroGear504-1/ARC-Mod-Manager) with Wastelander121.
+### Project lead
+
+[**NitroGear504**](https://github.com/NitroGear504-1) — Creator and maintainer of Iron Man Recomp. Responsible for the native Direct3D 12 renderer, SDK integration, input systems and RecompLauncher support. Co-creator of [ARC Mod Manager](https://github.com/NitroGear504-1/ARC-Mod-Manager).
 
 <details>
-<summary>NitroGear504 · Renderer, controls and launcher work</summary>
+<summary>NitroGear504 · Selected contributions</summary>
 
 - Built the native Direct3D 12 renderer and customized the ReXGlue SDK.
 - Added mouse camera controls, in-game key rebinding and [RecompLauncher settings](https://github.com/NitroGear504-1/Iron-Man-Recomp/commit/8e53e5f11eb81bfb93e64566779ba59934934c17).
@@ -317,12 +351,12 @@ captures to a report; describe them instead and keep them local.
 
 </details>
 
-### Contributors
+### Principal contributor
 
-[**Wastelander121**](https://github.com/Wastelander121) is our top contributor. His work spans graphics, gameplay and restored content. He also wrote the original ARC Mod Manager, including its package editor, patch installer and suit preview tools.
+[**Wastelander121**](https://github.com/Wastelander121) — Graphics, frame pacing, gameplay timing and content restoration. Co-creator of ARC Mod Manager.
 
 <details>
-<summary>Wastelander121 · Merged pull requests (PR #4 through PR #10)</summary>
+<summary>Wastelander121 · Merged pull requests (#4–#10)</summary>
 
 - [PR #10](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/10) added HDR output and in-game brightness controls, improved frame pacing and grass transitions, and fixed drone colors in First Flight when path tracing is enabled.
 - [PR #9](https://github.com/NitroGear504-1/Iron-Man-Recomp/pull/9) added path tracing, automatic FSR 3 scaling and a frame rate slider. It also improved lighting, shader preparation, enemy spawning and cutscene loading.
@@ -346,21 +380,20 @@ captures to a report; describe them instead and keep them local.
 
 The optional controller mapping database is not vendored. Applicable upstream credits and dependency obligations are documented in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
 
-### AI-assisted development
+### Development history and AI assistance
 
-This project was
-developed from scratch as a maintainer-directed project, with AI-assisted
-guidance, implementation and correction from Gemini and ChatGPT, followed by
-Codex and Cline-assisted development. Some regions were rewritten with
-access to an earlier local baseline for behavioural comparison; they are
-rewrites, not clean-room or independently created implementations. The
-maintainer of record is NitroGear504. No claim of exclusive ownership is
-made over AI-generated expression, and no AI chat transcript, tool state or
-vendor material is included here.
+NitroGear504 directed development from the outset. Gemini, ChatGPT and Claude assisted with design, implementation and corrections. Later work also used Codex and Cline. Some rewrites used an earlier local baseline for behavioral comparison and do not qualify as clean-room or independent implementations.
+
+The maintainer claims no exclusive ownership of AI-generated expression. The repository excludes AI chat transcripts, tool state and vendor material from those sessions.
 
 ### Contributing
 
-Contributions are welcome under [CONTRIBUTING.md](CONTRIBUTING.md): inbound equals outbound, Developer Certificate of Origin 1.1 sign-off, and explicit provenance for imported, adapted or rewritten work. Do not submit game files, generated guest code, captures, binaries or credentials.
+[CONTRIBUTING.md](CONTRIBUTING.md) defines the submission requirements. Contributions follow the license of the affected work. New original project code defaults to GPL-3.0-only. Upstream material retains its original terms.
+
+- Sign off each commit under the [Developer Certificate of Origin 1.1](https://developercertificate.org/) with `git commit -s`.
+- Identify the sources of imported, adapted or rewritten material. Include the upstream revision, file paths, license, notices and a description of the changes.
+- Disclose AI assistance in the pull request. Name the tools used and confirm that you reviewed and edited the work and can publish it under the applicable terms.
+- Exclude game data, generated guest code, captures, binaries, credentials and material of unknown origin.
 
 ## Licensing and disclaimer
 
