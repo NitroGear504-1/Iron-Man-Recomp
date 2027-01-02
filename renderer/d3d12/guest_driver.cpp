@@ -503,6 +503,7 @@ protected:
       ironman::d3d12::PackShaderConstants(
           regs, &last_vs_->GetConstantRegisterMap(), xenos::ShaderType::kVertex,
           draw.vs_constants);
+      SetGrassFade(*last_vs_, regs, draw.vs_constants);
       ironman::d3d12::PackShaderConstants(
           regs, last_ps_ ? &last_ps_->GetConstantRegisterMap() : nullptr,
           xenos::ShaderType::kPixel, draw.ps_constants);
@@ -822,6 +823,8 @@ protected:
     draw.color_targets_written = ps ? ps->GetWritesColorTargets() : 0;
     // screenFx_HDR_2x2_Desat_Bloom of the title's Shaders.pkg.
     draw.composite = ps && info.ps_hash == 0xb4912c3996b36229ull;
+    // Makes colors out of the brightness and the two colors that a film has.
+    draw.film = ps && info.ps_hash == 0x4bd58c0e01c5d9b0ull;
     draw.world = (vs->GetConstantRegisterMap().float_bitmap[0] & 0xff) == 0xff;
     draw.placed = (vs->GetConstantRegisterMap().float_bitmap[0] & 0xf) == 0xf;
     draw.ground = (vs->GetConstantRegisterMap().float_bitmap[0] >> 63 & 1) &&
@@ -1103,6 +1106,7 @@ protected:
     ironman::d3d12::PackShaderConstants(
         regs, &vs->GetConstantRegisterMap(), xenos::ShaderType::kVertex,
         draw.vs_constants);
+    SetGrassFade(*vs, regs, draw.vs_constants);
     // Scale lighting constants for the desert lighting PS at draw time.
     // This ensures we scale the constants after the guest has set them for this draw.
     if (ps && ps->GetUcodeDataHash() == 5464427714671139248ull &&
@@ -2094,6 +2098,29 @@ private:
                 register_file_->Get<xenos::reg::RB_BLENDCONTROL>().value, draw.indices.size(),
                 formats, what);
   }
+  // The shaders of grass make plants smaller from 90 m on, by 0.05 for each meter. Both numbers
+  // are in c254 and c255, each in another place. src/grass_lod.cpp has others for each draw, and
+  // puts them in the part of instanceParams, c91, that the shaders do not read.
+  static void SetGrassFade(const CaptureShader &vs, const xenos::RegisterFile &regs,
+                           std::vector<float> &constants) {
+    const auto &map = vs.GetConstantRegisterMap().float_bitmap;
+    const auto has = [&](uint32_t c) { return (map[c / 64] >> (c % 64) & 1) != 0; };
+    if (!has(91) || !has(254) || !has(255) || !has(17))
+      return;
+    float params[4];
+    std::memcpy(params, &regs.values[uint32_t(xenos::Register::SHADER_CONSTANT_000_X) + 91 * 4],
+                sizeof(params));
+    if (!(params[1] > 0) || !(params[2] > 0) || constants.size() < 8)
+      return;
+    // They are the last two that a shader can have.
+    const auto last = constants.end() - 8;
+    const auto start = std::find(last, constants.end(), -90.0f);
+    const auto slope = std::find(last, constants.end(), 0.05f);
+    if (start == constants.end() || slope == constants.end())
+      return;
+    *start = -params[1];
+    *slope = params[2];
+  }
   // See unlit.h. The registers are those of the title's own shaders, and all but a few of them,
   // which are for what is far away, have cloudMap or the light of a figure in SHCoeffsR to B.
   const UnlitShader *UnlitOf(const CaptureShader &vs, const CaptureShader &ps) {
@@ -2423,6 +2450,11 @@ void IronManGraphicsDriver::ApplyVideoSettings() {
     }
   }
   const std::string sharpening = ReadSetting("ironman.video_sharpening");
+  options.hdr = ReadSetting("ironman.video_hdr") == "on";
+  options.hdr_paper = float(number("ironman.video_hdr_paper_white", 200));
+  options.hdr_peak = float(number("ironman.video_hdr_peak", 0));
+  options.hdr_hud = float(number("ironman.video_hdr_ui", 200));
+  options.hdr_shadows = float(number("ironman.video_hdr_shadows", 50)) / 100;
   options.sharpening = sharpening == "high"     ? 2.6f
                        : sharpening == "medium" ? 1.7f
                        : sharpening == "low"    ? 0.9f

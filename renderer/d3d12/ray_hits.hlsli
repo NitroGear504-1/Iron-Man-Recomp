@@ -129,6 +129,7 @@ Hit Cast(float3 from, float3 way, float least, float most, uint what) {
 }
 // Whether nothing is in the way, as far as `most`. The ground does not stop light from below, as
 // in ray_tracing.hlsl.
+static float stopped_at;  // How far away what is in the way is, where there is something.
 bool Open(float3 from, float3 way, float least, float most, uint what) {
   RayDesc ray;
   ray.Origin = from;
@@ -145,7 +146,11 @@ bool Open(float3 from, float3 way, float least, float most, uint what) {
         query.CommitNonOpaqueTriangleHit();
     }
   }
-  return query.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+  stopped_at = most;
+  if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+    return true;
+  stopped_at = query.CommittedRayT();
+  return false;
 }
 bool Open(float3 from, float3 way, float least, float most) {
   return Open(from, way, least, most, 3 | kHoled);

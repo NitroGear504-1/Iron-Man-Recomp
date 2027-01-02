@@ -42,6 +42,11 @@ struct Hero {
   std::vector<ironman::SmoothBone> bones;
   float worst = 0;
   int worst_bone = 0, jumped = 0, lines = 0;
+  // While his animation goes on, and for how many frames more one of its clips has started again.
+  bool running = false;
+  int looped = 0;
+  uint32_t loop_pose = 0, loop_animation = 0;
+  ironman::SmoothLoop loop;
 } hero;
 
 uint64_t Frame() { return ironman_tick::sequence.load(std::memory_order_relaxed) / 2; }
@@ -52,6 +57,20 @@ namespace ironman {
 // The title moved the hero in the air, flying or hovering.
 void FlightStep() { hero.flight = Frame(); }
 }  // namespace ironman
+
+extern "C" REX_FUNC(__imp__sub_82240E68);
+namespace {
+void SetBone(PPCContext& ctx, uint8_t* base) { __imp__sub_82240E68(ctx, base); }
+}  // namespace
+
+// Which part of its animation a clip plays in this frame: (clip, step, ..., begin, end, loops).
+// The last is how many times it started again in that.
+extern "C" REX_FUNC(__imp__sub_824CDD70);
+REX_HOOK_RAW(sub_824CDD70) {
+  const uint32_t loops = ctx.r7.u32;
+  __imp__sub_824CDD70(ctx, base);
+  if (hero.running && loops && int32_t(LoadU32(base, loops)) > 0) hero.looped = 3;
+}
 
 // Moves the animation of a character on: (animation, step). It writes each bone with the
 // function below. The hero is the one without levels of detail, whose number is at 304.
@@ -69,7 +88,44 @@ REX_HOOK_RAW(sub_82102C50) {
     hero.worst = 0;
     hero.jumped = 0;
   }
+  const float step = float(ctx.f1.f64);
+  // The one that has no levels of detail.
+  const bool is_hero = LoadU32(base, animation + 304) == 0;
+  if (is_hero) {
+    if (hero.loop_animation != animation) hero.loop.Forget();
+    hero.loop_animation = animation;
+    hero.loop_pose = LoadU32(base, animation + 156);
+    hero.loop.Begin();
+    hero.running = true;
+  }
   __imp__sub_82102C50(ctx, base);
+  if (is_hero) {
+    hero.running = false;
+    const uint32_t pose = hero.loop_pose;
+    hero.loop_pose = 0;
+    const bool smoothed = hero.loop.End(step, hero.looped > 0);
+    if (hero.loop.Started()) hero.looped = 0;
+    if (hero.looped > 0) --hero.looped;
+    const PPCContext saved = ctx;
+    // Below what the title has on its stack.
+    const uint32_t matrix = (ctx.r1.u32 - 512) & ~15u;
+    for (uint32_t bone = 0; smoothed && bone < hero.loop.Count(); ++bone) {
+      if (!hero.loop.Has(bone)) continue;
+      const ironman::Rows& turn = hero.loop.Turn(bone);
+      const ironman::Offset& place = hero.loop.Place(bone);
+      for (uint32_t c = 0; c < 3; ++c) {
+        for (uint32_t r = 0; r < 3; ++r) StoreFloat(base, matrix + 16 * r + 4 * c, turn[r][c]);
+        StoreFloat(base, matrix + 48 + 4 * c, place[c]);
+      }
+      for (uint32_t r = 0; r < 4; ++r) StoreFloat(base, matrix + 16 * r + 12, r == 3 ? 1.0f : 0.0f);
+      ctx.r1.u64 = matrix - 256;
+      ctx.r3.u64 = pose;
+      ctx.r4.u64 = bone;
+      ctx.r5.u64 = matrix;
+      SetBone(ctx, base);
+    }
+    ctx = saved;
+  }
   if (hero.pose && hero.jumped && ++hero.lines <= kMostLines)
     REXLOG_INFO("IronMan: smoothed {} bones in the air, most bone {} by {:.2f} degrees, step {:.2f} ms",
                 hero.jumped, hero.worst_bone, hero.worst, hero.step * 1000);
@@ -77,11 +133,10 @@ REX_HOOK_RAW(sub_82102C50) {
 }
 
 // Sets a bone of a pose: (pose, bone, matrix). The matrix is the caller's own copy.
-extern "C" REX_FUNC(__imp__sub_82240E68);
 REX_HOOK_RAW(sub_82240E68) {
   const uint32_t bone = ctx.r4.u32, matrix = ctx.r5.u32;
-  if (hero.pose && ctx.r3.u32 == hero.pose && bone < 512) {
-    if (hero.bones.size() <= bone) hero.bones.resize(bone + 1);
+  const bool in_air = hero.pose && ctx.r3.u32 == hero.pose;
+  if ((in_air || (hero.loop_pose && ctx.r3.u32 == hero.loop_pose)) && bone < 512) {
     ironman::Rows turn;
     ironman::Offset place;
     float sum = 0;
@@ -93,8 +148,11 @@ REX_HOOK_RAW(sub_82240E68) {
     bool plain = std::isfinite(sum);
     for (const auto& row : turn)
       plain = plain && std::abs(row[0] * row[0] + row[1] * row[1] + row[2] * row[2] - 1) < 0.01f;
-    if (plain) {
-      const float jump = hero.bones[bone].Update(turn, place, hero.step, hero.flying);
+    if (plain && in_air) {
+      if (hero.bones.size() <= bone) hero.bones.resize(bone + 1);
+      // Where an animation starts again, all bones go on together, see SmoothLoop.
+      const float jump =
+          hero.bones[bone].Update(turn, place, hero.step, hero.flying && hero.looped == 0);
       for (uint32_t c = 0; c < 3; ++c) {
         for (uint32_t r = 0; r < 3; ++r) StoreFloat(base, matrix + 16 * r + 4 * c, turn[r][c]);
         StoreFloat(base, matrix + 48 + 4 * c, place[c]);
@@ -104,6 +162,7 @@ REX_HOOK_RAW(sub_82240E68) {
         if (jump > hero.worst) hero.worst = jump, hero.worst_bone = int(bone);
       }
     }
+    if (hero.loop_pose) hero.loop.Set(bone, turn, place, plain);
   }
   __imp__sub_82240E68(ctx, base);
 }

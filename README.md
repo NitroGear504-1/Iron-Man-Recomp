@@ -193,6 +193,7 @@ RecompLauncher also offers video, graphics, ray tracing, button icon, mouse and 
 | Menu | Options |
 | --- | --- |
 | **Video** | Resolution, aspect ratio, frame rate, V-Sync, field of view, sharpening and brightness |
+| **HDR Settings** | Shown only on displays with HDR. HDR on or off, paper white, peak brightness, shadows and UI brightness. HDR also has to be on in Windows. With **Upscaling** set to **FSR3** the scene keeps its light above white. Without it, highlights are only made brighter |
 | **Graphics** | Draw distance, upscaling and quality preset, anti-aliasing, anisotropic filtering, shadow resolution and Enhanced Lighting |
 | **Ray Tracing** | On supported hardware, enable experimental **Path Tracing** or adjust individual effects including ambient occlusion, sun shadows, reflections and global illumination. **Ray Tracing Quality** sets the ray budget. Enabling a ray tracing effect gives Enhanced Lighting soft shadows and indirect light from surrounding surfaces. |
 

@@ -189,6 +189,31 @@ $after = @'
 '@
 $om = Edit-DxbcSite $om 'alpha-to-coverage pixel' $before $after
 
+# With HDR the picture of the scene has 16 bits with an exponent. What is brighter than white stays
+# there, but alpha still has to end at 1, as it does in 8 bits: it says how much of a draw covers
+# what is behind it, and how much glows. PrepareSmoothing in native_d3d12.cpp sets the flag.
+$before = @'
+    a_.OpMov(dxbc::Dest::O(i), dxbc::Src::R(system_temp_color));
+  }
+  PopSystemTemp();
+'@
+$after = @'
+    if (i == 0) {
+      a_.OpAnd(dxbc::Dest::R(gamma_temp, 0b0001), LoadFlagsSystemConstant(),
+               dxbc::Src::LU(uint32_t(1) << 31));
+      a_.OpIf(true, dxbc::Src::R(gamma_temp, dxbc::Src::kXXXX));
+      a_.OpMax(dxbc::Dest::R(system_temp_color), dxbc::Src::R(system_temp_color),
+               dxbc::Src::LF(0.0f));
+      a_.OpMin(dxbc::Dest::R(system_temp_color), dxbc::Src::R(system_temp_color),
+               dxbc::Src::LF(4.0f, 4.0f, 4.0f, 1.0f));
+      a_.OpEndIf();
+    }
+    a_.OpMov(dxbc::Dest::O(i), dxbc::Src::R(system_temp_color));
+  }
+  PopSystemTemp();
+'@
+$om = Edit-DxbcSite $om 'light above white' $before $after
+
 $before = @'
     a_.OpMov(dxbc::Dest::OMask(), coverage_src);
 '@

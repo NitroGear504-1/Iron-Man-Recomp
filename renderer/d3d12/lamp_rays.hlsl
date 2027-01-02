@@ -92,7 +92,10 @@ float MostBounce(float3 place) {
 }
 static const float kLeastBounce = 0.0025;  // The light of the sky is a hundred times that.
 uint RaysFor(float most, uint rays) {
-  return clamp(uint(ceil(float(rays) * sqrt(most / 0.04))), min(rays, 2), rays);
+  // By day it is a small part of all the light there is, and so is its grain.
+  float3 open = (lamp_frame.ground.rgb + lamp_frame.sky.rgb) * 0.5;
+  float enough = 0.04 + 2 * max(Most(open) - 0.1, 0);
+  return clamp(uint(ceil(float(rays) * sqrt(most / enough))), min(rays, 2), rays);
 }
 
 #if defined(DIRECT)
@@ -416,6 +419,15 @@ void main(uint3 id : SV_DispatchThreadID) {
     return;
   int2 pixel = int2(id.xy);
   float3 middle = found.Load(int3(pixel, 0));
+  // Where no light gets to, all of this is 0.
+  float3 any_light = middle;
+  for (int c = 0; c < 4; ++c)
+    any_light += found.Load(int3(clamp(pixel + (int2(c & 1, c >> 1) * 3 + shift) * int(apart),
+                                       int2(0, 0), int2(half_size) - 1), 0));
+  if (all(any_light <= 0)) {
+    result[id.xy] = float3(0, 0, 0);
+    return;
+  }
   float z = DepthAt(FullPixel(pixel));
   Surface own = ReadSurface(pixel);
   if (z <= 0 || own.kind == 0) {
@@ -447,6 +459,14 @@ void main(uint3 id : SV_DispatchThreadID) {
   float z = DepthAt(pixel);
   result[id.xy] = float3(0, 0, 0);
   if (z <= 0)
+    return;
+  float3 any_light = found.Load(int3(pixel, 0));
+  for (int c = 0; c < 4; ++c) {
+    int2 beside = int2(c & 1, c >> 1);
+    any_light += found.Load(int3(clamp(pixel + beside * 3 - 2, int2(0, 0), int2(full_size) - 1), 0));
+    any_light += bounce.Load(int3(clamp(pixel / 2 + beside, int2(0, 0), int2(half_size) - 1), 0));
+  }
+  if (all(any_light <= 0))
     return;
   float3 place = PlaceOf(pixel, z);
   int2 corner;

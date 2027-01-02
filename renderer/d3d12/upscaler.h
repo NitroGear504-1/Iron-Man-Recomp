@@ -40,6 +40,7 @@ class Upscaler {
   bool possible_ = false, ready_ = false, reset_ = true, failed_ = false;
   uint32_t from_width_ = 0, from_height_ = 0, width_ = 0, height_ = 0;
   bool changes_ = false;
+  bool wide_ = false;
   size_t depth_index_ = 0;
   ComPtr<ID3D12RootSignature> root_;
   std::vector<ComPtr<ID3D12PipelineState>> pipelines_;
@@ -73,10 +74,10 @@ public:
   }
   // Only with nothing in flight. From images of one size to another. With `changes` the scene can
   // be in any part of those, see Record, and the first size can be another one later without
-  // losing the picture.
+  // losing the picture. With `wide` the result is for WideScene.
   void Make(uint32_t from_width, uint32_t from_height, uint32_t width, uint32_t height,
-            bool changes) {
-    if (ready_ && changes == changes_ && width == width_ && height == height_) {
+            bool changes, bool wide) {
+    if (ready_ && wide == wide_ && changes == changes_ && width == width_ && height == height_) {
       if (from_width == from_width_ && from_height == from_height_)
         return;
       if (changes) {
@@ -95,6 +96,7 @@ public:
     from_width_ = from_width;
     from_height_ = from_height;
     changes_ = changes;
+    wide_ = wide;
     width_ = width;
     height_ = height;
     try {
@@ -121,7 +123,9 @@ public:
       depth_ = Outside(MakeImage(shared.dilatedDepth));
       motion_ = Outside(MakeImage(shared.dilatedMotionVectors));
       nearest_ = Outside(MakeImage(shared.reconstructedPrevNearestDepth));
-      result_ = Outside(MakeImage(Describe(FFX_SURFACE_FORMAT_R8G8B8A8_UNORM, width, height)));
+      result_ = Outside(MakeImage(Describe(wide ? FFX_SURFACE_FORMAT_R10G10B10A2_UNORM
+                                                : FFX_SURFACE_FORMAT_R8G8B8A8_UNORM,
+                                           width, height)));
       depth_index_ = MakeDepth(from_width, from_height);
       scene_depth_ = Outside(depth_index_);
       own_ = images_.size();
@@ -175,7 +179,7 @@ public:
   }
   // Makes `large` out of `scene`, both render targets before and after. `velocity` has how far
   // each pixel moved since the last frame, in pixels, and is for pixel shaders before and after.
-  // Without it, the picture is only stretched.
+  // Without it, the picture is only stretched. With `wide` only Result has it.
   void Record(ID3D12GraphicsCommandList *list, Frame &f, uint32_t &view_index,
               ID3D12Resource *scene, ID3D12Resource *large, ID3D12Resource *velocity,
               const float jitter[2], const ironman::d3d12::Lens &lens, float milliseconds,
@@ -203,6 +207,7 @@ public:
       d.upscaleSize = {width_, height_};
       d.frameTimeDelta = milliseconds;
       d.preExposure = 1;
+      d.outputScale = wide_ ? 0.5f : 1.0f;  // WideScene::kScale.
       d.reset = reset_;
       d.cameraNear = lens.far_plane;   // In this order for a reversed depth.
       d.cameraFar = lens.near_plane;
@@ -220,13 +225,18 @@ public:
     for (auto &image : images_)
       To(image, kRest);
     Barrier(list, scene, kRest, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    auto *result = static_cast<ID3D12Resource *>(result_.resource);
+    auto *result = Result();
+    if (wide_)
+      return;
     Barrier(list, result, kRest, D3D12_RESOURCE_STATE_COPY_SOURCE);
     Barrier(list, large, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST);
     list->CopyResource(large, result);
     Barrier(list, large, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET);
     Barrier(list, result, D3D12_RESOURCE_STATE_COPY_SOURCE, kRest);
   }
+
+  // For compute shaders, after Record and until the next one.
+  ID3D12Resource *Result() const { return static_cast<ID3D12Resource *>(result_.resource); }
 
 private:
   static const std::vector<Pass> &Passes() {
@@ -278,14 +288,14 @@ private:
     return passes;
   }
   static constexpr char kStretchCS[] = R"hlsl(
-cbuffer Settings : register(b0) { float2 size; float2 part; };
+cbuffer Settings : register(b0) { float2 size; float2 part; float scale; };
 Texture2D<float4> scene : register(t0);
 SamplerState linear_clamp : register(s1);
 RWTexture2D<float4> result : register(u0);
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
   if (all(float2(id.xy) < size))
-    result[id.xy] = float4(scene.SampleLevel(linear_clamp, (float2(id.xy) + 0.5) / size * part, 0).rgb, 1);
+    result[id.xy] = float4(scene.SampleLevel(linear_clamp, (float2(id.xy) + 0.5) / size * part, 0).rgb * scale, 1);
 }
 )hlsl";
 
@@ -296,6 +306,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     case FFX_SURFACE_FORMAT_R32G32_FLOAT: return DXGI_FORMAT_R32G32_FLOAT;
     case FFX_SURFACE_FORMAT_R32_UINT: return DXGI_FORMAT_R32_UINT;
     case FFX_SURFACE_FORMAT_R8G8B8A8_UNORM: return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case FFX_SURFACE_FORMAT_R10G10B10A2_UNORM: return DXGI_FORMAT_R10G10B10A2_UNORM;
     case FFX_SURFACE_FORMAT_R16G16_FLOAT: return DXGI_FORMAT_R16G16_FLOAT;
     case FFX_SURFACE_FORMAT_R16_FLOAT: return DXGI_FORMAT_R16_FLOAT;
     case FFX_SURFACE_FORMAT_R16_SNORM: return DXGI_FORMAT_R16_SNORM;
@@ -530,9 +541,10 @@ void main(uint3 id : SV_DispatchThreadID) {
       Write(i ? nullptr : &to, 0, cpu);
       cpu.ptr += view_step_;
     }
-    const float size[4] = {float(width_), float(height_), part_wide, part_high};
+    const float size[5] = {float(width_), float(height_), part_wide, part_high,
+                           wide_ ? 0.5f : 1.0f};
     list_->SetPipelineState(stretch_.Get());
-    list_->SetComputeRoot32BitConstants(0, 4, size, 0);
+    list_->SetComputeRoot32BitConstants(0, 5, size, 0);
     list_->SetComputeRootDescriptorTable(2, gpu);
     list_->Dispatch((width_ + 7) / 8, (height_ + 7) / 8, 1);
   }

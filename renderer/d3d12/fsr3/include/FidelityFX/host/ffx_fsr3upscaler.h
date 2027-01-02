@@ -207,6 +207,7 @@ typedef struct FfxFsr3UpscalerDispatchDescription {
     float                       sharpness;                          ///< The sharpness value between 0 and 1, where 0 is no additional sharpness and 1 is maximum additional sharpness.
     float                       frameTimeDelta;                     ///< The time elapsed since the last frame (expressed in milliseconds).
     float                       preExposure;                        ///< The pre exposure value (must be > 0.0f)
+    float                       outputScale;                        ///< Not in AMD's source: what the output is multiplied by when it is stored. 0 is 1.
     bool                        reset;                              ///< A boolean value which when set to true, indicates the camera has moved discontinuously.
     float                       cameraNear;                         ///< The distance to the near plane of the camera.
     float                       cameraFar;                          ///< The distance to the far plane of the camera.

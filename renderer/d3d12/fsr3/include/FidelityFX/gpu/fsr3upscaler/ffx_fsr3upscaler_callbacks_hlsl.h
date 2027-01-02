@@ -81,6 +81,7 @@ cbuffer cbFSR3Upscaler : FFX_FSR3UPSCALER_DECLARE_CB(FSR3UPSCALER_BIND_CB_FSR3UP
     FfxFloat32    fShadingChangeScale;
     FfxFloat32    fAccumulationAddedPerFrame;
     FfxFloat32    fMinDisocclusionAccumulation;
+    FfxFloat32    fOutputScale;  // Not in AMD's source. See WideScene.
 };
 
 #define FFX_FSR3UPSCALER_CONSTANT_BUFFER_1_SIZE (sizeof(cbFSR3Upscaler) / 4)  // Number of 32-bit values. This must be kept in sync with the cbFSR3Upscaler size.
@@ -523,6 +524,12 @@ RWTexture2D<FfxFloat32x4> rw_upscaled_output : FFX_FSR3UPSCALER_DECLARE_UAV(FSR3
 
 void StoreUpscaledOutput(FfxUInt32x2 iPxPos, FfxFloat32x3 fColor)
 {
+    if (fOutputScale < 1.0f)
+    {
+        // What is still too bright keeps its color.
+        fColor *= fOutputScale;
+        fColor /= max(1.0f, max(fColor.r, max(fColor.g, fColor.b)));
+    }
     rw_upscaled_output[iPxPos] = FfxFloat32x4(fColor, 1.f);
 }
 #endif

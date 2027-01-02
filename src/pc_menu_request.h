@@ -335,8 +335,8 @@ class MenuInput final : public rex::ui::IUIEventListener {
       return x>=210 && x<=1050 && y>=290 && y<626 ? 1+(y-290)/48 : 0;
     if(screen=="main" || screen=="settings" || screen=="front" || screen=="native") {
       const int left=(screen=="settings" || screen=="front")?500:116;
-      // The selected tab stays at y=304. Settings can have eight tabs.
-      const int radius=screen=="settings"?7:6;
+      // The selected tab stays at y=304. Settings can have nine tabs.
+      const int radius=screen=="settings"?8:6;
       const int first=304-19-38*radius;
       if(x>=left && x<=(left==116?462:left+333) && y>=first && y<304+19+38*radius) return 1+(y-first)/38;
     }
@@ -404,7 +404,7 @@ class MenuInput final : public rex::ui::IUIEventListener {
         held.y=stripCenter;
         if(Band(held)!=band) { pos=held; band=Band(held); }
       } else {
-        const int radius=screen=="settings"?7:6;
+        const int radius=screen=="settings"?8:6;
         stripCenter=304+38*(band-1-radius);
       }
     }

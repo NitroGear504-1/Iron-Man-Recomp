@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <vector>
 
 namespace ironman {
 
@@ -101,6 +103,108 @@ class SmoothBone {
   std::array<float, 3> turns_{}, moves_{};
   float time_ = kLength, length_ = kLength, since_ = 1;
   int count_ = 0;
+};
+
+// The last pose of a loop is the one before the first. The title goes from the last to the first
+// at once, so all that should take 1/30 s is done in a single frame: in the hero's walk the foot
+// of every second step jumps 15 cm. This goes on from how all bones moved until then, and lets
+// them get to where the loop has them over kLength. Only where an animation has started again and
+// all of the pose jumps with that: everything else that is fast is meant to be.
+class SmoothLoop {
+ public:
+  void Begin() {
+    for (Bone& bone : bones_) bone.set = false;
+  }
+  void Set(size_t index, const Rows& turn, const Offset& place, bool plain) {
+    if (bones_.size() <= index) bones_.resize(index + 1);
+    Bone& bone = bones_[index];
+    bone.turn = turn;
+    bone.place = place;
+    bone.set = true;
+    bone.plain = plain;
+  }
+  // After all bones of a frame that is `step` seconds long. `looped` is for a few frames after an
+  // animation started again. Returns whether the bones have to be set once more.
+  bool End(float step, bool looped) {
+    if (!(step > 0)) return false;
+    double turned = 0;
+    for (const Bone& bone : bones_)
+      if (bone.set && bone.known && bone.plain)
+        turned += Length(ToAxis(Multiply(Inverse(bone.raw_turn), bone.turn)));
+    const double speed = turned / step;
+    const double usual = std::max({speeds_[0], speeds_[1], speeds_[2]});
+    const bool start = looped && frames_ > 3 && turned > kLeast && speed > 1.6 * usual &&
+                       turned - usual * step > kLeast;
+    started_ = start;
+    if (start) time_ = 0;
+    const bool active = time_ < kLength;
+    const float t = time_ / kLength, part = active ? (1 - t) * (1 - t) * (1 + 2 * t) : 0;
+    for (Bone& bone : bones_) {
+      if (!bone.set) {
+        bone.known = false;
+        continue;
+      }
+      bone.raw_turn = bone.turn;
+      if (start) {
+        bone.off_turn = bone.off_place = {};
+        if (bone.plain && bone.known && bone.moving) {
+          const float more = last_step_ > 0 ? step / last_step_ : 1;
+          Offset way = ToAxis(Multiply(Inverse(bone.older_turn), bone.shown_turn));
+          for (float& value : way) value *= more;
+          const Rows next = Multiply(bone.shown_turn, FromAxis(way));
+          bone.off_turn = ToAxis(Multiply(Inverse(bone.turn), next));
+          for (size_t k = 0; k < 3; ++k)
+            bone.off_place[k] = bone.shown_place[k] +
+                                (bone.shown_place[k] - bone.older_place[k]) * more - bone.place[k];
+          // What others hold on to starts again where the hero is.
+          if (Length(bone.off_turn) > 1.2f || Length(bone.off_place) > 0.5f)
+            bone.off_turn = bone.off_place = {};
+        }
+      }
+      if (active && bone.plain) {
+        const Offset& off = bone.off_turn;
+        bone.turn = Multiply(bone.turn, FromAxis({off[0] * part, off[1] * part, off[2] * part}));
+        for (size_t k = 0; k < 3; ++k) bone.place[k] += bone.off_place[k] * part;
+      }
+      bone.older_turn = bone.shown_turn;
+      bone.older_place = bone.shown_place;
+      bone.moving = bone.known;
+      bone.shown_turn = bone.turn;
+      bone.shown_place = bone.place;
+      bone.known = bone.plain;
+    }
+    if (active) time_ += step;
+    // The jump itself is not how fast the loop is.
+    speeds_ = {start ? usual : speed, speeds_[0], speeds_[1]};
+    last_step_ = step;
+    frames_ = std::min(frames_ + 1, 100);
+    return active;
+  }
+  bool Started() const { return started_; }
+  size_t Count() const { return bones_.size(); }
+  bool Has(size_t index) const { return bones_[index].set && bones_[index].plain; }
+  const Rows& Turn(size_t index) const { return bones_[index].turn; }
+  const Offset& Place(size_t index) const { return bones_[index].place; }
+  void Forget() {
+    bones_.clear();
+    time_ = kLength;
+    frames_ = 0;
+    speeds_ = {};
+  }
+
+ private:
+  static constexpr float kLength = 0.15f;
+  static constexpr double kLeast = 0.15;  // Of all bones together, in radians.
+  struct Bone {
+    Rows turn{}, raw_turn{}, shown_turn{}, older_turn{};
+    Offset place{}, shown_place{}, older_place{}, off_turn{}, off_place{};
+    bool set = false, plain = false, known = false, moving = false;
+  };
+  std::vector<Bone> bones_;
+  std::array<double, 3> speeds_{};
+  float time_ = kLength, last_step_ = 0;
+  int frames_ = 0;
+  bool started_ = false;
 };
 
 }  // namespace ironman

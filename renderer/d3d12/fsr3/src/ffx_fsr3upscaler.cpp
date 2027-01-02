@@ -983,6 +983,7 @@ static FfxErrorCode fsr3upscalerDispatch(FfxFsr3UpscalerContext_Private* context
     context->constants.deltaPreExposure = 1.0f;
     context->previousFramePreExposure = context->preExposure;
     context->preExposure = (params->preExposure != 0.0f) ? params->preExposure : 1.0f;
+    context->constants.outputScale = (params->outputScale != 0.0f) ? params->outputScale : 1.0f;
 
     if (context->previousFramePreExposure > 0.0f) {
         context->constants.deltaPreExposure = context->preExposure / context->previousFramePreExposure;

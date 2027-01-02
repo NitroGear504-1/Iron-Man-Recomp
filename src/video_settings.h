@@ -44,6 +44,18 @@ class GameSettings final : public rex::SettingOwner {
   REX_SETTING(std::string, video_draw_distance, "ultra",
               "How far away objects and ground keep their detail. standard is the title's own",
               rex::Allowed("standard", "high", "ultra"));
+  REX_SETTING(std::string, video_hdr, "off",
+              "A brighter picture on a display with HDR, where that is on in Windows",
+              rex::Allowed("off", "on"));
+  REX_SETTING(rex::i32, video_hdr_paper_white, 200, "HDR: how bright white is in the scene, in nits",
+              rex::Range{80, 500});
+  REX_SETTING(rex::i32, video_hdr_peak, 0,
+              "HDR: the brightest that anything gets, in nits. 0 is what the display can do",
+              rex::Range{0, 10000});
+  REX_SETTING(rex::i32, video_hdr_shadows, 50,
+              "HDR: how bright dark parts are. 50 leaves them as they are", rex::Range{0, 100});
+  REX_SETTING(rex::i32, video_hdr_ui, 200, "HDR: how bright the HUD and the menus are, in nits",
+              rex::Range{80, 500});
   REX_SETTING(std::string, video_sharpening, "off", "Sharpens the scene, after anti-aliasing",
               rex::Allowed("off", "low", "medium", "high"));
   REX_SETTING(std::string, video_enhanced_lighting, "off",

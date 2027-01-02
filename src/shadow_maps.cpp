@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The title's shadows: a higher shadow map resolution, and its shadow mask at
-// a resolution above 1280x720.
+// a resolution above 1280x720. While rays make the shadows of the sun, the maps
+// are not drawn at all.
 #include "graphics_menu.h"
 
 #include "generated/default/IronMan_funcs.h"
 #include <rex/ppc/hook.h>
 
+#include <algorithm>
 #include <atomic>
+#include <utility>
 #include <vector>
 
 #include <rex/logging/log_category.h>
 
 #include "ground_memory.h"
+#include "renderer/d3d12/bridge.h"
 
 namespace ironman {
 namespace {
@@ -68,6 +72,8 @@ extern "C" REX_FUNC(__imp__sub_822A2448);
 extern "C" REX_FUNC(sub_8235C850);  // XPhysicalFree(address)
 extern "C" REX_FUNC(sub_822A2700);  // Gives a part of a pool back: (pool, offset).
 extern "C" REX_FUNC(sub_82606858);  // Frees what the title made with new.
+extern "C" REX_FUNC(__imp__RtlEnterCriticalSection);
+extern "C" REX_FUNC(__imp__RtlLeaveCriticalSection);
 
 namespace ironman {
 namespace {
@@ -83,6 +89,42 @@ uint32_t Allocate(PPCContext& ctx, uint8_t* base, uint32_t size) {
 void Free(PPCContext& ctx, uint8_t* base, uint32_t address) {
   ctx.r3.u64 = address;
   sub_8235C850(ctx, base);
+}
+
+// Shadows that are made with rays, see ray_tracing.h, take the place of everything in the
+// title's shadow mask, and only that is made from the maps. So the title can leave them out while
+// that goes on. It still draws the mask, which says where the sun is.
+thread_local bool without_maps = false;
+// So many frames have to have had such shadows before. This gets longer each time that they stop
+// soon after, so that the maps do not come and go all the time.
+constexpr uint32_t kFirstWait = 8, kLongestWait = 4096, kSoon = 120;
+uint32_t wait_for_rays = kFirstWait, frames_without = 0;
+
+bool CanLeaveOutMaps() {
+  const uint32_t traced = IronManSunTraced();
+  if (traced >= (frames_without ? 1 : wait_for_rays)) {
+    if (!frames_without++) REXLOG_INFO("IronMan: no shadow maps from here on, rays make the shadows");
+    if (frames_without == kSoon) wait_for_rays = kFirstWait;
+    return true;
+  }
+  return false;
+}
+
+// Gives back the memory of both maps of a light, as the title does when it is done with it. A
+// light without maps gets new ones, and they are drawn, in a frame that it is in view in.
+void ForgetMaps(PPCContext& ctx, uint8_t* base, uint32_t shadows, uint32_t light) {
+  const uint32_t pool = shadows + kPool;
+  for (const uint32_t map : {light + 228, light + 284})
+    if (const uint32_t address = REX_LOAD_U32(map)) {
+      ctx.r3.u64 = pool + 124;
+      __imp__RtlEnterCriticalSection(ctx, base);
+      ctx.r3.u64 = pool;
+      ctx.r4.u64 = address - REX_LOAD_U32(pool + 116);
+      sub_822A2700(ctx, base);
+      ctx.r3.u64 = pool + 124;
+      __imp__RtlLeaveCriticalSection(ctx, base);
+      REX_STORE_U32(map, 0);
+    }
 }
 
 // Between two frames of the title's shadows. All maps are drawn again after this.
@@ -174,7 +216,40 @@ REX_HOOK_RAW(sub_8225A698) {
     }
     ctx = saved;
   }
+  without_maps = CanLeaveOutMaps();
+  if (!without_maps && frames_without) {
+    REXLOG_INFO("IronMan: shadow maps again after {} frames", frames_without);
+    if (frames_without < kSoon) wait_for_rays = std::min(wait_for_rays * 4, kLongestWait);
+    frames_without = 0;
+    // The title keeps a map for some frames, and nothing was drawn in these.
+    const PPCContext saved = ctx;
+    const uint32_t shadows = saved.r3.u32;
+    for (uint32_t i = 0, count = REX_LOAD_U32(shadows + kLightCount); i < count; ++i)
+      ForgetMaps(ctx, base, shadows, REX_LOAD_U32(shadows + kLights + 4 * i));
+    ctx = saved;
+  }
   __imp__sub_8225A698(ctx, base);
+  without_maps = false;
+}
+
+// Draws the mask, in tiles that each have a list of lights. A light without maps counts as not
+// there. Only here the lights seem to have none: they stay as they are for the title, which
+// goes on to find the lights and to keep them up to date.
+extern "C" REX_FUNC(__imp__sub_82259DE0);
+REX_HOOK_RAW(sub_82259DE0) {
+  using namespace ironman;
+  static thread_local std::vector<std::pair<uint32_t, uint32_t>> hidden;
+  hidden.clear();
+  if (without_maps) {
+    const uint32_t shadows = ctx.r3.u32;
+    for (uint32_t i = 0, count = REX_LOAD_U32(shadows + kLightCount); i < count; ++i) {
+      const uint32_t map = REX_LOAD_U32(shadows + kLights + 4 * i) + 228;
+      hidden.emplace_back(map, REX_LOAD_U32(map));
+      REX_STORE_U32(map, 0);
+    }
+  }
+  __imp__sub_82259DE0(ctx, base);
+  for (const auto& [map, address] : hidden) REX_STORE_U32(map, address);
 }
 
 // XPhysicalAlloc(size, ...). The title lowers the resolution of maps until they
@@ -235,9 +310,25 @@ REX_HOOK_RAW(sub_8239F310) {
 // Draws the map of one light. The light has its size, without the scale, at 144.
 extern "C" REX_FUNC(__imp__sub_82259598);
 REX_HOOK_RAW(sub_82259598) {
+  if (ironman::without_maps) return;
   ironman::light_size = REX_LOAD_U32(ctx.r4.u32 + 144);
   __imp__sub_82259598(ctx, base);
   ironman::light_size = 0;
+}
+
+// SetTexture(device, slot, texture, changed). For no texture, the title leaves the last one in
+// the registers. For the mask that is a map whose memory is used for other things by now, and
+// the renderer would read it. Without a type and an address there is none. The next texture in
+// the slot sets both again. What is kept in the same words is how the slot is sampled.
+extern "C" REX_FUNC(__imp__sub_8231BB80);
+REX_HOOK_RAW(sub_8231BB80) {
+  if (ironman::without_maps && !ctx.r5.u32) {
+    const uint32_t device = ctx.r3.u32, fetch = device + (ctx.r4.u32 + 48) * 24;
+    REX_STORE_U32(fetch, REX_LOAD_U32(fetch) & ~3u);
+    REX_STORE_U32(fetch + 4, REX_LOAD_U32(fetch + 4) & 0xFFFu);
+    REX_STORE_U64(device + 24, REX_LOAD_U64(device + 24) | ctx.r6.u64);
+  }
+  __imp__sub_8231BB80(ctx, base);
 }
 
 // SetViewport(device, x, y, width, height, near, far) with floats from f1 on.

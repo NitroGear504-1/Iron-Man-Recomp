@@ -77,6 +77,7 @@ typedef struct Fsr3UpscalerConstants {
     float                       shadingChangeScale;
     float                       accumulationAddedPerFrame;
     float                       minDisocclusionAccumulation;
+    float                       outputScale;  // Not in AMD's source. See WideScene.
 } Fsr3UpscalerConstants;
 
 struct FfxFsr3UpscalerContextDescription;
