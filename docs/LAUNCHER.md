@@ -53,14 +53,21 @@ On a first import, setup hashes the source while copying it and then verifies
 the copy independently. With snapshots present it hashes the input and checks
 the matching snapshot before reuse. A same-size edit still invalidates the copy.
 
-For a timing comparison set `IRONMAN_OVERLAP_VERIFY=1` before opening the
-launcher or running preparation. This experimental mode runs the game import
-or verification alongside a new title build. Code generation reads a private,
-hash-checked copy of Default.xex. The runtime can only be published after both
-operations succeed. A possible runtime cache hit keeps verification first.
-On a hard drive, competing reads and writes can make overlap slower.
-Unset the variable to return to sequential setup. The log reports the
-worker duration separately from the time spent waiting for it.
+When a game snapshot exists and setup uses at least four Ninja jobs,
+RecompLauncher verifies the game files alongside a new title build. A possible
+runtime cache hit always takes priority. First imports and direct runs of
+Play.ps1 use sequential verification by default.
+
+Set `IRONMAN_OVERLAP_VERIFY=0` before opening the launcher to keep verification
+sequential if parallel disk access slows setup down. Set it to `1` to try
+parallel verification even on a first import or a manual run. Unset it to
+restore automatic selection. The log shows the selected mode, worker duration
+and time spent waiting. The worker runs during the build, so its duration
+already counts toward the total.
+
+Parallel builds use a private, hash-checked copy of Default.xex for code
+generation. Setup publishes the runtime only after the build and full game
+verification both succeed.
 
 Preparation chooses up to 16 Ninja jobs using the logical processor count
 and a memory budget of 2 GiB per job plus 2 GiB reserved. Use

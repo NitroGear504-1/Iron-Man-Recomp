@@ -253,7 +253,8 @@ try {
             options = [ordered]@{ generator = 'Ninja'; configuration = 'Release'; controllerMappings = $mappingHash }
         }
     }
-    $overlap = $env:IRONMAN_OVERLAP_VERIFY -eq '1' -and !(Test-PossibleBuild $builds $release)
+    $overlap = Test-ImportOverlap $env:IRONMAN_OVERLAP_VERIFY ([bool]$FromLauncher) $Jobs $gameCache $builds $release
+    "Parallel game verification enabled: $overlap" | Tee-Object -FilePath $log -Append
     if ($overlap) {
         # The manifest has one entry point. Give codegen its own verified
         # file so it never consumes an incomplete or unverified game copy.

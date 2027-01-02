@@ -123,11 +123,26 @@ function Get-PreparationSlots([string]$Directory, [string]$Key) {
         Where-Object Name -cmatch ('^' + $Key + '-[0-9a-f]{12}$')
 }
 
+function Test-GameSnapshotPresent([string]$Directory) {
+    $existing = Get-ChildItem -LiteralPath $Directory -Directory -Force |
+        Where-Object Name -cmatch '^[A-F0-9]{64}-[0-9a-f]{12}$' | Select-Object -First 1
+    return $null -ne $existing
+}
+
+# A slot name only affects scheduling. Find-OrImportGame still checks the bytes.
+function Test-ImportOverlap([string]$Mode, [bool]$Launcher, [int]$Jobs,
+                            [string]$Cache, [string]$BuildDirectory, [string]$SourceDigest) {
+    if ($Mode -ne '1') {
+        if ($Mode -or !$Launcher -or $Jobs -lt 4) { return $false }
+        if (!(Test-GameSnapshotPresent $Cache)) { return $false }
+    }
+    return !(Test-PossibleBuild $BuildDirectory $SourceDigest)
+}
+
 function Find-OrImportGame($Expected) {
     # With existing snapshots, keep the full source and cache checks. A
     # metadata-only match could miss edits to same-size package files.
-    $existing = Get-ChildItem -LiteralPath $gameCache -Directory -Force |
-        Where-Object Name -cmatch '^[A-F0-9]{64}-[0-9a-f]{12}$' | Select-Object -First 1
+    $existing = Test-GameSnapshotPresent $gameCache
     $key = $null
     if ($existing) {
         Write-Host 'progress 0.22 Hashing the game input'

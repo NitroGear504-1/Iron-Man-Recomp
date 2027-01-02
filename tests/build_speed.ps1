@@ -118,12 +118,30 @@ function Get-PreparationFiles([string]$Directory) { Get-ChildItem -LiteralPath $
         if ($result.Slot -cne $repair.Slot -or $result.Digest -cne $repair.Digest) {
             throw 'Worker failed to reuse the verified snapshot.'
         }
+        $rootDir = $tempDir.FullName
+        $empty = Join-Path $rootDir 'empty-cache'
+        [void][IO.Directory]::CreateDirectory($empty)
+        if (!(Test-ImportOverlap $null $true 4 $gameCache $rootDir 'fixture') -or
+            (Test-ImportOverlap '' $true 3 $gameCache $rootDir 'fixture') -or
+            (Test-ImportOverlap '' $false 6 $gameCache $rootDir 'fixture') -or
+            (Test-ImportOverlap '0' $true 6 $gameCache $rootDir 'fixture') -or
+            (Test-ImportOverlap 'invalid' $true 6 $gameCache $rootDir 'fixture') -or
+            (Test-ImportOverlap '' $true 6 $empty $rootDir 'fixture') -or
+            !(Test-ImportOverlap '1' $false 2 $empty $rootDir 'fixture')) {
+            throw 'Unexpected launcher, job count, snapshot or override policy.'
+        }
         $candidate = Join-Path $tempDir.FullName (('C' * 64) + '-0123456789ab')
         [void][IO.Directory]::CreateDirectory($candidate)
         Write-PreparationRecord (Join-Path $candidate 'receipt.json') @{ inputs = @{ source = 'fixture' } }
         if (!(Test-PossibleBuild $tempDir.FullName 'fixture') -or (Test-PossibleBuild $tempDir.FullName 'other')) {
             throw 'Potential runtime cache hit did not suppress speculation correctly.'
         }
+        if ((Test-ImportOverlap '' $true 6 $gameCache $rootDir 'fixture') -or
+            (Test-ImportOverlap '1' $true 6 $gameCache $rootDir 'fixture') -or
+            !(Test-ImportOverlap '' $true 6 $gameCache $rootDir 'other')) {
+            throw 'A possible cache hit must take priority over parallel verification.'
+        }
+        'PASS: automatic parallel verification and overrides'
         [IO.File]::WriteAllText((Join-Path $gameRoot 'image.pkg'), 'bad length')
         $worker = Start-GameImport $helpers $gameRoot $tempDir.FullName $stage $gameCache $expected
         $caught = $false
